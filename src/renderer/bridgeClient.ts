@@ -16,6 +16,9 @@ import { erases } from './erases';
 import { areaOnScreen } from '../core/glue';
 import { type SolveJob, solvedSpan, solving } from './solving';
 import { type TrackJob, coveredRange, tracking } from './tracking';
+import { cutSource } from '../core/separate';
+import { readSeparateSpec, separateErrors } from '../core/separateSpec';
+import { askSeparate, keepSeparated } from './separate';
 import { colorKeyInput, referenceVideoInput, renderDraftInput, reviewEditInput, visualPreviewInput, visualReferenceInput } from '../shared/visualReference';
 import { type DraftJob, draftJob, draftPlan, draftsAhead, projectKey, startDraftCheck } from './draftRender';
 import { type MediaItem, newId, type VideoClip } from '../core/model';
@@ -65,6 +68,7 @@ const LABEL: Record<string, string> = {
   find_breaths: 'analisou o áudio',
   find_flashes: 'procurou riscos que piscam no vídeo',
   track_object: 'rastreou um objeto do vídeo',
+  separate_photo: 'separou o objeto do fundo de uma foto',
   track_scene3d: 'achou o 3D de um objeto do vídeo',
   track_point: 'seguiu um ponto do vídeo',
   load_corners: 'leu os 4 cantos de um arquivo',
@@ -140,6 +144,49 @@ async function trackForChat(params: Record<string, unknown>): Promise<unknown> {
     canFollow: followCandidates(p, v).map((c) => c.id),
     hint: `Para a máscara do vídeo seguir: {"op":"followTrack","trackId":"${job.id}","clipId":"${v.id}","target":"mask"}. Para um título, imagem ou forma seguir: target = id dela (ela anda o quanto o objeto anda, a partir de onde está no quadro marcado). Fora do trecho "followed" o objeto não foi achado.`,
   };
+}
+
+/** Os recortes de foto pedidos pela IA nesta sessão. */
+const separations = new Map<string, { clipId: string; busy: boolean; result: Promise<Record<string, unknown>> }>();
+/** Separar do fundo para a IA: começa (ou acompanha) o recorte e, pronto, devolve o cutId da operação separateImage. */
+async function separateForChat(params: Record<string, unknown>): Promise<unknown> {
+  const { clipId, cutId, ...spec } = params;
+  if (Array.isArray(spec.points)) spec.points = (spec.points as { x: number; y: number; object?: boolean }[]).map((q) => [q.x, q.y, q.object ?? true]);
+  let id = typeof cutId === 'string' ? cutId : '';
+  if (!id) {
+    const c = typeof clipId === 'string' ? findClip(session.view, clipId) : undefined;
+    const media = c?.kind === 'image' ? cutSource(session.view, c) : undefined;
+    if (!c || !media) return { error: 'invalid_param', message: 'Passe clipId de uma imagem (ou cutId de um recorte em andamento).' };
+    const why = separateErrors(spec);
+    if (why.length) return { error: 'invalid_param', message: why.join(' ') };
+    if ([...separations.values()].some((s) => s.busy)) return { error: 'busy', message: 'Já há uma foto sendo separada: espere o resultado (é uma por vez).' };
+    id = newId('pedido');
+    const full = readSeparateSpec(spec);
+    const job = { clipId: c.id, busy: true, result: Promise.resolve({}) as Promise<Record<string, unknown>> };
+    job.result = (async () => {
+      try {
+        const files = await askSeparate(media.path, full);
+        if ('cancelled' in files) return { error: 'cancelled', message: 'Outra foto tomou o lugar desta. Chame de novo.' };
+        if ('error' in files) return { error: 'separate_failed', message: files.error };
+        const kept = await keepSeparated(media, full, files);
+        if ('error' in kept) return { error: 'separate_failed', message: kept.error };
+        return {
+          state: 'done',
+          cutId: kept.cutId,
+          found: files.found,
+          objectShare: Math.round(files.share * 100),
+          hint: `Proponha {"op":"separateImage","clipId":"${c.id}","cutId":"${kept.cutId}"} (com "text" para um título atrás do objeto, "depth" para profundidade, ou "layers":"object" para só o objeto) e confira a imagem. objectShare é quanto da foto virou objeto (%).`,
+        };
+      } finally {
+        job.busy = false;
+      }
+    })();
+    separations.set(id, job);
+  }
+  const job = separations.get(id);
+  if (!job) return { error: 'not_found', message: `Recorte ${id} não encontrado: chame de novo com clipId.` };
+  const done = await Promise.race([job.result, new Promise<null>((res) => setTimeout(() => res(null), 40_000))]);
+  return done ?? { state: 'pending', cutId: id, retryAfterSeconds: 10, message: 'Ainda separando (na primeira vez a IA é baixada). Chame de novo só com este cutId.' };
 }
 
 /** O 3D de um objeto do vídeo para o Claude: começa (ou acompanha) a conta e, pronta, diz onde vale e como prender. */
@@ -1069,6 +1116,7 @@ export function connectBridge(): () => void {
       else if (method === 'import_media') result = await importMediaForChat((params ?? {}) as Record<string, unknown>, client);
       else if (method === 'propose_storyboard') result = await proposeStoryboardForChat((params ?? {}) as Record<string, unknown>, client === 'claude' || client === 'codex' ? client : null, ctrl.signal);
       else if (method === 'track_object') result = await trackForChat((params ?? {}) as Record<string, unknown>);
+      else if (method === 'separate_photo') result = await separateForChat((params ?? {}) as Record<string, unknown>);
       else if (method === 'load_corners') result = await loadCornersForChat((params ?? {}) as Record<string, unknown>);
       else if (method === 'track_scene3d') result = await solveForChat((params ?? {}) as Record<string, unknown>);
       else if (method === 'track_point') result = await solveForChat((params ?? {}) as Record<string, unknown>, true);

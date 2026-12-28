@@ -35,6 +35,7 @@ import { registerAudioCache } from './audioCache';
 import { registerProxies } from './proxies';
 import { registerCacheSpace } from './cacheSpace';
 import { registerCutouts } from './cutouts';
+import { registerSeparate } from './separate';
 import { registerCover } from './cover';
 import { registerErases } from './erases';
 import { registerFrameReaders } from './frameReader';
@@ -138,6 +139,9 @@ const cutouts = registerCutouts({
   probe,
   changed: () => cacheSpace.auto(),
 });
+
+// Separar do fundo (objeto e fundo de uma foto em duas camadas): uma foto por vez, num processo à parte.
+const separating = registerSeparate({ ffmpegPath: () => ffmpegPath() || null, getWindow: () => win });
 
 // Tela Título e thumb: títulos e ideias pela IA, imagens pelo Codex e o recorte da pessoa.
 const covers = registerCover({ still: cutouts.still, window: () => win, workDir: () => join(app.getPath('userData'), 'ia-thumb') });
@@ -1677,6 +1681,7 @@ app.on('will-quit', (event) => {
   solver.stopAll();
   erases.stopAll();
   cutouts.stopAll();
+  separating.stopAll();
   covers.stopAll();
   if (!jobs.size && !downloader.active() && !proxies.active() && !audioCache.active()) return;
   event.preventDefault();

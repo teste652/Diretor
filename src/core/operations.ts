@@ -233,6 +233,8 @@ import { type PaintOp, type PaintStroke, normalizePaint, planPaint } from './cut
 import { ERASE_POINTS_MAX, ERASE_SOFT_MAX, type EraseItem, type EraseOp, normalizeErase, planErase } from './erase';
 import { type CutoutTune, mergeTune, normalizeTune, tuneError } from './cutoutTune';
 import { edgeTrackStore, followEdgeOps } from './edgeFollow';
+import { DEPTH_MAX, SEPARATE_IMAGE_KEYS, type SeparateImageOp, separateOps, separateProblem } from './separate';
+import type { MediaCut } from './separateSpec';
 import { solveStore } from './glue';
 import { followShapeOps } from './maskFollow';
 import { KEYS_MAX } from './keyText';
@@ -707,7 +709,7 @@ export type Op =
   /** Tira um arquivo da Mídia do projeto e os clipes que usam ele (o arquivo no computador continua lá). */
   | { op: 'removeMedia'; mediaId: string }
   /** O arquivo mudou de lugar (ou outro entra no lugar dele): os clipes, cortes e efeitos continuam. */
-  | { op: 'relinkMedia'; mediaId: string; file: RelinkFile }
+  | { op: 'relinkMedia'; mediaId: string; file: RelinkFile; cut?: MediaCut }
   | { op: 'setProperty'; clipId: string; prop: string; value: number }
   | {
       op: 'setKeyframe';
@@ -865,6 +867,8 @@ export type Op =
    * saem e entram os quadros que bastam (erro de até `tolerance` px, padrão 0,35).
    */
   | { op: 'followEdge'; edgeTrackId: string; tolerance?: number }
+  /** Macro: põe no projeto o recorte pronto de uma foto (separate_photo ou o botão Separar do fundo): objeto e fundo. */
+  | ({ op: 'separateImage' } & SeparateImageOp)
   /** A máscara por pontos `index` anda, cresce e gira com o objeto (solveId do track_point); `time`: o quadro em que ela está certa. */
   /**
    * Muitos pontos de uma vez numa propriedade: [segundos do clipe, valor]. Com `replace` (o comum), os de antes saem.
@@ -996,7 +1000,7 @@ export type Op =
   /** Macro do Ctrl+V: cola clipes copiados (cópias completas) a partir de `at`; com vídeo entre eles, abre espaço (inserir). */
   | { op: 'pasteClips'; clips: unknown[]; at: number; /** As mídias dos clipes copiados: as que faltam neste projeto entram junto. */ media?: MediaItem[] }
   /** Primitiva do colar: um clipe completo (com id novo), conferido como ao abrir um projeto. */
-  | { op: 'insertClip'; clip: unknown }
+  | { op: 'insertClip'; clip: unknown; after?: string }
   /**
    * Separar o áudio de um vídeo: o som vira um clipe de áudio na faixa Áudio (`newId`), no mesmo lugar e com o mesmo
    * trecho, volume, entrada/saída do som, velocidade e efeito de som; o vídeo fica mudo. Depois, cada um se edita sozinho.
@@ -1176,7 +1180,7 @@ const OP_KEYS: Record<Op['op'], string[]> = {
   updateClip: ['clipId', 'set', 'ripple', 'slip'],
   removeClip: ['clipId'],
   removeMedia: ['mediaId'],
-  relinkMedia: ['mediaId', 'file'],
+  relinkMedia: ['mediaId', 'file', 'cut'],
   setProperty: ['clipId', 'prop', 'value'],
   setKeyframe: ['clipId', 'prop', 't', 'v', 'ease', 'curve', 'even', 'group', 'keyframeId', 'pts'],
   removeKeyframe: ['clipId', 'prop', 'keyframeId'],
@@ -1207,6 +1211,7 @@ const OP_KEYS: Record<Op['op'], string[]> = {
   removeEdgeEdit: ['clipId', 'index', 'id', 'all'],
   densifyMask: ['clipId', 'index', 'spacing', 'from', 'to'],
   followEdge: ['edgeTrackId', 'tolerance'],
+  separateImage: SEPARATE_IMAGE_KEYS,
   setKeyframes: ['clipId', 'prop', 'keys', 'ease', 'replace', 'group', 'even'],
   swapMedia: ['clipId', 'mediaId', 'in'],
   followShape: ['clipId', 'index', 'solveId', 'time', 'tolerance'],
@@ -1233,7 +1238,7 @@ const OP_KEYS: Record<Op['op'], string[]> = {
   freezeFrame: ['clipId', 'at', 'duration', 'push'],
   insertFreeze: ['clipId', 't', 'start', 'duration', 'newId'],
   pasteClips: ['clips', 'at', 'media'],
-  insertClip: ['clip'],
+  insertClip: ['clip', 'after'],
   detachAudio: ['clipId', 'newId'],
   pasteEffects: ['clipId', 'from'],
   styleCaptions: ['clipIds', 'preset', 'style'],
@@ -2753,7 +2758,7 @@ export function validateOp(p: Project, o: Op, index = 0): OpError[] {
       if (c.kind !== 'video' && c.kind !== 'audio' && c.kind !== 'image') push('invalid_param', 'swapMedia vale para vídeo, imagem e áudio.');
       else if (!m) push('target_not_found', `Mídia "${String(o.mediaId)}" não existe.`);
       else if (!swapFits(c, m)) push('invalid_param', `Troque ${c.kind === 'image' ? 'uma imagem por outra imagem' : c.kind === 'video' ? 'um vídeo por outro vídeo' : 'um áudio por outro arquivo com som'}.`);
-      else if (o.in !== undefined && (!isNum(o.in) || o.in < 0 || o.in > m.duration - MIN_DURATION)) push('out_of_range', `in vai de 0 a ${(m.duration - MIN_DURATION).toFixed(2)} s neste arquivo.`);
+      else if (o.in !== undefined && (!isNum(o.in) || o.in < 0 || (c.kind !== 'image' && o.in > m.duration - MIN_DURATION))) push('out_of_range', `in vai de 0 a ${(m.duration - MIN_DURATION).toFixed(2)} s neste arquivo.`);
       break;
     }
     case 'followShape': {
@@ -3293,6 +3298,17 @@ export function validateOp(p: Project, o: Op, index = 0): OpError[] {
     case 'addToMap':
       for (const e of mapErrors(p, o as unknown as Record<string, unknown>, true)) push('invalid_param', e);
       break;
+    case 'separateImage': {
+      const c = need(o.clipId);
+      if (!c) break;
+      const why = separateProblem(p, o as unknown as SeparateImageOp);
+      if (why) push('invalid_param', why);
+      if (o.layers !== undefined && o.layers !== 'both' && o.layers !== 'object') push('invalid_param', 'layers: "both" (objeto e fundo) ou "object" (só o objeto).');
+      if (o.text !== undefined && !isStr(o.text)) push('invalid_param', 'text deve ser um texto (o título entre o objeto e o fundo).');
+      if (o.depth !== undefined && (!isNum(o.depth) || o.depth < 0 || o.depth > DEPTH_MAX)) push('out_of_range', `depth vai de 0 a ${DEPTH_MAX} (%).`);
+      if (o.layers === 'object' && (o.text || o.depth)) push('invalid_param', 'text e depth precisam das duas camadas (layers "both").');
+      break;
+    }
     case 'addChat': {
       const chat = o as unknown as Record<string, unknown>;
       for (const e of chatErrors(chat, (id) => p.media.some((m) => m.id === id && !!m.still))) push('invalid_param', e);
@@ -4058,7 +4074,8 @@ export function expandOp(p: Project, o: Op): Op[] {
   if (o.op === 'setKeyframes') return applyOps(p, keysOps(p, o)).applied;
   if (o.op === 'swapMedia' && o.in === undefined) {
     const c = findClip(p, o.clipId)!;
-    if (!isMediaClip(c)) return [{ ...o, in: 0 }];
+    // Uma imagem não tem começo nem duração de arquivo.
+    if (!isMediaClip(c)) return [o];
     // Arquivo mais curto: começa antes e, se nem assim couber, o clipe encurta.
     const m = p.media.find((x) => x.id === o.mediaId)!;
     const need = isFrozen(c) ? 0 : c.duration * speedOf(c);
@@ -4069,6 +4086,7 @@ export function expandOp(p: Project, o: Op): Op[] {
     if ('error' in ops) throw new Error(ops.error);
     return applyOps(p, ops).applied;
   }
+  if (o.op === 'separateImage') return applyOps(p, separateOps(p, o)).applied;
   if (o.op === 'followEdge') {
     const tr = edgeTrackStore.get(o.edgeTrackId)!;
     const c = findClip(p, tr.clipId)!;
@@ -5140,7 +5158,9 @@ function applyPrimitive(p: Project, o: Op): void {
     }
     case 'insertClip': {
       const c = pastedClip(p, o.clip);
-      p.clips.push(c);
+      const at = o.after ? p.clips.findIndex((x) => x.id === o.after) : -1;
+      if (at >= 0) p.clips.splice(at + 1, 0, c);
+      else p.clips.push(c);
       return;
     }
     case 'detachAudio': {
@@ -5209,7 +5229,7 @@ function applyPrimitive(p: Project, o: Op): void {
         delete m.beatForce;
         delete m.wordStarts;
       }
-      Object.assign(m, { path, width, height }, m.still ? {} : { duration, hasAudio });
+      Object.assign(m, { path, width, height }, m.still ? {} : { duration, hasAudio }, o.cut ? { cut: o.cut } : {});
       return;
     }
     case 'removeMedia': {
@@ -5829,6 +5849,8 @@ export function describeOp(o: Op): string {
       return 'Trocar a mídia';
     case 'followShape':
       return 'Máscara seguindo o objeto';
+    case 'separateImage':
+      return 'Separar do fundo';
     case 'followEdge':
       return 'Máscara seguindo a borda';
     case 'setMatte':

@@ -74,6 +74,7 @@ import { READY_SOUNDS } from '../core/audio/sounds';
 import { ConversationSection } from './ConversationPanel';
 import { KeyboardSection } from './KeyboardPanel';
 import { MatchSection } from './MatchPanel';
+import { SeparateSection } from './SeparateDialog';
 import { hasSpeedCurve, normalizeSpeed, soundOdd, SPEED_MAX, SPEED_MIN, SPEED_PRESETS, speedAt, speedCurveFit, speedLabel, speedOf, toTimeline } from '../core/speed';
 import { SPEED_SHAPES, speedShapeOps } from '../core/speedCurves';
 import { kfArea } from './KeyframeArea';
@@ -325,6 +326,7 @@ function InspectorBody() {
       )}
       {c.kind === 'video' && <VideoOrder clip={c} project={s.view} />}
       {c.kind === 'image' && <ImageFitField clip={c} project={s.view} />}
+      {c.kind === 'image' && <SeparateSection clip={c} />}
       {c.kind === 'video' && !c.freeze && !in3D(c) && (
         <div className="field">
           <label title="Um texto, uma imagem ou uma forma que anda junto com algo do vídeo (um produto, uma pessoa)">Seguir objeto</label>

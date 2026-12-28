@@ -15624,7 +15624,7 @@ await app.close();
   const appR = await _electron.launch({
     executablePath: installed ?? electronPath,
     args: [...(installed ? [] : ['dist/main/main.cjs']), ...(process.platform === 'linux' ? ['--no-sandbox'] : []), '--disable-gpu', '--enable-unsafe-swiftshader'],
-    env: { ...appEnv, DIRETOR_BRIDGE_FILE: join(out, 'relatorio-ponte.json'), DIRETOR_USER_DATA: join(out, 'relatorio-perfil'), DIRETOR_PROJECTS_DIR: join(out, 'relatorio-projetos') },
+    env: { ...appEnv, DIRETOR_BRIDGE_FILE: join(out, 'relatorio-ponte.json'), DIRETOR_USER_DATA: join(out, 'relatorio-perfil'), DIRETOR_PROJECTS_DIR: join(out, 'relatorio-projetos'), DIRETOR_SEPARATE_FAKE: '1' },
   });
   const pageR = await appR.firstWindow();
   await appR.evaluate(({ BrowserWindow }) => BrowserWindow.getAllWindows()[0].setContentSize(1536, 820));
@@ -15846,6 +15846,51 @@ await app.close();
   const chat1 = await chatNow();
   check('Conversa pela tela: texto trocado empurra o balão de baixo, mensagem nova e cor', chat1.texts.length === 3 && chat1.texts[0].includes('julho') && chat1.y[1] > chat0.y[1] + 5 && chat1.look === 'blue', JSON.stringify({ chat0, chat1 }));
   await pageR.evaluate((ids) => { const d = window.__diretor; const c = d.session.project.clips.find((x) => x.group?.chat); d.session.dispatch([...ids, c.id].map((clipId) => ({ op: 'removeClip', clipId })), 'limpa'); }, ['dg_txt', keyboardId]);
+  // Separar do fundo, pela tela: as duas camadas, o texto entre elas, o pincel e a foto trocada (com o recorte de teste, sem baixar a IA).
+  const [photoA, photoB] = [join(out, 'separar-a.png'), join(out, 'separar-b.png')];
+  for (const [file, x] of [[photoA, 120], [photoB, 300]]) execFileSync(FFMPEG, ['-y', '-loglevel', 'error', '-f', 'lavfi', '-i', 'color=c=0x5080d0:s=640x360', '-vf', `drawbox=x=${x}:y=100:w=160:h=260:color=0xe0a020:t=fill`, '-frames:v', '1', file]);
+  await pageR.evaluate((f) => window.__diretor.importPaths([f], { timeline: 'never' }), photoA);
+  const photoId = await pageR.evaluate(() => window.__diretor.session.project.media.find((m) => m.path.includes('separar-a'))?.id);
+  await ops([{ op: 'addClip', clip: { kind: 'image', id: 'sep', mediaId: photoId, start: 0, duration: 4 } }], 'foto');
+  await pickClip('sep');
+  const cutDone = () => pageR.waitForFunction(() => document.querySelector('[data-testid=separate-object]') && !document.querySelector('[data-testid=separate-busy]'), null, { timeout: 30000 }).then(() => true, () => false);
+  const cutNow = () =>
+    pageR.evaluate(() => {
+      const p = window.__diretor.session.project;
+      return p.clips.flatMap((c) => {
+        const cut = c.kind === 'image' && p.media.find((m) => m.id === c.mediaId)?.cut;
+        return cut ? [{ id: c.id, part: cut.part, cut: cut.id, src: cut.src, strokes: cut.spec.strokes.length, level: c.level ?? 0 }] : [];
+      });
+    });
+  await pageR.locator('[data-testid=separate-open]').click();
+  const cutOk = await cutDone();
+  await pageR.locator('[data-testid=separate-tool-brush]').click();
+  await pageR.locator('[data-testid=separate-is-back]').click();
+  const photoBox = await pageR.locator('[data-testid=separate-photo]').boundingBox();
+  await pageR.mouse.move(photoBox.x + photoBox.width * 0.25, photoBox.y + photoBox.height * 0.9);
+  await pageR.mouse.down();
+  await pageR.mouse.move(photoBox.x + photoBox.width * 0.35, photoBox.y + photoBox.height * 0.9, { steps: 4 });
+  await pageR.mouse.up();
+  await pageR.waitForTimeout(600);
+  await cutDone();
+  await pageR.locator('[data-testid=separate-text]').fill('PARIS');
+  await pageR.locator('[data-testid=separate-save]').click();
+  await pageR.waitForFunction(() => !document.querySelector('[data-testid=separate-dialog]'), null, { timeout: 10000 }).catch(() => undefined);
+  const cut0 = await cutNow();
+  const behind = await pageR.evaluate(() => window.__diretor.session.project.clips.find((c) => c.kind === 'title' && c.text === 'PARIS'));
+  check(
+    'Separar do fundo pela tela: fundo, texto e objeto nesta ordem, com o pincel guardado',
+    cutOk && cut0.length === 2 && cut0.every((c) => c.strokes === 1) && !!behind && cut0.find((c) => c.part === 'object').level > (behind.level ?? 0) && (behind.level ?? 0) >= cut0.find((c) => c.part === 'back').level,
+    JSON.stringify({ cutOk, cut0, texto: behind?.level }),
+  );
+  // A foto aponta para outro arquivo: o recorte avisa e se refaz com os mesmos ajustes.
+  await ops([{ op: 'relinkMedia', mediaId: photoId, file: { path: photoB, name: 'separar-b.png', duration: 0, width: 640, height: 360 } }], 'troca');
+  await pickClip('sep');
+  await pageR.locator('[data-testid=separate-redo]').click();
+  const redone = await pageR.waitForFunction(() => window.__diretor.session.project.media.some((m) => m.cut?.src.includes('separar-b')), null, { timeout: 30000 }).then(() => true, () => false);
+  const cut1 = await cutNow();
+  check('Separar do fundo: a foto trocada refaz o recorte nas mesmas camadas', redone && cut1.length === 2 && cut1.every((c, i) => c.id === cut0[i].id && c.src.includes('separar-b') && c.strokes === 1), JSON.stringify({ redone, cut1 }));
+  await ops([...cut1.map((c) => c.id), behind?.id].filter(Boolean).map((clipId) => ({ op: 'removeClip', clipId })), 'limpa');
   await pageR.evaluate(() => window.__diretor.flushProjects());
   await appR.close();
   writeFileSync(join(out, 'resultado.json'), JSON.stringify(results, null, 2));

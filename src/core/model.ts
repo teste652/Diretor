@@ -10,6 +10,7 @@ import { normalizeWave, type WaveSpec } from './waveSpec';
 import { type ChatInfo, readChatInfo } from './chatInfo';
 import { readySound } from './audio/sounds';
 import { type MapInfo, readMapInfo } from './mapInfo';
+import { type MediaCut, readCut } from './separateSpec';
 import { type MorphSpec, normalizeMorph } from './morph';
 import { flattenPath } from './svgPath';
 import { canHaveLayerBlur, canHaveSceneLight, normalizeLayerBlur, normalizeSceneLight, type SceneLight } from './sceneLight';
@@ -821,6 +822,8 @@ export interface MediaItem {
   hasAudio: boolean;
   /** Imagem parada (PNG, JPG, WebP): vira camada de imagem, sem duração própria. */
   still?: boolean;
+  /** Feita pelo Separar do fundo: de qual foto saiu e com que ajustes (src/core/separate.ts). */
+  cut?: MediaCut;
   /** Crédito que a licença pede (som ou foto baixados da internet): vai na descrição do vídeo. */
   credit?: string;
   /** Onde cai cada batida da música (s do arquivo, src/core/beats.ts). */
@@ -1216,6 +1219,7 @@ export function parseProject(json: unknown): Project {
       height: num(m.height, 0),
       hasAudio: !still && m.hasAudio === true,
       ...(still ? { still: true } : {}),
+      ...(still && readCut(m.cut) ? { cut: readCut(m.cut)! } : {}),
       ...(typeof m.credit === 'string' && m.credit.trim() ? { credit: m.credit.trim().slice(0, 500) } : {}),
       ...(beats ? { beats } : {}),
       ...(beatForce ? { beatForce } : {}),

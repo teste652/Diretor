@@ -16,7 +16,7 @@ export interface StillJob {
   out: string;
 }
 
-type Ort = { InferenceSession: { create(path: string, opts?: InferenceSession.SessionOptions): Promise<InferenceSession> }; Tensor: new (type: 'float32', data: Float32Array, dims: number[]) => Tensor };
+export type Ort = { InferenceSession: { create(path: string, opts?: InferenceSession.SessionOptions): Promise<InferenceSession> }; Tensor: new (type: 'float32', data: Float32Array, dims: number[]) => Tensor };
 
 /** Lado maior do recorte (px): de sobra para uma thumb de 1920. */
 const SIDE = 2048;
@@ -24,11 +24,11 @@ const PASSES = 6;
 /** Lado maior da imagem em que a IA procura a pessoa. */
 const COARSE_SIDE = 512;
 
-function readRgb(ffmpeg: string, path: string): Promise<{ w: number; h: number; rgb: Uint8Array }> {
+export function readRgb(ffmpeg: string, path: string, side = SIDE): Promise<{ w: number; h: number; rgb: Uint8Array }> {
   // PPM: o cabeçalho diz o tamanho e os pixels vêm crus. Uma foto do celular deitada pelo EXIF já sai em pé.
-  const vf = `scale='min(${SIDE},iw)':'min(${SIDE},ih)':force_original_aspect_ratio=decrease:flags=lanczos,format=rgb24`;
+  const vf = `scale='min(${side},iw)':'min(${side},ih)':force_original_aspect_ratio=decrease:flags=lanczos,format=rgb24`;
   return new Promise((resolve, reject) => {
-    execFile(ffmpeg, ['-v', 'error', '-i', path, '-frames:v', '1', '-vf', vf, '-f', 'image2pipe', '-c:v', 'ppm', '-'], { encoding: 'buffer', maxBuffer: SIDE * SIDE * 3 + 1000, windowsHide: true }, (err, out) => {
+    execFile(ffmpeg, ['-v', 'error', '-i', path, '-frames:v', '1', '-vf', vf, '-f', 'image2pipe', '-c:v', 'ppm', '-'], { encoding: 'buffer', maxBuffer: side * side * 3 + 1000, windowsHide: true }, (err, out) => {
       const m = err ? null : /^P6\s+(\d+)\s+(\d+)\s+255\s/.exec(out.subarray(0, 40).toString('latin1'));
       if (!m) return reject(new Error('não consegui abrir esta foto'));
       const w = Number(m[1]);
@@ -122,14 +122,20 @@ export async function runStill(ort: Ort, job: StillJob): Promise<void> {
       for (let k = 0; k < 3; k++) rgba[o + k] = fgr && a < 1 ? Math.max(0, Math.min(255, Math.round(fgr[size * k + i] * 255))) : rgb[i * 3 + k];
       rgba[o + 3] = Math.round(a * 255);
     }
-  mkdirSync(dirname(job.out), { recursive: true });
-  const tmp = `${job.out}.parte`;
+  await writeImage(job.ffmpeg, rgba, 'rgba', cw, ch, job.out);
+}
+
+/** Grava os pixels crus num PNG (ou num JPG, pela extensão), inteiro ou nada. */
+export async function writeImage(ffmpeg: string, pixels: Uint8Array, format: 'rgba' | 'rgb24', w: number, h: number, out: string): Promise<void> {
+  mkdirSync(dirname(out), { recursive: true });
+  const tmp = `${out}.parte`;
+  const codec = /\.jpe?g$/i.test(out) ? ['-c:v', 'mjpeg', '-q:v', '2', '-pix_fmt', 'yuvj444p'] : ['-c:v', 'png'];
   await new Promise<void>((resolve, reject) => {
-    const p = spawn(job.ffmpeg, ['-v', 'error', '-y', '-f', 'rawvideo', '-pix_fmt', 'rgba', '-s', `${cw}x${ch}`, '-i', '-', '-frames:v', '1', '-c:v', 'png', '-f', 'image2pipe', tmp], { windowsHide: true, stdio: ['pipe', 'ignore', 'ignore'] });
+    const p = spawn(ffmpeg, ['-v', 'error', '-y', '-f', 'rawvideo', '-pix_fmt', format, '-s', `${w}x${h}`, '-i', '-', '-frames:v', '1', ...codec, '-f', 'image2pipe', tmp], { windowsHide: true, stdio: ['pipe', 'ignore', 'ignore'] });
     p.on('error', reject);
     p.on('close', (code) => (code === 0 ? resolve() : reject(new Error('não consegui gravar o recorte'))));
     p.stdin.on('error', () => undefined);
-    p.stdin.end(rgba);
+    p.stdin.end(pixels);
   });
-  renameSync(tmp, job.out);
+  renameSync(tmp, out);
 }

@@ -10,6 +10,7 @@ import { imagePool } from './images';
 import { projects, useProjects } from './projects';
 import { proxies } from './proxies';
 import { playback, session, useSession } from './store';
+import { redoCuts, relinked } from './separate';
 import { Icon, run, showToast } from './ui';
 import { waves } from './waves';
 import './missing-files.css';
@@ -66,6 +67,7 @@ export async function relinkMedia(media: MediaItem, path: string): Promise<boole
   }
   if (session.loads !== opened) return false;
   if (!run(ops, paths.size === 1 ? `Localizar ${file.name}` : `Localizar ${paths.size} arquivos`)) return false;
+  void redoCuts(relinked(ops));
   const short = fitClips(paths);
   const done = paths.size === 1 ? `“${file.name}” no lugar de novo.` : `Achei ${paths.size} arquivos nessa pasta: todos no lugar de novo.`;
   showToast(short ? `${done} ${short}` : done, false, { ms: short ? 8000 : 4500 });
