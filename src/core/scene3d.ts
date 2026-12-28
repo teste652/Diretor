@@ -10,8 +10,8 @@
 // Câmera padrão: o plano z = 0 aparece pixel por pixel como na tela Editar. Ligar
 // o 3D de uma camada não muda nada na imagem até ela andar em Z ou girar.
 
-import { textWidth } from './textWidth';
-import { ANCHOR_SIDE, type CameraClip, type Clip, type Layer3DClip, type Project, type VideoClip, is3D, isSpatial, parentOf } from './model';
+import { textSize } from './textWidth';
+import { ANCHOR_SIDE, growSide, type CameraClip, type Clip, type Layer3DClip, type Project, type VideoClip, is3D, isSpatial, parentOf } from './model';
 import { type ClipGlue, glueCameraMatrix, glueLine } from './glue';
 import { evalClipProp, stretchOf } from './properties';
 
@@ -180,12 +180,15 @@ function freeMatrix(p: Project, c: Layer3DClip | CameraClip, t: number, plane: b
     const { x, y } = c.group;
     return multiply(compose([pos[0] + x, pos[1] - y, pos[2]], rotationAt(c, t), size), translation([-x, y, 0]));
   }
-  if (plane && c.kind === 'title' && c.anchor) {
+  const grow = c.kind === 'title' ? growSide(c) : null;
+  if (plane && grow) {
     // Como na camada plana (layoutText): a borda fica na posição, e o giro e o Tamanho são em volta do meio do texto.
-    const off = ANCHOR_SIDE[c.anchor][0] * textWidth(p, c, t) * (c.props.outerSize?.value ?? 1);
+    const [w, h] = textSize(p, c, t);
+    const k = c.props.outerSize?.value ?? 1;
+    const [ox, oy] = [grow[0] * w * k, grow[1] * h * k];
     const tilt = c.props.outerTurn?.value ?? 0;
-    pos[0] += off * Math.cos(tilt);
-    pos[1] -= off * Math.sin(tilt);
+    pos[0] += ox * Math.cos(tilt) - oy * Math.sin(tilt);
+    pos[1] -= ox * Math.sin(tilt) + oy * Math.cos(tilt);
   }
   const m = compose(pos, rotationAt(c, t), size);
   if (!plane || c.kind !== 'shape' || !c.anchor) return m;

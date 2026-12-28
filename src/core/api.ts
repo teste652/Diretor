@@ -6,7 +6,8 @@ import { glueSummary } from './glue';
 import { toTimeline } from './speed';
 import { tempoOf } from './beats';
 import { type Clip, type Project, findClip, isSoundClip, isVoiceAudio, projectDuration } from './model';
-import { ANIMATION_PRESETS, repeatedKeyframes } from './operations';
+import { ANIMATION_PRESETS, applyOps, repeatedKeyframes } from './operations';
+import { matchWarnings } from './matchLayer';
 import { propDef, propsForKind } from './properties';
 import { LOOKS } from './color/looks';
 import type { EditorSession, Proposal, ProposeInput } from './session';
@@ -15,7 +16,7 @@ import { missingIn } from './missing';
 import { tagsForContext } from './tags';
 import { userFontList } from './fonts';
 import { pathGaps } from './attachOps';
-import { layoutText, setTextFont } from './render';
+import { layoutText, setTextFont, shownSize } from './render';
 import { layoutGlyphs } from './textFxRender';
 
 export type BridgeMethod = 'status' | 'get_context' | 'propose_edit' | 'get_proposal' | 'cancel_proposal';
@@ -79,13 +80,13 @@ export function compactClip(c: Clip, economy: boolean, p?: Project, letters = fa
     if (c.kind === 'title' && p && (letters || !economy) && typeof OffscreenCanvas !== 'undefined') {
       const ctx = new OffscreenCanvas(1, 1).getContext('2d')!;
       const L = layoutText(ctx, p, { ...c, textFx: undefined }, c.start);
-      out.textSize = [Math.round(L.width * 10) / 10, Math.round(L.height * 10) / 10];
+      out.textSize = shownSize(L).map((v) => Math.round(v * 10) / 10);
       if (letters) {
         setTextFont(ctx, c.style);
         const r1 = (n: number) => Math.round(n * 10) / 10;
         out.letters = layoutGlyphs(ctx, L.lines, c.style, L.textWidth ?? L.width, L.words)
           .filter((g) => !g.space)
-          .map((g) => [g.ch, r1(g.x), r1(g.w), ...(L.lines.length > 1 ? [g.line] : [])]);
+          .map((g) => [g.ch, r1(g.x + (L.box?.tx ?? 0)), r1(g.w), ...(L.lines.length > 1 ? [g.line] : [])]);
       }
     }
     if (c.kind === 'title' && c.solid) out.solid = c.solid;
@@ -390,9 +391,12 @@ export async function handleBridge(s: EditorSession, method: string, params: any
     case 'get_context':
       return buildContext(s, params);
     case 'propose_edit': {
+      const before = s.project;
       const r = s.propose(params as ProposeInput);
       if (!r.ok) return { error: r.code, message: r.message, details: r.details };
-      const warnings = repeatedKeyframes((params as ProposeInput).steps);
+      const { steps, appendTo, replaces } = params as ProposeInput;
+      // Numa etapa somada a outra proposta, o projeto de antes dela não é este: sem os avisos, em vez de avisos errados.
+      const warnings = [...repeatedKeyframes(steps), ...(appendTo || replaces || r.reused ? [] : matchWarnings(before, steps, applyOps))];
       return { reused: r.reused || undefined, ...compactProposal(r.proposal, s.project.revision), ...(warnings.length ? { warnings } : {}) };
     }
     case 'get_proposal': {

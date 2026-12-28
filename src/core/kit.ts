@@ -7,6 +7,7 @@ import { evalClipProp, colorToNum } from './properties';
 import { isGroup, settled } from './attach';
 import { type Clip, type Easing, type Layer3DClip, type Layer3DFields, type Project, type ShapeSpec, type TextStyle, findClip, isLayer3DKind, newId, projectDuration } from './model';
 import type { NewClipSpec, Op } from './operations';
+import { scaleBox } from './textBox';
 import { frontLevelAt } from './stack';
 import { round } from './time';
 
@@ -152,15 +153,16 @@ export const PIECES: PieceDef[] = [
     group: 'pecas',
     text: 'Oi! Tudo bem?',
     color: '#22c55e',
-    pivot: [-160, 70],
-    parts: (g) => {
-      const w = Math.max(280, g.text.length * 27 + 110);
-      return [
-        { key: 'rabicho', name: 'Rabicho', x: -w / 2 + 44, y: 66, shape: { type: 'path', d: 'M0 0 L60 0 L6 46 Z', width: 60, height: 46, color: g.color } },
-        { key: 'fundo', name: 'Fundo', shape: { type: 'rect', width: w, height: 122, radius: 44, color: g.color }, shadow: { y: 8, blur: 24, power: 22 } },
-        { key: 'texto', name: 'Texto', text: g.text, size: 46, style: { fontWeight: 600 } },
-      ];
-    },
+    // Um título só, com a caixa dele (style.box): trocar a frase ajusta o balão, em quantas linhas ela der.
+    parts: (g) => [
+      {
+        key: '',
+        name: 'Balão',
+        text: g.text,
+        size: 46,
+        style: { fontWeight: 600, align: 'left', background: g.color, box: { padX: 44, padY: 33, radius: 44, maxWidth: 760, tail: { side: 'left', at: 'bottom', size: 40 }, shadow: { color: '#000000', x: 0, y: 8, blur: 24, power: 22 } } },
+      },
+    ],
   },
   {
     id: 'notificacao',
@@ -281,7 +283,6 @@ export function pieceOps(p: Project, s: AddPieceSpec): Op[] {
   const def = pieceDef(s.piece)!;
   const { width: W, height: H } = p.settings;
   const u = Math.min(W, H) / 1080;
-  const id = s.id ?? newId(def.group === 'pecas' ? 'grp' : 'shp');
   const pair = def.link ? s.between!.map((x) => findClip(p, x)!) : [];
   const from = pair.length ? Math.max(...pair.map((c) => c.start)) : 0;
   const to = pair.length ? Math.min(...pair.map((c) => c.start + c.duration)) : 0;
@@ -289,7 +290,9 @@ export function pieceOps(p: Project, s: AddPieceSpec): Op[] {
   const duration = s.duration ?? (to - at >= 0.1 ? round(to - at) : pieceDuration(p, at));
   const [x, y, k] = [s.x ?? 0, s.y ?? 0, (s.scale ?? 1) * u];
   const parts = def.parts({ color: s.color ?? def.color ?? '#ffffff', text: s.text ?? def.text ?? '', text2: s.text2 ?? def.text2 ?? '' });
-  const alone = def.group !== 'pecas';
+  // Uma camada só (as formas, o balão): entra sem grupo.
+  const alone = def.group !== 'pecas' || (parts.length === 1 && !parts[0].key);
+  const id = s.id ?? newId(!alone ? 'grp' : parts[0].shape ? 'shp' : 'ttl');
   const level = frontLevelAt(p, at, at + duration);
   const name = freshName(p, def.label);
   const [vx, vy] = def.pivot ?? [0, 0];
@@ -301,7 +304,7 @@ export function pieceOps(p: Project, s: AddPieceSpec): Op[] {
     if (part.shape) spec.shape = sized(part.shape, k, pair);
     else {
       spec.text = part.text;
-      spec.style = { fontFamily: 'Inter', color: '#ffffff', background: '', shadow: false, wrap: false, align: part.left ? 'left' : 'center', ...part.style, fontSize: Math.min(400, Math.max(6, px(part.size! * k))) };
+      spec.style = { fontFamily: 'Inter', color: '#ffffff', background: '', shadow: false, wrap: false, align: part.left ? 'left' : 'center', ...part.style, fontSize: Math.min(400, Math.max(6, px(part.size! * k))), ...(part.style?.box ? { box: scaleBox(part.style.box, k) } : {}) };
       if (part.left) spec.anchor = 'left';
     }
     if (part.shadow) spec.shadow = { x: 0, y: px(part.shadow.y * k), blur: px(part.shadow.blur * k), power: part.shadow.power };
@@ -432,6 +435,13 @@ export function pieceSize(def: PieceDef): [number, number] {
   let [w, h] = [0, 0];
   for (const q of def.parts({ color: '#ffffff', text: def.text ?? '', text2: def.text2 ?? '' })) {
     const sh = q.shape;
+    const box = q.style?.box;
+    if (box) {
+      // O texto com a caixa dele: a largura pela conta das letras (a galeria só precisa do enquadramento).
+      const row = Array.from(q.text ?? '').length * q.size! * 0.55 + (box.padX ?? 0) * 2 + (box.tail?.size ?? 0) * 2;
+      w = Math.max(w, Math.min(row, box.maxWidth ?? row));
+      h = Math.max(h, q.size! * 1.2 + (box.padY ?? 0) * 2);
+    }
     if (!sh) continue;
     const pts = sh.points;
     const [sw, shh] = pts ? [Math.max(...pts.map((a) => Math.abs(a[0]))) * 2, Math.abs(sh.bend ?? 0) * 6] : [sh.width ?? 0, sh.height ?? 0];

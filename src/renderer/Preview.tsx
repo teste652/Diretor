@@ -1,5 +1,5 @@
 import { dragToOwn, groupMembers, groupOf, isGroup, settled } from '../core/attach';
-import { useCallback, useEffect, useLayoutEffect, useRef, useState } from 'react';
+import { useCallback, useEffect, useLayoutEffect, useRef, useState, useSyncExternalStore } from 'react';
 import { fontsReady, onFontsLoaded } from './fonts';
 import { isLayer3DKind, type AnimProp, type Clip, type ImageClip, type Layer3DClip, type Project, type VideoClip, findClip, in3D, projectDuration } from '../core/model';
 import type { Op } from '../core/operations';
@@ -56,6 +56,7 @@ import { elementRate, nextShuttleRate, shuttleLabel } from './shuttle';
 import { saveFrameAndTell } from './frameImage';
 import { liveProps } from './liveProps';
 import { keyView } from './keyView';
+import { layerPick } from './layerPick';
 import { rgbHex } from '../core/colorKey';
 import { onCanvasLoss } from '../core/lostCanvases';
 
@@ -1042,6 +1043,14 @@ export function Preview() {
       keyView.pick(rgbHex(rr / 9, gg / 9, bb / 9));
       return;
     }
+    // Ir até outra camada: o clique escolhe o destino (a camada de cima que serve) e não arrasta nada.
+    if (layerPick.get() && e.button === 0) {
+      const at = toProject(e);
+      const q = shownProject();
+      const under = hitTestAll(canvasRef.current!.getContext('2d')!, q, playback.get().time, at.x, at.y, (c) => previewPool.current!.frame(c), imageGetter(q));
+      if (!layerPick.pick(under.map((c) => c.id))) showToast('Nenhuma outra camada aqui: clique em cima dela, ou ande com a agulha até ela aparecer.');
+      return;
+    }
     const ctx = canvasRef.current!.getContext('2d')!;
     const { x, y } = toProject(e);
     const p = shownProject();
@@ -1208,6 +1217,7 @@ export function Preview() {
   // Ver máscara / conta-gotas do brilho: redesenha e, no conta-gotas, Esc cancela.
   const [picking, setPicking] = useState(false);
   const [masking, setMasking] = useState(false);
+  const choosing = !!useSyncExternalStore(layerPick.subscribe, layerPick.get);
   useEffect(
     () =>
       keyView.subscribe(() => {
@@ -1357,7 +1367,7 @@ export function Preview() {
         {/* O tamanho em pixels do canvas é o do projeto vezes a escala da prévia: quem define é o draw(). */}
         <canvas
           ref={holdCanvas}
-          className={picking ? 'picking' : brushOn ? 'brushing' : undefined}
+          className={picking || choosing ? 'picking' : brushOn ? 'brushing' : undefined}
           style={{ width: css.w, height: css.h, transform: pz.transform }}
           onPointerDown={onPointerDown}
           onPointerMove={onPointerMove}
@@ -1499,6 +1509,14 @@ export function Preview() {
           <div className="shine-flag" style={{ left: ox + 8, top: oy + 8 }} data-testid="shine-flag">
             <span className="badge">{picking ? 'Conta-gotas: clique na cor (Esc cancela)' : 'Ver máscara: a área escolhida fica clara'}</span>
             <button className="btn small" onClick={() => (picking ? keyView.cancelPick() : keyView.setMask(null))} title={picking ? 'Cancelar o conta-gotas' : 'Desligar o Ver máscara'} data-testid="shine-flag-off">
+              ✕
+            </button>
+          </div>
+        )}
+        {choosing && (
+          <div className="shine-flag" style={{ left: ox + 8, top: oy + 8 }} data-testid="pick-flag">
+            <span className="badge">Clique na outra camada (Esc cancela)</span>
+            <button className="btn small" onClick={layerPick.cancel} title="Cancelar" data-testid="pick-flag-off">
               ✕
             </button>
           </div>

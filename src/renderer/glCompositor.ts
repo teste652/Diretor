@@ -13,6 +13,7 @@ import { resolveColor } from '../core/color/grade';
 import { type CaptionClip, type EffectClip, type ImageClip, type Layer3DClip, type Project, type ShapeClip, type TitleClip, type VideoClip, in3D } from '../core/model';
 import { settle } from '../core/attach';
 import { clipFxAt, clipFxBox, drawItemsAt, needsCanvasFrame, seenItems, drawText, effectAt, flatWithout3D, imageRect, layoutText, maskImage, maskImageKey, matteAt, matteImage, neonMatte, planeRect, type RenderOptions, sceneSource, sceneWithMattes, paintShape, shapeBleed, shapeRect, textOutlineReach, type TextLayout, videoRect, withErased, withRamp } from '../core/render';
+import { boxReach } from '../core/textBox';
 import { flatTurn } from '../core/properties';
 import { fontsVersion } from './fonts';
 import { masksAt, softMaskScale } from '../core/mask';
@@ -125,7 +126,7 @@ export function spriteScale(s: number): number {
 function spriteBox(c: TitleClip | CaptionClip, L: TextLayout): { bw: number; bh: number } {
   const s = c.style;
   // Os efeitos de texto tiram letras do lugar (quicar, cair, eco): a imagem ganha a folga deles.
-  const margin = s.fontSize * 0.45 + s.fontSize * 0.6 + textOutlineReach(s) + (L.fx?.pad ?? 0) * s.fontSize;
+  const margin = s.fontSize * 0.45 + s.fontSize * 0.6 + textOutlineReach(s) + (L.fx?.pad ?? 0) * s.fontSize + boxReach(s);
   return { bw: L.width + margin * 2, bh: L.height + margin * 2 };
 }
 
@@ -251,7 +252,7 @@ export class GLCompositor {
    */
   private sprite(c: TitleClip | CaptionClip, L: TextLayout, q: number, k: number, fx = 0, fy = 0, neonPass?: NeonPass): Sprite | null {
     const s = c.style;
-    const key = JSON.stringify([L.lines, s, q, k, L.active ?? null, L.emphasis ?? null, L.words ?? null, L.emoji ?? null, L.width, L.height, fx, fy, fontsVersion(), L.fx?.key ?? null, neonPass ?? null, L.glide ?? null]);
+    const key = JSON.stringify([L.lines, s, q, k, L.active ?? null, L.emphasis ?? null, L.words ?? null, L.emoji ?? null, L.width, L.height, ...(L.box ? [L.box] : []), fx, fy, fontsVersion(), L.fx?.key ?? null, neonPass ?? null, L.glide ?? null]);
     const hit = this.sprites.get(key);
     if (hit) {
       hit.used = ++this.stamp;

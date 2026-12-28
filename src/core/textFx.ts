@@ -11,6 +11,7 @@
 
 import { type AnimProp, type Clip, type Curve, type Easing, EASINGS, isCurve, type TextStyle } from './model';
 import { ease, evalClipProp } from './properties';
+import type { TypingClock } from './textBox';
 
 export type TextFxSlot = 'in' | 'loop' | 'out' | 'look';
 export const TEXT_FX_SLOTS: TextFxSlot[] = ['in', 'loop', 'out', 'look'];
@@ -668,6 +669,28 @@ export function fxSpans(fx: TextFx, clipDuration: number, chars: number, words =
   return { inDur, outDur };
 }
 
+/**
+ * O relógio da digitação de um texto com `chars` letras no instante `local`: quantas aparecem e quando cada uma aparece
+ * (Digitando) ou some (Apagando). null: o texto não é digitado. O desenho e a caixa que cresce usam a mesma conta.
+ */
+export function typedAt(c: TextFxClip, local: number, chars: number): TypingClock | null {
+  const fx = c.textFx;
+  const typing = fx?.in?.effect === 'typewriter';
+  const back = fx?.out?.effect === 'backspace';
+  if (!fx || (!typing && !back)) return null;
+  const { inDur, outDur } = fxSpans(fx, c.duration, chars, wordsOf(c.text ?? ''));
+  const outStart = c.duration - outDur;
+  const on = (i: number) => (typing ? (inDur * i) / chars : -Infinity);
+  const off = (i: number) => (back ? outStart + outDur * (1 - (i - 1) / chars) : Infinity);
+  const erasing = back && outDur > 0 && local >= outStart;
+  const shown = erasing
+    ? Math.ceil((1 - clamp01((local - outStart) / outDur)) * chars - 1e-6)
+    : typing && inDur > 0 && local < inDur
+      ? Math.floor(clamp01(local / inDur) * chars + 1e-6)
+      : chars;
+  return { total: chars, shown, erasing, on, off };
+}
+
 // ---------- o quadro: o que cada letra faz no instante ----------
 
 /** Uma letra no instante: deslocamento (px do projeto), tamanho, giro (graus), opacidade, troca de letra e cor. */
@@ -949,7 +972,7 @@ export function textFxFrame(c: TextFxClip, local: number, chars: number, fs: num
     switch (id) {
       case 'typewriter': {
         // Letra por letra; o cursor fica logo depois da última que apareceu.
-        const shown = Math.floor(u * chars + 1e-6);
+        const shown = typedAt(c, local, chars)!.shown;
         fns.push((g) => (g.i < shown ? idle() : null));
         cursor = { after: shown - 1, on: true };
         keys.push(`c${shown}`);
@@ -1081,7 +1104,7 @@ export function textFxFrame(c: TextFxClip, local: number, chars: number, fs: num
     keys.push(`o:${id}:${Math.round(v * 1000)}`);
     switch (id) {
       case 'backspace': {
-        const left = Math.ceil((1 - v) * chars - 1e-6);
+        const left = typedAt(c, local, chars)!.shown;
         fns.push((g) => (g.i < left ? idle() : null));
         cursor = { after: left - 1, on: true };
         keys.push(`c${left}`);

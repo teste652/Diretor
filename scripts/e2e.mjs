@@ -15781,6 +15781,37 @@ await app.close();
     swap?.ok === true && swap.encoder === 'x264' && existsSync(mp4Swap) && readFileSync(mp4Swap).length > 2000 && swapLine?.trocouCodificador?.frames === 20 && swapLine.ok === true,
     JSON.stringify({ swap, troca: swapLine?.trocouCodificador, ok: swapLine?.ok }),
   );
+  // Caixa do texto e Virar outra camada, pela tela: a caixa acompanha as letras, e a forma encaixa na outra e troca.
+  await ops([
+    { op: 'addClip', clip: { kind: 'shape', id: 'vc_de', name: 'Cartão', start: 0, duration: 4, shape: { type: 'rect', width: 200, height: 200, radius: 0, color: '#ff0000' } } },
+    { op: 'setProperty', clipId: 'vc_de', prop: 'x', value: -400 },
+    { op: 'addClip', clip: { kind: 'shape', id: 'vc_para', name: 'Moldura', start: 0, duration: 4, shape: { type: 'rect', width: 300, height: 160, radius: 30, color: '#0000ff' } } },
+    { op: 'setProperty', clipId: 'vc_para', prop: 'x', value: 300 }, { op: 'setProperty', clipId: 'vc_para', prop: 'rotZ', value: 10 },
+    { op: 'addClip', clip: { kind: 'title', id: 'vc_txt', text: 'Quanto custa viajar para a Europa?', start: 0, duration: 4, style: { fontSize: 40 }, textFx: { in: { effect: 'typewriter', duration: 2 } } } },
+  ], 'caixa e encaixe');
+  const pickClip = async (id) => {
+    await pageR.evaluate((id) => { window.__diretor.session.setSelection({ clipIds: [id] }); window.__diretor.playback.set({ time: 1, playing: false }); }, id);
+    await pageR.waitForTimeout(200);
+  };
+  await pickClip('vc_txt');
+  await pageR.locator('[data-testid=box-fill]').click();
+  await pageR.locator('[data-testid=box-maxWidth]').fill('420');
+  await pageR.locator('[data-testid=box-maxWidth]').press('Enter');
+  await pageR.locator('[data-testid=box-typing]').click();
+  await pageR.locator('[data-testid=box-tail-left-bottom]').click();
+  await pickClip('vc_de');
+  await pageR.locator('[data-testid=match-pick]').click();
+  await pageR.locator('[data-testid=match-list]').selectOption('vc_para');
+  await pageR.waitForTimeout(300);
+  const made = await pageR.evaluate(() => {
+    const p = window.__diretor.session.project;
+    const c = (id) => p.clips.find((x) => x.id === id);
+    const last = (prop) => c('vc_de').props[prop]?.keyframes.at(-1)?.v;
+    return { box: c('vc_txt').style.box, x: last('x'), rotZ: last('rotZ'), w: last('shapeWidth'), h: last('shapeHeight'), off: last('opacity'), on: c('vc_para').props.opacity.keyframes.at(-1)?.v };
+  });
+  check('Caixa do texto pela tela: largura máxima, rabicho e acompanhar a digitação', made.box?.maxWidth === 420 && made.box.typing === true && made.box.tail?.side === 'left', JSON.stringify(made.box));
+  check('Virar outra camada pela tela: lugar, giro e tamanho da outra, e a troca no fim', Math.abs(made.x - 300) < 1 && Math.abs(made.rotZ - 10) < 0.1 && Math.abs(made.w - 300) < 1 && Math.abs(made.h - 160) < 1 && made.off === 0 && made.on === 1, JSON.stringify(made));
+  await ops(['vc_txt', 'vc_de', 'vc_para'].map((clipId) => ({ op: 'removeClip', clipId })), 'limpa');
   await pageR.evaluate(() => window.__diretor.flushProjects());
   await appR.close();
   writeFileSync(join(out, 'resultado.json'), JSON.stringify(results, null, 2));

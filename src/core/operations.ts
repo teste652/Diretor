@@ -6,6 +6,7 @@ import { type Cover, normalizeCover } from './cover';
 import { type ClipGlue, type GlueMark, normalizeGlue } from './glue';
 import { type ClipPin, groupMembers, isGroup, normalizePin } from './attach';
 import { isWave, wavesChanged } from './waves';
+import { MATCH_KEYS, MATCH_LIMITS, type MatchLayerOp, planMatch } from './matchLayer';
 import { CUT_ZOOM_MAX, cutZoomOps, type CutZoomOp, planCutZoom, planSceneZoom, sceneZoomOps, type SceneZoomOp } from './sceneZoom';
 import { groupBlock, groupOps, moveAll, pinBlock, pinOps, planPin, simplifyOps, SMOOTH_PROPS, ungroupOps } from './attachOps';
 import { ARRANGE_KEYS, type ArrangeSpec, arrangeErrors, arrangeOps } from './arrange';
@@ -162,6 +163,7 @@ import { captionTemplate, captionWords, emojiError, emojiFor, tallCaptionY } fro
 import { CAPTION_SPLITS, type CaptionSplit, captionTitleId, captionTitleOps } from './captionTitles';
 import { canonicalFamily } from './fonts';
 import { normalizeWords, wordErrors, type WordStyle } from './words';
+import { boxErrors, normalizeBox } from './textBox';
 import { NEON_FILLS, NEON_KEYS, NEON_LIMITS, normalizeNeon } from './neon';
 import { FREEZE_DEFAULT, FREEZE_MAX, freezePlacement, freezeTarget, isFrozen } from './freeze';
 import { clipsSpan, freshKeyframeIds, relinkClips, withEffects } from './clipboard';
@@ -943,6 +945,7 @@ export type Op =
   | { op: 'setPin'; clipId: string; pin: ClipPin | null }
   /** Macros: o zoom da cena e o zoom que atravessa o corte viram keyframes de Tamanho e Posição (src/core/sceneZoom.ts). */
   | SceneZoomOp
+  | MatchLayerOp
   | CutZoomOp
   /** Pincel do recorte automático: "é pessoa" / "é fundo" (src/core/cutoutPaint.ts). */
   | PaintOp
@@ -1136,7 +1139,7 @@ const speedDuration = (c: Clip, sp: number): number => round((c.duration * speed
 const CAPTION_PRESET_NAMES: CaptionPreset[] = CAPTION_PRESET_IDS;
 const PRESET_LIST = CAPTION_PRESET_IDS.join(', ');
 const COLOR_RE = /^(#[0-9a-f]{3,4}|#[0-9a-f]{6}|#[0-9a-f]{8}|(rgb|rgba|hsl|hsla)\([\d\s.,%+-]+\)|[a-z]{3,24})$/i;
-const STYLE_KEYS = ['fontFamily', 'fontSize', 'fontWeight', 'color', 'background', 'align', 'shadow', 'stroke', 'strokeWidth', 'stroke2', 'stroke2Width', 'caps', 'accent', 'wrap', 'letterSpacing', 'wordSpacing', 'lineHeight', 'glow', 'neon'];
+const STYLE_KEYS = ['fontFamily', 'fontSize', 'fontWeight', 'color', 'background', 'align', 'shadow', 'stroke', 'strokeWidth', 'stroke2', 'stroke2Width', 'caps', 'accent', 'wrap', 'letterSpacing', 'wordSpacing', 'lineHeight', 'glow', 'neon', 'box'];
 const CHANGE_KEYS = ['name', 'start', 'duration', 'in', 'speed', 'text', 'style', 'preset', 'muted', 'fadeIn', 'fadeOut', 'threeD', 'parentId', 'solid', 'shape', 'mask', 'matte', 'emphasis', 'words', 'emoji', 'counter', 'anchor', 'fit', 'front', 'cutoutTune', 'cutout', 'row', 'behind', 'textFx', 'morph', 'effect', 'soundFx', 'tone', 'videoFx', 'blend', 'blur', 'sceneLight', 'wave', 'shadow', 'shadow2', 'shadow3', 'repeat', 'motionBlur', 'level', 'fogColor', 'colorKey', 'flipX', 'flipY', 'ownPerspective'];
 /** Campos de updateClip que aceitam null (tirar). */
 const NULLABLE_KEYS = ['words', 'parentId', 'solid', 'mask', 'matte', 'counter', 'anchor', 'textFx', 'morph', 'soundFx', 'tone', 'videoFx', 'blend', 'blur', 'sceneLight', 'shadow', 'shadow2', 'shadow3', 'repeat', 'motionBlur', 'level', 'fogColor', 'colorKey', 'flipX', 'flipY', 'ownPerspective'];
@@ -1198,6 +1201,7 @@ const OP_KEYS: Record<Op['op'], string[]> = {
   pin: ['clipId', 'solveId', 'videoId', 'at', 'time', 'size', 'turn', 'smooth', 'from', 'to', 'fix', 'clear', 'remove', 'keyframes', 'tolerance'],
   setPin: ['clipId', 'pin'],
   sceneZoom: ['clipId', 'from', 'to', 'start', 'end', 'at', 'time', 'center', 'ease', 'curve', 'carry', 'bars', 'remove'],
+  matchLayer: MATCH_KEYS,
   cutZoom: ['clipId', 'dir', 'zoom', 'zoomAfter', 'before', 'after', 'at', 'carry', 'remove'],
   paintCutout: ['clipId', 'id', 'mode', 'points', 'time', 'size', 'soft', 'pick', 'from', 'to', 'solveId', 'remove'],
   setPaint: ['clipId', 'strokes'],
@@ -1331,6 +1335,7 @@ function validateStyle(style: unknown, push: (code: OpError['code'], m: string) 
   if (s.wordSpacing !== undefined && (!isNum(s.wordSpacing) || s.wordSpacing < -100 || s.wordSpacing > 500)) push('out_of_range', 'style.wordSpacing (espaço a mais entre as palavras) vai de −100 a 500 px.');
   if (s.lineHeight !== undefined && (!isNum(s.lineHeight) || s.lineHeight < 0.6 || s.lineHeight > 3)) push('out_of_range', 'style.lineHeight vai de 0,6 a 3.');
   if (s.glow !== undefined && (!isStr(s.glow) || (s.glow !== '' && !COLOR_RE.test(s.glow.trim())))) push('invalid_param', 'style.glow (brilho) deve ser uma cor CSS ou "".');
+  if (s.box !== undefined) for (const e of boxErrors(s.box, (v) => COLOR_RE.test(v))) push('invalid_param', e);
   if (s.neon !== undefined && s.neon !== null && s.neon !== '') {
     if (isStr(s.neon)) {
       if (!COLOR_RE.test(s.neon.trim())) push('invalid_param', 'style.neon deve ser uma cor CSS, {"color","power"?,"size"?,"tube"?} ou "" (tira).');
@@ -2961,6 +2966,21 @@ export function validateOp(p: Project, o: Op, index = 0): OpError[] {
       if ('error' in plan) push('invalid_param', plan.error);
       break;
     }
+    case 'matchLayer': {
+      if (!need(o.clipId)) break;
+      if (!isStr(o.to) || !o.to) push('invalid_param', 'to: "frame" (a tela cheia) ou o id da outra camada.');
+      if (!isNum(o.at)) push('invalid_param', 'at: quando a animação começa (segundos da linha do tempo).');
+      for (const k of ['duration', 'motionBlur'] as const) {
+        const [lo, hi] = MATCH_LIMITS[k];
+        if (o[k] !== undefined && (!isNum(o[k]) || o[k]! < lo || o[k]! > hi)) push('out_of_range', `${k} vai de ${lo} a ${hi}.`);
+      }
+      for (const k of ['reverse', 'corners', 'turn', 'hideOther'] as const) if (o[k] !== undefined && typeof o[k] !== 'boolean') push('invalid_param', `${k} deve ser true ou false.`);
+      checkEase(o.ease, o.curve);
+      if (e.length) break;
+      const plan = planMatch(p, o);
+      if ('error' in plan) push('invalid_param', plan.error);
+      break;
+    }
     case 'sceneZoom':
     case 'cutZoom': {
       const c = need(o.clipId);
@@ -3910,6 +3930,11 @@ export function expandOp(p: Project, o: Op): Op[] {
   if (o.op === 'followTrack') return followOps(p, findClip(p, o.clipId) as VideoClip, trackStore.get(o.trackId)!, o.target, { size: o.size, tolerance: o.tolerance });
   if (o.op === 'glue3d') return glueOps(p, o);
   if (o.op === 'pin') return applyOps(p, pinOps(p, o)).applied;
+  if (o.op === 'matchLayer') {
+    const plan = planMatch(p, o);
+    if ('error' in plan) throw new Error(plan.error);
+    return applyOps(p, plan.ops).applied;
+  }
   if (o.op === 'sceneZoom') return sceneZoomOps(p, o, applyOps);
   if (o.op === 'cutZoom') return cutZoomOps(p, o, applyOps);
   if (o.op === 'paintCutout') {
@@ -3941,11 +3966,15 @@ export function expandOp(p: Project, o: Op): Op[] {
   if (o.op === 'updateClip' && (o.set.start !== undefined || o.set.threeD !== undefined) && isGroup(findClip(p, o.clipId)!)) {
     // O grupo leva as camadas dele: no tempo, e para o espaço 3D (ou de volta).
     const c = findClip(p, o.clipId)!;
-    const { start, threeD } = o.set;
+    const { start, ...set } = o.set;
+    const { threeD } = set;
     const inside = groupMembers(p, c.id);
-    const ops: Op[] = [o];
     const delta = start === undefined ? 0 : round(start - c.start);
-    if (inside.length && Math.abs(delta) > EPS) ops.push({ op: 'shiftClips', clipIds: inside.map((m) => m.id), delta });
+    // O tempo vai numa operação só, com o grupo e as camadas: a proposta passa por aqui de novo ao ser aceita, e um
+    // `start` que continuasse no pedido levaria as camadas duas vezes.
+    const move = inside.length > 0 && Math.abs(delta) > EPS;
+    const ops: Op[] = !move ? [o] : Object.keys(set).length ? [{ ...o, set }] : [];
+    if (move) ops.push({ op: 'shiftClips', clipIds: [c.id, ...inside.map((m) => m.id)], delta });
     if (threeD !== undefined) for (const m of inside) if (is3D(m) !== threeD) ops.push({ op: 'updateClip', clipId: m.id, set: { threeD } });
     return ops;
   }
@@ -4564,6 +4593,12 @@ function withStyle(base: TextStyle, patch: Partial<TextStyle> | undefined): Text
     const neon = normalizeNeon(patch.neon, base.neon);
     if (neon) out.neon = neon;
     else delete out.neon;
+  }
+  if (patch && 'box' in patch) {
+    // Só as chaves enviadas mudam; null numa chave volta ao padrão dela, e null na caixa volta à de sempre.
+    const box = normalizeBox(patch.box, base.box);
+    if (box) out.box = box;
+    else delete out.box;
   }
   // Contorno sem espessura: uma espessura boa para o tamanho da letra.
   if (out.stroke && out.strokeWidth === undefined) out.strokeWidth = Math.max(2, Math.round(out.fontSize * 0.08));
@@ -5378,6 +5413,7 @@ function applyPrimitive(p: Project, o: Op): void {
     case 'paintCutout':
     case 'erase':
     case 'pin':
+    case 'matchLayer':
     case 'sceneZoom':
     case 'cutZoom':
     case 'group':
@@ -5651,6 +5687,8 @@ export function describeOp(o: Op): string {
       return o.remove ? (o.keyframes ? 'Prender no vídeo: virar keyframes' : 'Soltar do vídeo') : o.fix ? 'Corrigir o lugar no vídeo' : 'Prender no vídeo';
     case 'setPin':
       return o.pin ? 'Prender no vídeo' : 'Soltar do vídeo';
+    case 'matchLayer':
+      return o.to === 'frame' ? (o.reverse ? 'Sair da tela cheia' : 'Abrir em tela cheia') : 'Virar outra camada';
     case 'sceneZoom':
       return o.remove ? 'Tirar o zoom da cena' : 'Zoom da cena';
     case 'cutZoom':
