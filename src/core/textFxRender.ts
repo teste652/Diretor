@@ -8,6 +8,7 @@ import { inWord, setTextFont, textOutlines, type TextLayout } from './render';
 import type { GlyphFx, TextFxFrame } from './textFx';
 import type { WordStyle } from './words';
 import { HOLO_COLORS, type VideoFill } from './textFx';
+import { graphemes } from './typing';
 import { forgetOnCanvasLoss } from './lostCanvases';
 
 type Ctx2D = CanvasRenderingContext2D | OffscreenCanvasRenderingContext2D;
@@ -39,6 +40,20 @@ interface Glyph {
   /** Posição entre as letras visíveis e a palavra (−1 nos espaços). */
   i: number;
   word: number;
+  /** Escrita errada, por cima da linha (Errar e corrigir). */
+  typo?: boolean;
+}
+
+/** As letras erradas, uma depois da outra, a partir da última certa (`glue`) ou do lugar da próxima. */
+function typoGlyphs(ctx: Ctx2D, glyphs: Glyph[], typo: NonNullable<TextFxFrame['typo']>): Glyph[] {
+  const last = glyphs.find((g) => g.i === typo.after - 1);
+  const next = glyphs.find((g) => g.i === typo.after);
+  const from = typo.glue ? last : (next ?? last);
+  if (!from) return [];
+  const x0 = from === last ? from.x + from.w : from.x;
+  const chars = graphemes(typo.text);
+  const pre = prefixWidths(ctx, chars);
+  return chars.map((ch, j) => ({ ch, line: from.line, x: x0 + pre[j], w: pre[j + 1] - pre[j], space: /\s/.test(ch), i: typo.after + j, word: from.word, typo: true }));
 }
 
 /** Larguras acumuladas de cada linha (a mesma letra, o mesmo espaço entre letras): medir uma vez por linha. */
@@ -85,7 +100,7 @@ export function layoutGlyphs(ctx: Ctx2D, lines: string[], style: TextStyle, tw: 
   let word = -1;
   const heavy = !!words?.some((w) => w.weight);
   lines.forEach((line, li) => {
-    const chars = Array.from(line);
+    const chars = graphemes(line);
     const pre = heavy ? weightedWidths(ctx, chars, style, words!, word) : prefixWidths(ctx, chars);
     const lw = pre[pre.length - 1];
     const x0 = align === 'left' ? -tw / 2 : align === 'right' ? tw / 2 - lw : -lw / 2;
@@ -275,8 +290,11 @@ function paintTextFx(ctx: Ctx2D, c: TitleClip | CaptionClip, L: TextLayout, k: n
   const glyphs = layoutGlyphs(ctx, L.lines, s, tw, L.words);
   const n = L.typed?.n ?? glyphs.reduce((m, g) => (g.space ? m : m + 1), 0);
   const words = L.typed?.words ?? glyphs.reduce((m, g) => Math.max(m, g.word + 1), 0);
+  // Digitando, a palavra errada antes de corrigir: as letras dela entram na linha, onde a certa sairia.
+  if (fr.typo && !L.typed) glyphs.push(...typoGlyphs(ctx, glyphs, fr.typo));
+  const seen = fr.typo ? fr.typo.after - 1 : Infinity;
   const tfs: (GlyphFx | null)[] = glyphs.map((g) =>
-    g.space ? null : fr.glyph({ i: g.i, n, word: g.word, words, ch: g.ch, x: g.x + g.w / 2, y: lineY(g.line) }),
+    g.space ? null : fr.glyph({ i: g.i > seen && (L.typed || g.typo) ? seen : g.i, n, word: g.word, words, ch: g.ch, x: g.x + g.w / 2, y: lineY(g.line) }),
   );
   // Apagada é só transparente, a não ser no tubo apagado do neon, que mostra a letra inteira.
   const lit = L.part === 'solid' ? () => 1 : (t: GlyphFx) => t.light ?? 1;
@@ -572,7 +590,11 @@ function paintTextFx(ctx: Ctx2D, c: TitleClip | CaptionClip, L: TextLayout, k: n
     const visible = glyphs.filter((g) => !g.space);
     let x: number;
     let line: number;
-    if (cur.after < 0 || !visible.length) {
+    const slip = fr.typo && visible.filter((g) => (L.typed ? g.i >= fr.typo!.after : g.typo)).at(-1);
+    if (slip) {
+      x = slip.x + slip.w + fs * 0.04;
+      line = slip.line;
+    } else if (cur.after < 0 || !visible.length) {
       const first = visible[0] ?? glyphs[0];
       x = first ? first.x : 0;
       line = first ? first.line : 0;
@@ -584,8 +606,8 @@ function paintTextFx(ctx: Ctx2D, c: TitleClip | CaptionClip, L: TextLayout, k: n
     const prevFilter = ctx.filter;
     ctx.filter = 'none';
     kit.noShadow();
-    ctx.fillStyle = s.color;
-    const w = Math.max(1.5, fs * 0.07);
+    ctx.fillStyle = cur.color ?? s.color;
+    const w = cur.width ?? Math.max(1.5, fs * 0.07);
     ctx.fillRect(x, lineY(line) - fs * 0.48, w, fs * 0.96);
     ctx.filter = prevFilter;
   }

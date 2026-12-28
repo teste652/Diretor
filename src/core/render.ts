@@ -51,6 +51,7 @@ import { FRAME_SLACK } from './time';
 import { applySceneLight, type SceneLight } from './sceneLight';
 import { needsBehind, needsBackdrop, type TextFxFrame, textFxFrame, typedAt } from './textFx';
 import { drawTextFx, type TextPart } from './textFxRender';
+import { letterCount } from './typing';
 import { hiddenByMorph, morphFrame, morphTravel } from './morphRender';
 import { textWords, type WordStyle } from './words';
 import { drawNeon, type NeonPass, neonReach } from './neon';
@@ -2701,7 +2702,7 @@ export function layoutText(ctx: Ctx2D, p: Project, c: TitleClip | CaptionClip, t
   const extra: Partial<TextLayout> = {};
   if (moves(c)) extra.glide = true;
   if (own) extra.words = own;
-  const letters = c.textFx ? Array.from(lines.join('')).filter((ch) => !/\s/.test(ch)).length : 0;
+  const letters = c.textFx ? letterCount(lines.join('')) : 0;
   if (c.textFx) {
     const fx = textFxFrame(c, t - c.start, letters, c.style.fontSize);
     if (fx) Object.assign(extra, { fx, frame: { w: W, h: H } });
@@ -2712,9 +2713,9 @@ export function layoutText(ctx: Ctx2D, p: Project, c: TitleClip | CaptionClip, t
     const clock = boxed.typing ? typedAt(c, t - c.start, letters) : null;
     let size: [number, number];
     if (clock) {
-      size = growingSize((n) => contentOf(typedLines(all, n)), clock, t - c.start, boxed.growTime ?? GROW_TIME);
-      if (clock.shown < clock.total) {
-        lines = typedLines(all, clock.shown);
+      size = growingSize((s) => contentOf(typedLines(all, s.n, s.wrong, s.glue)), clock, t - c.start, boxed.growTime ?? GROW_TIME);
+      if (clock.shown < clock.total || clock.wrong) {
+        lines = typedLines(all, clock.shown, clock.wrong, clock.glue);
         textWidth = Math.max(1, ...widthsOf(lines));
         textHeight = lineHeight * lines.length;
         extra.typed = { n: clock.total, words: textWords(all.join(' ')).length };

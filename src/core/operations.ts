@@ -158,6 +158,7 @@ import {
   splitTextFx,
   textEffect,
 } from './textFx';
+import { TYPING_KEYS, typingErrors, type TypingOptions } from './typing';
 import { type AddTemplateSpec, TEMPLATE_MAX_DURATION, TEMPLATE_MIN_DURATION, TITLE_TEMPLATE_IDS, templateIds, templateOps, titleTemplate } from './titles';
 import { captionTemplate, captionWords, emojiError, emojiFor, tallCaptionY } from './captions';
 import { CAPTION_SPLITS, type CaptionSplit, captionTitleId, captionTitleOps } from './captionTitles';
@@ -1062,7 +1063,7 @@ export type Op =
    * estilo) de um título ou legenda. `effect` null tira o efeito do lugar `slot` (sem slot: tira todos). Vira uma
    * updateClip com textFx.
    */
-  | ({ op: 'textEffect'; clipId: string; effect: string | null; slot?: TextFxSlot; duration?: number; amount?: number; colors?: string[]; soft?: number } & Pick<TextFxPick, (typeof CURVE_KEYS)[number] | FxExtra>)
+  | ({ op: 'textEffect'; clipId: string; effect: string | null; slot?: TextFxSlot; duration?: number; amount?: number; colors?: string[]; soft?: number } & Pick<TextFxPick, (typeof CURVE_KEYS)[number] | FxExtra> & { [K in keyof TypingOptions]?: TypingOptions[K] | null })
   /**
    * Etiquetas (src/core/tags.ts): setinhas num quadro, na régua (`at` da linha do tempo) ou presas num clipe (`clipId`
    * e `at` dentro dele). São só da pessoa (USER_ONLY_OPS); apagar um trecho (removeRanges) leva as da régua junto com
@@ -1151,7 +1152,7 @@ const MASK_ITEM_FIELDS = ['retouch', 'shape', 'invert', 'points', 'mode', 'perso
 const MATTE_FIELDS = ['clipId', 'mode', 'invert'];
 const SHAPE_KEYS = ['type', 'width', 'height', 'radius', 'color', 'color2', 'angle', 'radial', 'radialX', 'radialY', 'radialReach', 'color3At', 'stroke', 'strokeWidth', 'hollow', 'blur', 'color3', 'spin', 'pattern', 'lights', 'points', 'smooth', 'bend', 'sCurve', 'd', 'evenodd', 'from', 'to', 'drawStart', 'drawBack', 'tip', 'tail', 'dash', 'gap', 'dashMove', 'linkA', 'linkB'];
 const PATTERN_KEYS = ['type', 'color', 'size', 'width', 'moveX', 'moveY', 'fade', 'react'];
-const FX_PICK_KEYS = ['effect', 'duration', 'amount', 'colors', 'soft', ...CURVE_KEYS, ...FX_EXTRA_KEYS];
+const FX_PICK_KEYS = ['effect', 'duration', 'amount', 'colors', 'soft', ...CURVE_KEYS, ...FX_EXTRA_KEYS, ...TYPING_KEYS];
 const SOLID_KEYS = ['depth', 'bevel', 'material', 'side', 'sideBack', 'drawn'];
 /** Campos aceitos em cada operação (além de "op"): um campo com nome errado é recusado, não ignorado. */
 const OP_KEYS: Record<Op['op'], string[]> = {
@@ -1234,7 +1235,7 @@ const OP_KEYS: Record<Op['op'], string[]> = {
   addShine: ADD_SHINE_KEYS,
   addSoundEffect: ['effect', 'at', 'duration', 'id', 'amount'],
   cameraPass: ['clipId', 'at', 'duration', 'x', 'y', 'id'],
-  textEffect: ['clipId', 'effect', 'slot', 'duration', 'amount', 'colors', 'soft', ...CURVE_KEYS, ...FX_EXTRA_KEYS],
+  textEffect: ['clipId', 'effect', 'slot', 'duration', 'amount', 'colors', 'soft', ...CURVE_KEYS, ...FX_EXTRA_KEYS, ...TYPING_KEYS],
   captionToTitles: ['clipId', 'by', 'id'],
   animate: ['clipId', 'preset', 'start', 'duration', 'ease', 'curve', 'group'],
   addTag: ['tag'],
@@ -1750,6 +1751,9 @@ function validateCurve(effect: string | undefined, f: Record<string, unknown>, p
     else if (!('min' in x)) typeof v !== 'boolean' && push('invalid_param', `${prefix}${k} deve ser true ou false.`);
     else if (!isNum(v) || v < x.min || v > x.max) push('out_of_range', `${prefix}${k} vai de ${x.min} a ${x.max}.`);
   }
+  const typing = TYPING_KEYS.filter((k) => f[k] !== undefined);
+  if (typing.length && effect !== undefined && effect !== 'typewriter') push('invalid_param', `${prefix}${typing.join(', ')} vale(m) só no Digitando (typewriter).`);
+  else if (typing.length) for (const m of typingErrors(f, prefix)) push('invalid_param', m);
   const used = CURVE_KEYS.filter((k) => f[k] !== undefined);
   if (!used.length) return;
   if (effect !== undefined && !LETTER_TIMED[effect as TextFxPick['effect']]) return push('invalid_param', `${prefix}${used.join(', ')} vale(m) só em ${Object.keys(LETTER_TIMED).join(', ')}.`);
@@ -3391,7 +3395,7 @@ export function validateOp(p: Project, o: Op, index = 0): OpError[] {
       }
       if (o.slot !== undefined && !TEXT_FX_SLOTS.includes(o.slot)) push('invalid_param', 'slot: in (entrada), loop (o tempo todo), out (saída) ou look (estilo).');
       if (o.effect === null) {
-        if (o.duration !== undefined || o.amount !== undefined || o.colors !== undefined || o.soft !== undefined || [...CURVE_KEYS, ...FX_EXTRA_KEYS].some((k) => o[k] !== undefined))
+        if (o.duration !== undefined || o.amount !== undefined || o.colors !== undefined || o.soft !== undefined || [...CURVE_KEYS, ...FX_EXTRA_KEYS, ...TYPING_KEYS].some((k) => o[k] !== undefined))
           push('invalid_param', 'Para tirar (effect null), mande só o slot (sem slot: tira todos).');
         break;
       }
@@ -3924,7 +3928,7 @@ export function expandOp(p: Project, o: Op): Op[] {
     if (o.amount !== undefined) pick.amount = o.amount;
     if (o.colors !== undefined) pick.colors = o.colors.map((c) => c.trim());
     if (o.soft !== undefined) pick.soft = o.soft;
-    for (const k of [...CURVE_KEYS, ...FX_EXTRA_KEYS]) if (o[k] !== undefined) (pick as Record<string, unknown>)[k] = o[k];
+    for (const k of [...CURVE_KEYS, ...FX_EXTRA_KEYS, ...TYPING_KEYS]) if (o[k] !== undefined) (pick as Record<string, unknown>)[k] = o[k];
     return [{ op: 'updateClip', clipId: o.clipId, set: { textFx: { [slot]: pick } } }];
   }
   if (o.op === 'followTrack') return followOps(p, findClip(p, o.clipId) as VideoClip, trackStore.get(o.trackId)!, o.target, { size: o.size, tolerance: o.tolerance });

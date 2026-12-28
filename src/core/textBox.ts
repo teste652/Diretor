@@ -4,6 +4,7 @@
 // conta que não depende da fonte e o desenho da caixa, um só para a prévia, a placa, o 3D e a exportação.
 
 import type { TextStyle } from './model';
+import { ERASE, graphemes, type TypingClock } from './typing';
 import { type LayerShadow, normalizeShadow, SHADOW_LIMITS } from './layerExtras';
 
 export interface TextTail {
@@ -179,54 +180,51 @@ export function boxContent(widths: number[], lineHeight: number, align: TextStyl
   return beside <= Math.max(w, room) ? [Math.max(w, beside), h] : [Math.max(w, corner), h + lineHeight];
 }
 
-/** O texto digitado até a letra `n` (sem contar espaços): as linhas que já têm letra, cortadas depois dela. */
-export function typedLines(lines: string[], n: number): string[] {
+/** O texto digitado até a letra `n` (sem contar espaços), com o que foi escrito errado depois dela: as linhas que já têm letra. */
+export function typedLines(lines: string[], n: number, wrong = '', glue = false): string[] {
   const out: string[] = [];
   let left = n;
+  let ended = true;
   for (const line of lines) {
     if (left <= 0) break;
-    const chars = Array.from(line);
+    const chars = graphemes(line);
     let end = chars.length;
     for (let i = 0; i < chars.length; i++) {
-      if (/\s/.test(chars[i])) continue;
+      if (/^\s+$/.test(chars[i])) continue;
       if (--left === 0) {
         end = i + 1;
+        ended = !chars.slice(end).join('').trim();
         break;
       }
     }
     out.push(chars.slice(0, end).join(''));
   }
+  // O erro sai onde a letra certa sairia: na mesma linha, ou na próxima se a de agora acabou.
+  if (wrong && (glue || !ended) && out.length) out[out.length - 1] += (glue ? '' : ' ') + wrong;
+  else if (wrong) out.push(...lines.slice(out.length).slice(0, Math.max(0, lines.slice(out.length).findIndex((l) => l.trim()))), wrong);
   return out.length ? out : [''];
-}
-
-/** Quando cada letra aparece e some (`typedAt`, em textFx.ts). */
-export interface TypingClock {
-  /** Letras do texto inteiro e as que aparecem agora. */
-  total: number;
-  shown: number;
-  /** Já está apagando. */
-  erasing: boolean;
-  /** O instante em que a letra `i` (1 a total) aparece ou some. */
-  on: (i: number) => number;
-  off: (i: number) => number;
 }
 
 /**
  * O tamanho do conteúdo no instante `local`, crescendo em `grow` segundos: a caixa já está pronta quando a letra aparece,
  * e encolhe depois que ela some. Sai só do instante, sem guardar nada: igual indo e voltando na linha do tempo.
  */
-export function growingSize(size: (n: number) => [number, number], k: TypingClock, local: number, grow: number): [number, number] {
+export function growingSize(size: (s: TypingClock['first']) => [number, number], k: TypingClock, local: number, grow: number): [number, number] {
   const soft = (u: number) => (u <= 0 ? 0 : u >= 1 ? 1 : u * u * (3 - 2 * u));
-  const out: [number, number] = [...size(k.shown)];
-  if (grow <= 0) return out;
-  let before = size(k.shown);
-  for (let i = k.shown + 1; i <= k.total; i++) {
-    const at = k.erasing ? 1 - soft((local - k.off(i)) / grow) : soft((local - (k.on(i) - grow)) / grow);
-    if (at <= 0) break;
-    const now = size(i);
-    out[0] += (now[0] - before[0]) * at;
-    out[1] += (now[1] - before[1]) * at;
-    before = now;
+  const now = k.done ? k.strokes[k.done - 1] : k.first;
+  if (grow <= 0) return size(now);
+  // De quando o tamanho já assentou para cá: cada tecla soma (ou tira) o pedaço dela.
+  let i = k.done;
+  while (i > 0 && k.strokes[i - 1].t > local - grow) i--;
+  let before = size(i ? k.strokes[i - 1] : k.first);
+  const out: [number, number] = [...before];
+  for (; i < k.strokes.length && k.strokes[i].t - grow < local; i++) {
+    const s = k.strokes[i];
+    const next = size(s);
+    const at = soft((local - (s.key === ERASE ? s.t : s.t - grow)) / grow);
+    out[0] += (next[0] - before[0]) * at;
+    out[1] += (next[1] - before[1]) * at;
+    before = next;
   }
   return out;
 }

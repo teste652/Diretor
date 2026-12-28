@@ -11,6 +11,7 @@ import { evalProp } from '../properties';
 import { sourceOf, voiceChain } from './voice';
 import { type ClipSoundFx, soundFxChain, soundFxChains } from './soundFx';
 import { toneChain, toneThenFx } from './tone';
+import { strokeSounds } from './keySound';
 import { sourceEnd, speedOf, tempoFilter, toTimelineEven as toTimeline } from '../speed';
 
 /** Borda sem vizinho (começo ou fim de som ao lado do silêncio): rampa curtinha contra estalo. */
@@ -369,7 +370,7 @@ export function compileAudioPlan(p: Project, speech?: SpeechMap): AudioPlan {
     if (!joined.has(s)) s.edgeIn = { len: EDGE_FADE_FRAMES, cross: false };
     if (!hasNext.has(s)) s.edgeOut = { len: EDGE_FADE_FRAMES, cross: false };
   }
-  return { segments: segs, frames };
+  return { segments: [...segs, ...strokeSounds(p, master)], frames };
 }
 
 

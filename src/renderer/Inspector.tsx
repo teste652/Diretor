@@ -1358,7 +1358,7 @@ function NeonFields({
               </button>
             </div>
           </div>
-          {hasExtra(fx?.in?.effect, 'wait') && (
+          {fx?.in?.effect !== 'typewriter' && hasExtra(fx?.in?.effect, 'wait') && (
             <div className="field" title="Quantos segundos depois do começo do texto a luz chega. Com o Tubo apagado ligado, o letreiro escuro aparece antes.">
               <label>Acender em</label>
               <div className="unit-field">

@@ -15,6 +15,7 @@ import { evalClipProp, propDef } from './properties';
 import { isActiveAt, visibleClipsAt } from './render';
 import { transitionSpans, visualExtent } from './transitions';
 import { fxSpans, wordsOf } from './textFx';
+import { CURSOR_END, letterCount } from './typing';
 
 /** Grade da assinatura: células no lado maior do quadro. */
 export const GRID_LONG = 32;
@@ -235,11 +236,11 @@ function textFxBusy(c: Clip, t0: number, t1: number): boolean {
   if ((c.kind !== 'title' && c.kind !== 'caption') || !c.textFx) return false;
   const fx = c.textFx;
   if (fx.loop) return true;
-  const { inDur, outDur } = fxSpans(fx, c.duration, [...c.text.replace(/\s+/g, '')].length, wordsOf(c.text));
+  const { inDur, outDur } = fxSpans(fx, c.duration, letterCount(c.text), wordsOf(c.text), c.text);
   const a = t0 - c.start;
   const b = t1 - c.start;
   // Digitando: o cursor ainda pisca um pouco depois da última letra.
-  const inEnd = inDur + (fx.in?.effect === 'typewriter' ? 0.8 : 0);
+  const inEnd = inDur + (fx.in?.effect === 'typewriter' ? (fx.in.cursor?.end ?? CURSOR_END) : 0);
   return (!!fx.in && a < inEnd + 1e-6 && b > -1e-6) || (!!fx.out && b > c.duration - outDur - 1e-6 && a < c.duration + 1e-6);
 }
 

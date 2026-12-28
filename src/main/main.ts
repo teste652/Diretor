@@ -6,7 +6,7 @@ import { stat } from 'node:fs/promises';
 import { constants as osConstants, setPriority } from 'node:os';
 import { basename, dirname, extname, join, resolve } from 'node:path';
 import { Readable } from 'node:stream';
-import { audioOnlyArgs, audioSources, buildFfmpegArgs, exportAudioFrames, fitLimiter, limiterScanArgs, type LoudnessMeasure, loudnessScanArgs, parseFfmpegProbe, parseLoudness, safeTarget } from '../core/export';
+import { audioOnlyArgs, audioSources, hasAudio, buildFfmpegArgs, exportAudioFrames, fitLimiter, limiterScanArgs, type LoudnessMeasure, loudnessScanArgs, parseFfmpegProbe, parseLoudness, safeTarget } from '../core/export';
 import { type SpeechMap, compileAudioPlan, duckPaths } from '../core/audio/plan';
 import { mixFileArgs, mixToFfmpeg, type MixRun } from './audioMix';
 import { candidateName } from '../core/exportSettings';
@@ -873,7 +873,7 @@ ipcMain.handle('export:start', async (_e, { project, outPath, encode, cache, pix
   const span = exportAudioFrames(project, fpsOut, cache?.range);
   // Só o áudio: o mixer manda o som direto ao ffmpeg, que grava o MP3 ou o WAV (sem quadros).
   if (content === 'audio') {
-    if (!audioSources(project).length) return fail('O projeto não tem som para exportar.');
+    if (!hasAudio(project)) return fail('O projeto não tem som para exportar.');
     const af = await audioFilesFor(project);
     if ('cancelled' in af) return fail('Cancelado.');
     if ('error' in af) return fail(af.error);
@@ -896,7 +896,7 @@ ipcMain.handle('export:start', async (_e, { project, outPath, encode, cache, pix
   }
   let withAudio = false;
   // Só o vídeo: sem mixar nada, o MP4 sai sem a faixa de som.
-  if (content !== 'video' && audioSources(project).length) {
+  if (content !== 'video' && hasAudio(project)) {
     const af = await audioFilesFor(project);
     if ('cancelled' in af) return fail('Cancelado.');
     if ('error' in af) return fail(af.error);
@@ -1177,7 +1177,7 @@ ipcMain.handle('export:freePath', (_e, dir: string, name: string, taken: string[
 const scans = new Map<number, { cancel: () => void }>();
 ipcMain.handle('export:loudness', async (_e, reqId: number, project: Project, fps: number, target?: number, limiter?: boolean) => {
   const goal = safeTarget(target);
-  if (!audioSources(project).length) return { measure: null };
+  if (!hasAudio(project)) return { measure: null };
   let cancelled = false;
   const ac = new AbortController();
   scans.set(reqId, { cancel: () => ((cancelled = true), ac.abort()) });

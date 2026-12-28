@@ -12,6 +12,7 @@
 // mais de 300 ms sem vez, e o som pulava 100 ms ("áudio travando").
 
 import { type AudioPlan, compileAudioPlan } from '../core/audio/plan';
+import { isKeySound } from '../core/audio/keySound';
 import { mixInto, type PcmReader } from '../core/audio/mix';
 import { covers, rangesBySource, windowOfFile } from '../core/audio/variantWindow';
 import { onFileChanged } from '../core/fileRev';
@@ -123,6 +124,8 @@ class Engine {
     // O som processado é feito só no pedaço que os clipes leem: um clipe esticado pede o pedaço maior.
     const ranges = rangesBySource(plan.segments);
     for (const s of plan.segments) {
+      // O som das teclas é feito na hora: não tem arquivo.
+      if (isKeySound(s.source)) continue;
       const cur = this.files.get(s.source);
       if (this.asking.has(s.source)) continue;
       const range = ranges.get(s.source) ?? null;
@@ -157,7 +160,7 @@ class Engine {
   ready(p: Project): boolean {
     const plan = this.planOf(p);
     this.askFiles(plan);
-    return !!this.context() && plan.segments.every((s) => !!this.files.get(s.source)?.file);
+    return !!this.context() && plan.segments.every((s) => isKeySound(s.source) || !!this.files.get(s.source)?.file);
   }
 
   private blockKey = (file: string, b: number) => `${file}|${b}`;
@@ -273,6 +276,7 @@ class Engine {
    * pronto saía duas vezes, pelo motor e pelo vídeo).
    */
   private playable(s: AudioPlan['segments'][number]): boolean {
+    if (isKeySound(s.source)) return true;
     if (!this.fileOf(s.source)) return false;
     const list = s.clipId ? this.sourcesByClip.get(s.clipId) : undefined;
     return !list || list.every((src) => !!this.fileOf(src));

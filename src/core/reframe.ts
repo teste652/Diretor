@@ -178,6 +178,8 @@ function scaleStyle(c: TitleClip | CaptionClip, u: number): void {
   if (st.letterSpacing) st.letterSpacing = round1(st.letterSpacing * u);
   if (st.wordSpacing) st.wordSpacing = round1(st.wordSpacing * u);
   if (st.box) st.box = scaleBox(st.box, u);
+  const caret = c.textFx?.in?.cursor;
+  if (caret?.width) c.textFx = { ...c.textFx, in: { ...c.textFx!.in!, cursor: { ...caret, width: round1(caret.width * u) } } };
 }
 
 /**
