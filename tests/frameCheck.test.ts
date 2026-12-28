@@ -189,6 +189,25 @@ describe('conferência quadro a quadro: continuidade', () => {
     expect(r.issues[0].message).toMatch(/De 4 a 4,5 s \(5 quadros\)/);
   });
 
+  it('buraco: um quadro sem vídeo na emenda, mesmo com um título por cima e olhando poucos quadros por segundo', () => {
+    const p = build([
+      { op: 'addClip', clip: { kind: 'video', id: 'v1', mediaId: 'm1', start: 0, duration: 4 } },
+      { op: 'addClip', clip: { kind: 'video', id: 'v2', mediaId: 'm1', start: 4 + 1 / 30, duration: 4, in: 10 } },
+      { op: 'addClip', clip: { kind: 'title', id: 't1', text: 'TV', start: 0, duration: 8 } },
+    ]);
+    // A 4 quadros por segundo nenhuma amostra cai no vão... e a 10, uma cai.
+    const r = checkFrames(p, sampleTimes(0, 7.9, 4).map((t) => ({ t: t + 0.05, sig: frame(tv(1)) })), 0.25);
+    expect(r.issues.map((i) => [i.kind, i.t, i.clipIds])).toEqual([['buraco', 4, ['v1', 'v2']]]);
+    expect(r.issues[0].message).toMatch(/1 quadro /);
+    // Com uma imagem cobrindo o quadro inteiro o vão não aparece: sem aviso.
+    const covered = build([
+      { op: 'addClip', clip: { kind: 'video', id: 'v1', mediaId: 'm1', start: 0, duration: 4 } },
+      { op: 'addClip', clip: { kind: 'video', id: 'v2', mediaId: 'm1', start: 4 + 1 / 30, duration: 4, in: 10 } },
+      { op: 'addClip', clip: { kind: 'image', id: 'bg', mediaId: 'tv1', start: 0, duration: 8 } },
+    ]);
+    expect(checkFrames(covered, samples(8, () => tv(1)), dt).issues).toEqual([]);
+  });
+
   it('preto no começo ou no fim do vídeo é escolha, não buraco', () => {
     const p = build([{ op: 'addClip', clip: { kind: 'video', id: 'v1', mediaId: 'm1', start: 1, duration: 4 } }]);
     const r = checkFrames(p, samples(5, (t) => (t < 1 - 1e-9 ? () => [0, 0, 0] : tv(1))), dt);

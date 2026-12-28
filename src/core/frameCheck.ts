@@ -295,6 +295,29 @@ function handovers(p: Project, clips: Clip[], dt: number): Handover[] {
   return out;
 }
 
+/** Um vão maior que isto (quadros) entre dois vídeos é escolha (um respiro no preto), não emenda aberta. */
+const GAP_MAX_FRAMES = 3;
+
+/**
+ * Os vãos curtos entre um vídeo e o seguinte em que cai pelo menos um quadro do projeto, vistos na linha do tempo (a
+ * conferência pode olhar menos quadros por segundo que o projeto e pular justamente esse). `t` é o primeiro quadro do
+ * vão, `to` o primeiro do vídeo seguinte.
+ */
+function videoGaps(p: Project, clips: Clip[]): { a: Clip; b: Clip; t: number; to: number; n: number; frame: number }[] {
+  const fps = p.settings.fps;
+  const out: { a: Clip; b: Clip; t: number; to: number; n: number; frame: number }[] = [];
+  let a: Clip | null = null;
+  for (const b of clips.filter((c) => c.kind === 'video').sort((x, y) => x.start - y.start)) {
+    if (a) {
+      const from = Math.ceil((a.start + a.duration) * fps - 1e-6);
+      const to = Math.ceil(b.start * fps - 1e-6);
+      if (to > from && to - from <= GAP_MAX_FRAMES) out.push({ a, b, t: from / fps, to: to / fps, n: to - from, frame: 1 / fps });
+    }
+    if (!a || b.start + b.duration > a.start + a.duration) a = b;
+  }
+  return out;
+}
+
 /**
  * Confere a sequência de quadros (em ordem, no mesmo tamanho) contra a linha do tempo. `dt` é o intervalo entre as
  * amostras (1/fps da conferência).
@@ -370,6 +393,26 @@ export function checkFrames(p: Project, samples: FrameSample[], dt: number): Fra
       }
       gapStart = -1;
     }
+  }
+
+  // Um vão curto entre dois vídeos com um texto ou uma forma por cima: há camada na tela, mas atrás dela fica preto.
+  for (const h of videoGaps(p, clips)) {
+    if (h.t < first - 1e-6 || h.to > last + dt || taken(h.t, h.t)) continue;
+    // Uma imagem ou forma pode estar tapando o vão: só conta se o quadro mudou de verdade (ou se nada disso aparece).
+    if (visibleClipsAt(p, h.t).some((c) => c.kind === 'image' || c.kind === 'shape')) {
+      const i = samples.findIndex((x) => x.t >= h.t - 1e-6 && x.t < h.to - 1e-6);
+      if (i < 1 || i + 1 >= samples.length || pairs[i - 1].diff < JUMP_MIN || pairs[i].diff < JUMP_MIN) continue;
+    }
+    busy.push([h.t, h.t]);
+    issues.push({
+      kind: 'buraco',
+      t: r2(h.t),
+      frames: [h.t - h.frame, h.t, h.to].map(r3),
+      clipIds: [h.a.id, h.b.id],
+      strength: 1,
+      message: `Em ${fmt(h.t)} s há um vão de ${h.n} quadro${h.n > 1 ? 's' : ''} entre “${nameOf(p, h.a)}” e “${nameOf(p, h.b)}”: o vídeo pisca preto, mesmo com outra camada por cima.`,
+      fix: `Emende os dois: updateClip "${h.b.id}" com start ${r3(h.a.start + h.a.duration)} (o fim do primeiro).`,
+    });
   }
 
   // 3. Piscadas: o quadro do meio é diferente dos dois vizinhos, que são parecidos entre si.

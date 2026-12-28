@@ -33,6 +33,8 @@ Este arquivo registra mudanças para quem usa o Diretor e para continuar o traba
 - **Som ao aparecer** (Propriedades do grupo): um dos sons prontos toca no quadro em que o grupo entra.
 - **Proposta que muda o começo de um grupo:** as camadas de dentro andavam duas vezes. Agora andam junto com o grupo.
 - **Conserto na tela Exportar:** **Mover para a área livre** não mexe mais nos textos de dentro de um grupo (a hora, o nome e as mensagens de um celular). Antes eles saíam do lugar e desmontavam o desenho.
+- **Conserto do quadro preto na emenda:** vídeos seguidos postos pela IA podiam ficar com um vão de 1 milésimo e piscar preto por um quadro. Agora as pontas a menos de meio quadro se encostam.
+  - O `render_draft` passa a avisar um vão de até 3 quadros entre dois vídeos, mesmo com texto por cima e conferindo poucos quadros por segundo.
 - **Consertos para a IA que edita pelo Diretor:**
   - **Prévia e conferência voltam a funcionar no Claude de fora:** `preview_visual_edit` e `review_edit` eram recusadas inteiras pelo formato de um campo (`region`).
   - **Conferências na fila:** dois `render_draft` pedidos juntos se cancelavam. Agora um espera o outro; só sai da fila o de uma versão do projeto que já mudou.

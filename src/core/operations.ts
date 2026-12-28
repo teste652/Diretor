@@ -4756,6 +4756,35 @@ function defaultLayerDuration(p: Project, kind: ClipKind, start: number): number
   return 5;
 }
 
+/**
+ * A duração de um vídeo no milissegundo, arredondando as pontas e não o tamanho: com terços de segundo (2,8333 +
+ * 1,3333), arredondar cada número sozinho deixava 1 ms de vão até o vídeo seguinte, e o quadro que caía nele saía preto.
+ */
+const spanDuration = (start: number, duration: number): number => round(round(start + duration) - round(start));
+
+/**
+ * O vídeo que acabou de entrar ou de mudar (`ids`) encosta no vizinho da mesma linha quando o vão é de menos de meio
+ * quadro: ninguém deixa um vão assim de propósito, e nele cabe um quadro preto. Só ele cresce; o vizinho não muda.
+ */
+function closeVideoSeams(p: Project, ids: ReadonlySet<string>): void {
+  const near = 0.5 / p.settings.fps;
+  for (const c of p.clips) {
+    if (c.kind !== 'video' || !ids.has(c.id)) continue;
+    const end = round(c.start + c.duration);
+    let from = c.start;
+    let to = end;
+    for (const x of p.clips) {
+      if (x === c || x.kind !== 'video' || x.trackId !== c.trackId || (x.row ?? 0) !== (c.row ?? 0)) continue;
+      const xEnd = round(x.start + x.duration);
+      if (xEnd < c.start && c.start - xEnd < near) from = Math.min(from, xEnd);
+      if (x.start > end && x.start - end < near) to = Math.max(to, x.start);
+    }
+    if (from === c.start && to === end) continue;
+    c.start = from;
+    c.duration = round(to - from);
+  }
+}
+
 function applyPrimitive(p: Project, o: Op): void {
   switch (o.op) {
     case 'addMedia':
@@ -4848,6 +4877,7 @@ function applyPrimitive(p: Project, o: Op): void {
           ...(sp !== 1 && !frozen ? { speed: sp } : {}),
           ...(frozen ? { freeze: true } : {}),
         };
+        if (s.kind === 'video' && s.duration !== undefined) mc.duration = spanDuration(s.start ?? 0, s.duration);
         clip =
           s.kind === 'video'
             ? ({ ...mc, kind: 'video', ...l3d, ...(s.front ? { front: true } : {}), ...(s.cutout ? { cutout: true } : {}), ...(tune ? { cutoutTune: tune } : {}), ...(s.row ? { row: s.row } : {}) } satisfies VideoClip)
@@ -4939,7 +4969,7 @@ function applyPrimitive(p: Project, o: Op): void {
         }
       }
       // Tempos no milissegundo (a validação confere os valores recebidos).
-      const newDur = s.duration !== undefined ? round(s.duration) : c.duration;
+      const newDur = s.duration === undefined ? c.duration : c.kind === 'video' ? spanDuration(s.start ?? c.start, s.duration) : round(s.duration);
       const newIn = isMediaClip(c) && s.in !== undefined ? round(s.in) : undefined;
       // O conteúdo anda na tela 1/speed segundos para cada segundo do arquivo.
       const shift = isMediaClip(c) && newIn !== undefined && !o.slip ? -(newIn - c.in) / speedOf(c) : 0;
@@ -5667,6 +5697,9 @@ export function applyOps(project: Project, ops: Op[]): ApplyResult {
   const p: Project = structuredClone(project);
   const applied: Op[] = [];
   const errors: OpError[] = [];
+  const before = new Set(project.clips.map((c) => c.id));
+  /** Os vídeos que estas operações puseram ou mudaram de tempo: as pontas deles são conferidas no fim. */
+  const timed = new Set<string>();
   ops.forEach((raw, i) => {
     if (errors.length) return;
     const o = readColors(raw);
@@ -5687,8 +5720,12 @@ export function applyOps(project: Project, ops: Op[]): ApplyResult {
       wavesChanged();
       applied.push(prim);
     }
+    if (o.op === 'updateClip' && (o.set.start !== undefined || o.set.duration !== undefined)) timed.add(o.clipId);
+    if (o.op === 'addClip') for (const c of p.clips) if (!before.has(c.id)) timed.add(c.id);
   });
   if (errors.length) throw new OpValidationError(errors);
+  // No fim, e não a cada operação: numa troca de ordem, o vizinho do meio do caminho ainda vai sair dali.
+  if (timed.size) closeVideoSeams(p, timed);
   // Uma transição só existe numa emenda: a que ficou sem o vídeo do outro lado (mover, aparar sem ripple) sai.
   dropOrphanTransitions(p);
   // Uma camada que seguia outra que saiu do projeto passa a andar sozinha.
