@@ -7,6 +7,7 @@
 
 import type { Font } from 'opentype.js';
 import { FONTS, setUserFonts, type FontDef } from '../core/fonts';
+import type { PrepPoint } from '../core/prepWatch';
 
 type Loader = () => Promise<{ default: string }>;
 
@@ -86,8 +87,12 @@ function decode(b64: string): ArrayBuffer {
   return buf.buffer;
 }
 
+/** As fontes sendo abertas agora. */
+const opening = new Set<string>();
+
 async function loadOne(key: string, load: Loader): Promise<void> {
   const [family, weight, subset] = key.split('|');
+  opening.add(`${family} ${weight}`);
   try {
     const buf = decode((await load()).default);
     bytes.set(key, buf);
@@ -98,6 +103,8 @@ async function loadOne(key: string, load: Loader): Promise<void> {
     document.fonts.add(face);
   } catch (e) {
     console.warn(`Fonte ${family} ${weight} (${subset}) indisponível:`, e);
+  } finally {
+    opening.delete(`${family} ${weight}`);
   }
 }
 
@@ -143,6 +150,7 @@ async function loadUserFonts(): Promise<string[]> {
   // O leitor de fontes só carrega quando há fonte do usuário (o começo do app fica igual sem elas).
   const { parse } = await import('opentype.js');
   for (const { file, data } of files) {
+    opening.add(file);
     try {
       const buf = data.buffer.slice(data.byteOffset, data.byteOffset + data.byteLength) as ArrayBuffer;
       const d = describeFont(parse(buf));
@@ -165,6 +173,8 @@ async function loadUserFonts(): Promise<string[]> {
       fresh.add(userDefs.get(k)!.family);
     } catch (e) {
       console.warn(`Fonte ${file} ilegível:`, e);
+    } finally {
+      opening.delete(file);
     }
   }
   setUserFonts([...userDefs.values()]);
@@ -199,6 +209,12 @@ export async function addUserFonts(paths?: string[]): Promise<{ families: string
 
 /** Espera as fontes (começa a carregar, se ainda não começou). */
 export const fontsReady = (): Promise<void> => loadFonts();
+
+/** Em que ponto o carregamento está (para quem espera por ele saber se ainda anda). */
+export function fontsPoint(): PrepPoint {
+  const list = [...opening];
+  return { mark: `${bytes.size}|${list.join('|')}`, file: list[0] };
+}
 
 /** Muda quando as fontes terminam de carregar: quem guarda imagens de texto (a placa, o 3D) refaz as feitas antes. */
 export const fontsVersion = (): number => version;

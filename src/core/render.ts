@@ -46,8 +46,8 @@ import { drawnLine, lineReach, polysD, shapePolys, tipD, tipSize } from './shape
 import type { P2, Poly } from './svgPath';
 import { cssFont } from './fonts';
 import { emphasisOf, karaokeWord } from './captions';
-import { toSource } from './speed';
-import { FRAME_SLACK } from './time';
+import { shownSource } from './speed';
+import { coversFrame } from './time';
 import { applySceneLight, type SceneLight } from './sceneLight';
 import { needsBehind, needsBackdrop, type TextFxFrame, textFxFrame, typedAt } from './textFx';
 import { drawTextFx, type TextPart } from './textFxRender';
@@ -780,26 +780,18 @@ export function colorSize(r: { w: number; h: number }, f: { width: number; heigh
 }
 
 /**
- * Folga de `isActiveAt` (s) nos vídeos: só absorve o ruído do ponto flutuante nas pontas do
- * clipe. Quem precisa decidir do mesmo jeito qual trecho mostra um instante (a
- * agulha do Antes/Depois, os testes) usa esta constante, não o número solto.
- */
-export const ACTIVE_EPS = 1e-9;
-
-/**
- * O clipe aparece no instante `t`? Uma camada (título, imagem, forma...) criada na agulha aparece já naquele quadro: o
- * começo dela é guardado em milésimos e pode ficar um pouco depois do quadro (a 60 fps, 0,017 s contra 0,01667 s). As
- * duas pontas têm a mesma folga: camadas em seguida não se sobrepõem nem deixam buraco.
+ * O clipe aparece no instante `t`? O começo é guardado em milésimos e pode ficar um pouco depois do quadro em que foi
+ * posto (a 60 fps, 0,017 s contra 0,01667 s): ele aparece já naquele quadro. As duas pontas têm a mesma folga, em todos
+ * os tipos de clipe (`coversFrame`): os que vêm em seguida não se sobrepõem nem deixam um quadro sem nenhum.
  */
 export function isActiveAt(c: Clip, t: number): boolean {
-  const slack = c.kind === 'video' ? ACTIVE_EPS : FRAME_SLACK;
-  return t >= c.start - slack && t < c.start + c.duration - slack;
+  return coversFrame(c, t);
 }
 
 /** Tempo no arquivo original para o tempo `t` da linha do tempo. */
 export function sourceTime(c: VideoClip, t: number): number {
   // Quadro parado: sempre o mesmo quadro. Com velocidade, o arquivo anda `speed` segundos por segundo.
-  return toSource(c, t);
+  return shownSource(c, t);
 }
 
 /** Cada vídeo que precisa de quadro no instante `t` (os dois de uma transição também) e o ponto do arquivo dele. */

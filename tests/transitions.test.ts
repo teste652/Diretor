@@ -212,9 +212,13 @@ describe('transições: giro e rampa de velocidade', () => {
     expect(heldSourceTime(p, a, 3)).toEqual({ src: 5, hold: false });
     expect(heldSourceTime(p, a, 3.6)).toEqual({ src: 5.6, hold: false, rate: 1 });
     // Logo antes do corte: quase RAMP_PEAK vezes mais rápido e quase `extra` adiantado.
-    const late = heldSourceTime(p, a, 4 - 1e-6);
-    expect(late.rate).toBeCloseTo(RAMP_PEAK, 3);
-    expect(late.src).toBeCloseTo(6 + extra, 3);
+    const late = heldSourceTime(p, a, 4 - 6e-4);
+    expect(late.rate).toBeCloseTo(RAMP_PEAK, 1);
+    expect(late.src).toBeCloseTo(6 + extra, 2);
+    // No quadro do corte guardado em milésimos (até meio milésimo antes dele), já é o de depois, na rampa dele.
+    const edge = heldSourceTime(p, b, 4 - 3.4e-4);
+    expect(edge.rate).toBeCloseTo(RAMP_PEAK, 1);
+    expect(edge.src).toBeCloseTo(10 - extra, 2);
     // O de depois começa atrasado o mesmo tanto, rápido, e chega ao tempo normal no fim da janela.
     const early = heldSourceTime(p, b, 4);
     expect(early.rate).toBeCloseTo(RAMP_PEAK, 6);

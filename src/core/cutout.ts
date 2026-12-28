@@ -10,6 +10,7 @@ import { type FrameGrid, gridFrame } from './frameGrid';
 import { type ClipMatte, isPersonMatte } from './mask';
 import type { Project, VideoClip } from './model';
 import { toSource } from './speed';
+import { FRAME_SLACK } from './time';
 
 /** Quadros por bloco (um arquivo do cache por bloco). */
 export const CUTOUT_BLOCK = 64;
@@ -78,7 +79,8 @@ export function cutoutSpans(p: Project): CutoutSpan[] {
 /** Os blocos que cobrem um trecho do vídeo. */
 export function spanBlocks(s: CutoutSpan, g: FrameGrid, duration = Infinity): number[] {
   const at = (t: number) => gridFrame(Math.min(Math.max(0, toSource(s.clip, t)), Math.max(0, duration - 0.5 / g.fps)), g);
-  const a = cutoutBlock(at(s.from));
+  // O primeiro quadro do trecho pode cair até meio milésimo antes dele (coversFrame).
+  const a = cutoutBlock(at(Math.max(s.clip.start, s.from - FRAME_SLACK)));
   const b = cutoutBlock(at(Math.max(s.from, s.to - 1e-6)));
   return Array.from({ length: b - a + 1 }, (_, i) => a + i);
 }

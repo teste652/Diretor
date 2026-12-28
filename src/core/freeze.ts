@@ -3,7 +3,7 @@
 // (usar de fundo, pôr texto por cima). Ver `VideoClip.freeze` e as operações freezeFrame/insertFreeze.
 
 import { type Clip, type Project, type VideoClip } from './model';
-import { EPS, MIN_DURATION } from './time';
+import { coversFrame, EPS, MIN_DURATION } from './time';
 
 /** Duração do quadro parado quando não se diz outra (s), como no CapCut. */
 export const FREEZE_DEFAULT = 3;
@@ -20,7 +20,7 @@ export const isFrozen = (c: Clip): boolean => c.kind === 'video' && c.freeze ===
  */
 export function freezeTarget(p: Project, at: number, clipId?: string): VideoClip | undefined {
   const hidden = new Set(p.tracks.filter((t) => t.hidden).map((t) => t.id));
-  const covers = (c: Clip) => c.start - EPS <= at && at < c.start + c.duration - EPS;
+  const covers = (c: Clip) => coversFrame(c, at);
   const endsAt = (c: Clip) => Math.abs(c.start + c.duration - at) <= MIN_DURATION / 2;
   if (clipId !== undefined) {
     const c = p.clips.find((x) => x.id === clipId);

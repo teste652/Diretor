@@ -13,6 +13,7 @@
 import { type Clip, type ImageClip, type Project, type VideoClip, clipLabel } from './model';
 import { evalClipProp, propDef } from './properties';
 import { isActiveAt, visibleClipsAt } from './render';
+import { FRAME_SLACK } from './time';
 import { transitionSpans, visualExtent } from './transitions';
 import { fxSpans, wordsOf } from './textFx';
 import { CURSOR_END, letterCount } from './typing';
@@ -309,8 +310,9 @@ function videoGaps(p: Project, clips: Clip[]): { a: Clip; b: Clip; t: number; to
   let a: Clip | null = null;
   for (const b of clips.filter((c) => c.kind === 'video').sort((x, y) => x.start - y.start)) {
     if (a) {
-      const from = Math.ceil((a.start + a.duration) * fps - 1e-6);
-      const to = Math.ceil(b.start * fps - 1e-6);
+      // O primeiro quadro que `a` já não mostra e o primeiro que `b` mostra (a mesma folga de coversFrame).
+      const from = Math.ceil((a.start + a.duration - FRAME_SLACK) * fps);
+      const to = Math.ceil((b.start - FRAME_SLACK) * fps);
       if (to > from && to - from <= GAP_MAX_FRAMES) out.push({ a, b, t: from / fps, to: to / fps, n: to - from, frame: 1 / fps });
     }
     if (!a || b.start + b.duration > a.start + a.duration) a = b;

@@ -29,6 +29,7 @@ import { type ColorKey, normalizeColorKey } from './colorKey';
 import { canonicalFamily, DEFAULT_FONT } from './fonts';
 import { type NeonStyle, normalizeNeon } from './neon';
 import { normalizeSpeed, syncSpeed } from './speed';
+import { closeSavedSeams } from './videoSeams';
 import { type KeyboardSpec, normalizeKeyboard } from './keyboard';
 import { normalizeBox, type TextBox } from './textBox';
 import { FONT_SIZE_MAX, normalizeFit, type TextFit } from './textFit';
@@ -1315,6 +1316,8 @@ export function parseProject(json: unknown): Project {
   if (tags.length) project.tags = tags;
   const cover = normalizeCover(p.cover);
   if (cover) project.cover = cover;
+  // Um vão de menos de meio quadro entre dois vídeos (arredondamento de versões antigas) fecha: nele cabia um quadro preto.
+  closeSavedSeams(project);
   // Uma transição só existe numa emenda: a que ficou sem o vídeo do outro lado sai.
   dropOrphanTransitions(project);
   // Seguir só vale para uma camada 3D (ou câmera) que existe, sem voltas: o resto solta.

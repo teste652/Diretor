@@ -14,7 +14,7 @@ import { cutouts } from './cutouts';
 import { erases } from './erases';
 import { fileWatch } from './fileWatch';
 import { imageGetter, imagePool, previewImageGetter } from './images';
-import { fontsReady } from './fonts';
+import { fontsPoint, fontsReady } from './fonts';
 import { ExportVideos } from './exportVideos';
 import { ExportTimer } from './exportTimer';
 import { framesAgree, hasPicture, isRealGpu, READER_MATCH_LIMIT } from '../core/exportSurface';
@@ -23,6 +23,7 @@ import { FRAMES_AHEAD, Nv12Reader } from './nv12Pass';
 import { ExportProbe, isProbeFrame } from '../core/exportProbe';
 import { waitGpu, watchNatives } from './exportNatives';
 import { frameWork } from '../core/exportWork';
+import { orCancel, PrepCancelled, PrepStalled, prepStep } from '../core/prepWatch';
 import { missingOriginalNote } from './proxies';
 
 /** Quadro do preparo da prévia que passa disto prende a tela a ponto de se notar. */
@@ -131,6 +132,23 @@ export async function cancelExport(): Promise<void> {
   if (job.jobId != null) await window.diretor?.exportCancel(job.jobId);
 }
 
+/** Quanto se espera o preparo de um trecho parar antes de seguir sem ele. */
+const CACHE_STOP_MS = 5_000;
+
+/**
+ * Para o preparo de um trecho, se há um. Ele costuma parar no quadro em que está; preso numa espera do Chromium (um
+ * vídeo que não responde com a janela escondida), fica para trás: já está cancelado, termina sozinho quando a espera
+ * dele acabar, e não segura a exportação. Volta antes se `signal` for cancelado.
+ */
+export async function stopCacheJob(signal?: { cancelled: boolean }): Promise<void> {
+  const job = current;
+  if (!job?.cache) return;
+  void cancelExport().catch(() => undefined);
+  const until = performance.now() + CACHE_STOP_MS;
+  while (current === job && !signal?.cancelled && performance.now() < until) await new Promise((resolve) => setTimeout(resolve, 25));
+  if (current === job && !signal?.cancelled) current = null;
+}
+
 /**
  * Exporta usando o mesmo renderFrame da prévia. Cada quadro: posiciona os
  * vídeos no tempo exato, compõe no canvas (no tamanho da saída, com faixas pretas
@@ -146,13 +164,10 @@ export async function exportProject(
   if (!api) return { ok: false, error: 'Exportação disponível apenas no aplicativo.' };
   if (project.clips.length === 0) return { ok: false, error: 'O projeto está vazio.' };
   // O cache automático usa o mesmo exportador; uma exportação pedida pela pessoa tem prioridade.
-  if (current?.cache && !opts.cache) {
-    await cancelExport();
-    const deadline = Date.now() + 5_000;
-    while (current?.cache && Date.now() < deadline) await new Promise((resolve) => setTimeout(resolve, 25));
-  }
-  if (current) return { ok: false, error: 'Já há uma exportação em andamento.' };
   const signal = opts.signal ?? { cancelled: false };
+  if (current?.cache && !opts.cache) await stopCacheJob(signal);
+  if (signal.cancelled) return { ok: false, cancelled: true };
+  if (current) return { ok: false, error: 'Já há uma exportação em andamento.' };
   const me = { jobId: null as number | null, scanId: null as number | null, signal, abort: new AbortController(), cache: !!opts.cache };
   current = me;
   const cancelled: ExportResult = { ok: false, cancelled: true };
@@ -162,33 +177,42 @@ export async function exportProject(
   // Só o áudio: sem quadros (nem vídeos para abrir no Chromium, imagens ou fontes); o som sai direto no processo principal.
   const audioOnly = out?.content === 'audio' && !opts.cache;
   let look = opts.look;
+  // Cada espera de antes do primeiro quadro solta na hora ao cancelar e desiste (dizendo onde parou) sem andar por 60 s.
+  const abort = me.abort.signal;
+  let opening: string | undefined;
+  const onFile = (path: string) => void (opening = path);
+  const atFile = () => ({ mark: opening ?? '', file: opening });
+  // Janela minimizada ou escondida: sem isto, o Chromium segura os temporizadores já nesta parte.
+  if (!opts.cache) api.exportPreparing?.(true);
   try {
     if (!opts.cache) {
       // Um arquivo da Mídia trocado por outro com o mesmo nome entra no vídeo como está agora.
       progress?.({ frame: 0, total: 1, phase: 'checking' });
-      project = await fileWatch.sync(project);
-      if (look) look = { ...look, project: await fileWatch.sync(look.project) };
+      const sync = (p: Project) => prepStep('conferir os arquivos da Mídia', abort, () => fileWatch.sync(p), fileWatch.point);
+      project = await sync(project);
+      if (look) look = { ...look, project: await sync(look.project) };
       if (signal.cancelled) return cancelled;
     }
     if (!audioOnly) {
       // Antes de pedir o arquivo de saída: todos os vídeos abrem? (Cancelar aqui não abre a janela de salvar.)
       progress?.({ frame: 0, total: 1, phase: 'checking' });
       const seen = look ? nearLook(look, exportDuration(project)) : project;
-      const bad = await preflight(pool, seen, me.abort.signal);
+      const bad = await prepStep('abrir os vídeos', abort, () => preflight(pool, seen, abort, onFile), atFile);
       if (signal.cancelled) return cancelled;
       if (bad.length) return { ok: false, error: `Não consegui abrir estes vídeos:\n${bad.join('\n')}${missingOriginalNote(seen)}` };
-      const badImages = await imagePool.ready(seen, me.abort.signal);
+      opening = undefined;
+      const badImages = await prepStep('abrir as imagens', abort, () => imagePool.ready(seen, abort, onFile), atFile);
       if (signal.cancelled) return cancelled;
       // As fontes embutidas prontas antes do primeiro quadro (o MP4 nunca sai com a fonte de reserva).
-      await fontsReady();
+      await prepStep('abrir as fontes', abort, fontsReady, fontsPoint);
       if (signal.cancelled) return cancelled;
       if (badImages.length) return { ok: false, error: `Não consegui abrir estas imagens:\n${badImages.join('\n')}` };
       // O recorte automático da pessoa pronto no projeto todo (o vídeo nunca sai com o texto na frente dela por engano).
-      const badCuts = await cutouts.ready(seen, me.abort.signal);
+      const badCuts = await prepStep('recortar a pessoa', abort, () => cutouts.ready(seen, abort), cutouts.point);
       if (signal.cancelled) return cancelled;
       if (badCuts.length) return { ok: false, error: `Não consegui recortar a pessoa:\n${badCuts.join('\n')}` };
       // Os riscos apagados refeitos (o vídeo nunca sai com eles de volta).
-      const badErases = await erases.ready(seen, me.abort.signal);
+      const badErases = await prepStep('apagar do vídeo', abort, () => erases.ready(seen, abort), erases.point);
       if (signal.cancelled) return cancelled;
       if (badErases.length) return { ok: false, error: badErases.join('\n') };
     }
@@ -202,7 +226,7 @@ export async function exportProject(
     if (target !== null) {
       progress?.({ frame: 0, total: 1, phase: 'measuring' });
       me.scanId = ++scanSeq;
-      const r = await api.exportLoudness(me.scanId, project, fps, target, mode === 'alto');
+      const r = await orCancel(api.exportLoudness(me.scanId, project, fps, target, mode === 'alto'), abort);
       me.scanId = null;
       if (signal.cancelled || 'cancelled' in r) return cancelled;
       if ('error' in r) loudWarning = `${r.error} ${audioOnly ? 'O áudio' : 'O vídeo'} saiu com o volume original.`;
@@ -232,9 +256,30 @@ export async function exportProject(
     }
     if (res.ok && loudWarning) res.warning = [res.warning, loudWarning].filter(Boolean).join(' ');
     return res;
+  } catch (e) {
+    if (e instanceof PrepCancelled) return cancelled;
+    if (!(e instanceof PrepStalled)) throw e;
+    // Solta o que a etapa deixou rodando, para a próxima tentativa não esperar pelo mesmo.
+    me.abort.abort();
+    void api.exportLog?.(JSON.stringify({ kind: opts.cache ? 'trecho' : 'video', ok: false, parouEm: e.stage, arquivo: e.file ?? null, semAvancar: e.seconds }));
+    return { ok: false, error: e.message };
   } finally {
+    if (!opts.cache) api.exportPreparing?.(false);
     if (current === me) current = null;
     pool.dispose();
+  }
+}
+
+/**
+ * Começa a gravação no processo principal (que antes mistura o som, demorado num vídeo longo). Cancelar não espera por
+ * isso: o que começar depois de cancelado é parado assim que responder.
+ */
+async function startJob(start: ReturnType<NonNullable<typeof window.diretor>['exportStart']>, abort: AbortSignal): ReturnType<NonNullable<typeof window.diretor>['exportStart']> {
+  try {
+    return await orCancel(start, abort);
+  } catch (e) {
+    if (e instanceof PrepCancelled) void start.then((s) => (s && 'jobId' in s ? window.diretor?.exportCancel(s.jobId) : undefined)).catch(() => undefined);
+    throw e;
   }
 }
 
@@ -244,7 +289,7 @@ export async function exportProject(
  */
 async function encodeAudioOnly(
   project: Project,
-  me: { jobId: number | null; signal: { cancelled: boolean } },
+  me: { jobId: number | null; signal: { cancelled: boolean }; abort: AbortController },
   opts: { outPath?: string; onProgress?: (p: ExportProgress) => void; output?: ExportOutput },
   loudness: LoudnessMeasure | null,
   swapped?: { frames: number; readMs: number },
@@ -254,7 +299,7 @@ async function encodeAudioOnly(
   const cancelled: ExportResult = { ok: false, cancelled: true };
   const out = opts.output!;
   opts.onProgress?.({ frame: 0, total: 1, phase: 'audio' });
-  const started = await api.exportStart(project, opts.outPath, {
+  const encode = {
     width: out.width,
     height: out.height,
     fps: out.fps,
@@ -262,9 +307,10 @@ async function encodeAudioOnly(
     audioBitrate: out.audioBitrate,
     quickSync: false,
     loudness,
-    content: 'audio',
+    content: 'audio' as const,
     audioFormat: out.audioFormat ?? 'mp3',
-  });
+  };
+  const started = await startJob(api.exportStart(project, opts.outPath, encode), me.abort.signal);
   if (!started) return cancelled;
   if ('error' in started) return { ok: false, error: started.error };
   const { jobId, outPath } = started;
@@ -333,7 +379,7 @@ const SURFACE_CHECK_FRAMES = 120;
 async function renderAndEncode(
   project: Project,
   pool: VideoPool,
-  me: { jobId: number | null; signal: { cancelled: boolean } },
+  me: { jobId: number | null; signal: { cancelled: boolean }; abort: AbortController },
   opts: { outPath?: string; onProgress?: (p: ExportProgress) => void; output?: ExportOutput; cache?: CacheTarget; look?: ExportLook },
   loudness: LoudnessMeasure | null,
   swapped?: { frames: number; readMs: number },
@@ -361,7 +407,7 @@ async function renderAndEncode(
   // Com transparência, o quadro vai inteiro em RGBA (o NV12 não tem lugar para ela).
   let reader = onGpu && !out?.alpha && !(window as { __diretorDirectRead?: boolean }).__diretorDirectRead ? Nv12Reader.open(outW, outH) : null;
   const nv12 = !!reader;
-  const started = await api.exportStart(project, opts.outPath, encode, cache ? { key: cache.key, range: cache.range } : undefined, nv12 ? 'nv12' : 'rgba').catch((e: unknown) => {
+  const started = await startJob(api.exportStart(project, opts.outPath, encode, cache ? { key: cache.key, range: cache.range } : undefined, nv12 ? 'nv12' : 'rgba'), me.abort.signal).catch((e: unknown) => {
     reader?.dispose();
     throw e;
   });

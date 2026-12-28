@@ -12,7 +12,7 @@
 import { type Clip, type MediaItem, type Project, type VideoClip, findClip, in3D } from './model';
 import { evalClipProp, flatTurn } from './properties';
 import { sourceEnd, toSource, toTimeline } from './speed';
-import { SHOWN_SLACK } from './time';
+import { coversFrame, SHOWN_SLACK } from './time';
 import { renewCorners } from './cornerLens';
 import { median, triangulate } from './solve3d';
 
@@ -129,7 +129,7 @@ function solveFrame(s: SceneSolve, src: number, shown: boolean): number {
 
 /** O vídeo que segura a camada no instante `t`: o marcado, ou outro pedaço do mesmo arquivo que esteja na agulha. */
 export function glueVideo(p: Project, g: { solve: SceneSolve; videoId: string }, t: number): VideoClip | null {
-  const on = (c: Clip) => t >= c.start - 1e-6 && t < c.start + c.duration - 1e-6;
+  const on = (c: Clip) => coversFrame(c, t);
   const own = findClip(p, g.videoId);
   const v = own?.kind === 'video' && own.mediaId === g.solve.mediaId ? own : null;
   if (v && on(v)) return v;

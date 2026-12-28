@@ -2,7 +2,7 @@
 // as emendas que um rascunho cria e a agulha entre o Antes e o Depois.
 
 import { type Clip, type Project, type VideoClip, projectDuration } from './model';
-import { ACTIVE_EPS, isActiveAt } from './render';
+import { isActiveAt } from './render';
 import { EPS, SAME_T, SAMPLE, round } from './time';
 import { hasSpeedCurve, sourceEnd, speedOf, toSource, toTimeline } from './speed';
 
@@ -130,6 +130,9 @@ export function draftSeams(project: Project, view: Project): Seam[] {
   return out.sort((x, y) => x.at - y.at);
 }
 
+/** Folga (s) ao procurar um ponto do arquivo num pedaço: só absorve o ruído do ponto flutuante. */
+export const SOURCE_EPS = 1e-9;
+
 /**
  * Agulha do Antes/Depois: leva o instante `t` de `from` para o instante de `to`
  * que mostra o mesmo ponto do arquivo, ou para a borda do corte se esse ponto
@@ -142,7 +145,7 @@ export function draftSeams(project: Project, view: Project): Seam[] {
  *   vai para a imagem dele: a do de mesmo id ou, senão, a mais perto de `t`
  *   (empate: a do que começa antes). Para todos, o de mesmo id também, mostrar
  *   o ponto é tê-lo no intervalo meio-aberto [in, fim) do arquivo, com a folga
- *   de `isActiveAt` (`ACTIVE_EPS`) e não a de 1 amostra: o fim de um pedaço
+ *   de `SOURCE_EPS` e não a de 1 amostra: o fim de um pedaço
  *   não mostra o ponto. Assim, no ponto de uma divisão, quem mostra é o pedaço
  *   da direita, mesmo que tenha mudado de lugar, e não o fim do da esquerda,
  *   que ficou com o id.
@@ -167,6 +170,8 @@ export function mapPlayhead(from: Project, to: Project, t: number): number {
   const limited = () => Math.min(Math.max(t, 0), projectDuration(to));
   const p = from.clips.find((c): c is VideoClip => isVideo(c) && isActiveAt(c, t));
   if (!p) return limited();
+  // O primeiro quadro do vídeo pode cair até meio milésimo antes do começo guardado (coversFrame): vale o começo dele.
+  if (t < p.start) return Math.max(0, mapPlayhead(from, to, p.start) + t - p.start);
   // Sob a agulha, um quadro parado: o mesmo quadro parado do outro lado (pelo id), no mesmo ponto dele.
   if (p.freeze) {
     const q = to.clips.find((c) => c.id === p.id);
@@ -197,7 +202,7 @@ export function mapPlayhead(from: Project, to: Project, t: number): number {
   /**
    * O instante u de [uLo, uHi] mais tarde ('latest') ou mais cedo ('earliest') em que o conteúdo de `v`
    * aparece em `to`; 'exact' procura só o ponto uLo = uHi. No ponto, todos (o de mesmo id também) precisam
-   * mostrá-lo no meio-aberto com a folga de isActiveAt (ACTIVE_EPS, não 1 amostra): o fim de um pedaço não
+   * mostrá-lo no meio-aberto com a folga de SOURCE_EPS (não 1 amostra): o fim de um pedaço não
    * mostra o ponto, seja o do vizinho do arquivo, seja o do pedaço da esquerda de uma divisão. Num trecho, ao de
    * mesmo id basta encostar, com 1 amostra de folga (o fim do que ficou conta), e um de outro id precisa ter mais
    * de 1 amostra dele.
@@ -209,7 +214,7 @@ export function mapPlayhead(from: Project, to: Project, t: number): number {
     for (const { c: q } of touching(v.mediaId, lo, hi)) {
       if (!admitted(q, v)) continue;
       const qEnd = sourceEnd(q);
-      const shows = mode === 'exact' ? q.in - ACTIVE_EPS <= lo && lo < qEnd - ACTIVE_EPS : q.id === v.id || overlap(q.in, qEnd, lo, hi) > SAMPLE;
+      const shows = mode === 'exact' ? q.in - SOURCE_EPS <= lo && lo < qEnd - SOURCE_EPS : q.id === v.id || overlap(q.in, qEnd, lo, hi) > SAMPLE;
       if (!shows) continue;
       const src = latest ? Math.max(lo, Math.min(qEnd, hi)) : Math.min(hi, Math.max(q.in, lo));
       const hit = { u: toTimeline(v, src), image: toTimeline(q, src), same: q.id === v.id, start: q.start };

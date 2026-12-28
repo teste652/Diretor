@@ -30,7 +30,7 @@ import {
   renderSize,
 } from '../core/renderCache';
 import { activity, IDLE_MS } from './activity';
-import { cancelExport, exporterBusy, exportProject } from './exporter';
+import { exporterBusy, exportProject, stopCacheJob } from './exporter';
 import { cutouts } from './cutouts';
 import { erases } from './erases';
 import { proxies } from './proxies';
@@ -317,8 +317,13 @@ export const renderCache = {
     const j = job;
     if (!j) return;
     j.signal.cancelled = true;
-    await cancelExport();
-    await j.done;
+    await stopCacheJob();
+    // Parou (o aviso do fim chega já em seguida) ou ficou preso e foi deixado para trás: nada espera por ele sem limite.
+    await Promise.race([j.done, new Promise((r) => setTimeout(r, 200))]);
+    if (job === j) {
+      job = null;
+      emit();
+    }
   },
 };
 
@@ -340,7 +345,8 @@ async function renderPart(p: Project, part: PiecePart, quick: boolean): Promise<
   const size = renderSize(p.settings.width, p.settings.height);
   let resolveDone!: () => void;
   const done = new Promise<void>((res) => (resolveDone = res));
-  job = { key, part, quick, progress: 0, held: false, signal, done };
+  const mine = { key, part, quick, progress: 0, held: false, signal, done };
+  job = mine;
   emit();
   try {
     const res = await exportProject(p, {
@@ -348,10 +354,10 @@ async function renderPart(p: Project, part: PiecePart, quick: boolean): Promise<
       output: { ...size, fps: quick ? quickFps(p.settings.fps) : p.settings.fps, videoBitrate: RENDER_BITRATE, audioBitrate: 160_000, quickSync: true, volume: 'original', ...(quick ? { draft: true } : {}) },
       cache: { key: file, range: { start: part.start, end: part.end }, resolve: (m) => proxies.readyPath(m), hold },
       onProgress: (pr) => {
-        if (!job || pr.phase !== 'frames') return;
+        if (job !== mine || pr.phase !== 'frames') return;
         const v = pr.total ? pr.frame / pr.total : 0;
-        if (Math.floor(v * 100) !== Math.floor(job.progress * 100)) {
-          job.progress = v;
+        if (Math.floor(v * 100) !== Math.floor(mine.progress * 100)) {
+          mine.progress = v;
           emit();
         }
       },
@@ -371,7 +377,7 @@ async function renderPart(p: Project, part: PiecePart, quick: boolean): Promise<
     }
     return false;
   } finally {
-    job = null;
+    if (job === mine) job = null;
     resolveDone();
     emit();
   }

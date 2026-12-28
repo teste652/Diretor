@@ -14,6 +14,7 @@ import { textSize } from './textWidth';
 import { ANCHOR_SIDE, growSide, type CameraClip, type Clip, type Layer3DClip, type Project, type VideoClip, is3D, isSpatial, parentOf } from './model';
 import { type ClipGlue, glueCameraMatrix, glueLine } from './glue';
 import { evalClipProp, stretchOf } from './properties';
+import { coversFrame } from './time';
 
 /** Matriz 4×4 em colunas (como Matrix4.elements do three.js). */
 export type Mat4 = number[];
@@ -252,14 +253,12 @@ function rawWorld(p: Project, c: Layer3DClip, t: number, shown?: ShownTime): Mat
   return m;
 }
 
-const isActive = (c: Clip, t: number) => t >= c.start - 1e-9 && t < c.start + c.duration - 1e-9;
-
 /** A câmera que vale no instante `t`: a última da faixa Câmera que está ativa (faixa oculta: a padrão). */
 export function activeCamera(p: Project, t: number): CameraClip | null {
   const track = p.tracks.find((tr) => tr.kind === 'camera');
   if (!track || track.hidden) return null;
   let cam: CameraClip | null = null;
-  for (const c of p.clips) if (c.kind === 'camera' && c.trackId === track.id && isActive(c, t)) cam = c;
+  for (const c of p.clips) if (c.kind === 'camera' && c.trackId === track.id && coversFrame(c, t)) cam = c;
   return cam;
 }
 

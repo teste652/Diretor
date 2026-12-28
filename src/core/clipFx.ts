@@ -23,10 +23,13 @@ export function fxSpan(s: FxSpan, duration: number): [number, number] {
   return [a, b];
 }
 
-/** O efeito vale no instante `local` (s do clipe)? */
+/**
+ * O efeito vale no instante `local` (s do clipe)? Nas pontas do clipe quem decide é o próprio clipe: o primeiro quadro
+ * dele pode cair até meio milésimo antes do começo guardado (coversFrame), e o efeito já vale ali.
+ */
 export function fxActiveAt(s: FxSpan, duration: number, local: number): boolean {
   const [a, b] = fxSpan(s, duration);
-  return local >= a - 1e-9 && local < b - 1e-9;
+  return (a <= 0 || local >= a - 1e-9) && (b >= duration || local < b - 1e-9);
 }
 
 /** O efeito pega o clipe inteiro (sem trecho)? */

@@ -15955,6 +15955,278 @@ await app.close();
   writeFileSync(join(out, 'resultado.json'), JSON.stringify(results, null, 2));
 }
 
+// ---------- Exportar com a janela minimizada, cancelar no preparo e o quadro do corte ----------
+{
+  const color = (name, args) => {
+    const file = join(out, name);
+    execFileSync(FFMPEG, ['-y', '-loglevel', 'error', ...args, file]);
+    return file;
+  };
+  const still = (name, c) => color(name, ['-f', 'lavfi', '-i', `color=c=${c}:size=2400x1600`, '-frames:v', '1']);
+  const mpeg = ['-c:v', 'libx264', '-preset', 'ultrafast', '-pix_fmt', 'yuv420p'];
+  const env = { ...appEnv, DIRETOR_BRIDGE_FILE: join(out, 'janela-ponte.json'), DIRETOR_USER_DATA: join(out, 'janela-perfil'), DIRETOR_PROJECTS_DIR: join(out, 'janela-projetos') };
+  const until = async (cond, ms) => {
+    for (const end = Date.now() + ms; Date.now() < end; await new Promise((r) => setTimeout(r, 50))) if (await cond()) return true;
+    return false;
+  };
+  /**
+   * Abre o Diretor sem o Playwright: ele faz a página achar que está sempre na tela, e aqui ela precisa saber que foi
+   * minimizada. `page.evaluate` e `win` (um método da janela) falam direto com os dois processos.
+   */
+  const abrir = async () => {
+    const args = ['--inspect=0', '--remote-debugging-port=0', ...(installed ? [] : ['dist/main/main.cjs']), ...(process.platform === 'linux' ? ['--no-sandbox'] : []), '--disable-gpu', '--enable-unsafe-swiftshader'];
+    const proc = spawn(installed ?? electronPath, args, { env, stdio: ['ignore', 'ignore', 'pipe'] });
+    let said = '';
+    proc.stderr.on('data', (d) => (said += d));
+    const address = async (re) => {
+      if (!(await until(() => re.test(said), 30_000))) throw new Error(`O Diretor não abriu: ${said.slice(-300)}`);
+      return re.exec(said)[1];
+    };
+    const connect = async (url) => {
+      const ws = new WebSocket(url);
+      await new Promise((ok, no) => ((ws.onopen = ok), (ws.onerror = () => no(new Error(`sem conexão com ${url}`)))));
+      let n = 0;
+      const waiting = new Map();
+      ws.onmessage = (m) => {
+        const x = JSON.parse(m.data);
+        waiting.get(x.id)?.(x);
+        waiting.delete(x.id);
+      };
+      return async (expression) => {
+        const id = ++n;
+        const answer = new Promise((r) => waiting.set(id, r));
+        ws.send(JSON.stringify({ id, method: 'Runtime.evaluate', params: { expression, awaitPromise: true, returnByValue: true, includeCommandLineAPI: true } }));
+        const { result, error } = await answer;
+        if (error || result.exceptionDetails) throw new Error(error?.message ?? result.exceptionDetails.exception?.description ?? result.exceptionDetails.text);
+        return result.result.value;
+      };
+    };
+    const main = await connect(await address(/Debugger listening on (ws:\S+)/));
+    const port = /:(\d+)\//.exec(await address(/DevTools listening on (ws:\S+)/))[1];
+    let target;
+    await until(async () => (target = (await (await fetch(`http://127.0.0.1:${port}/json`)).json()).find((t) => t.type === 'page')), 30_000);
+    const run = await connect(target.webSocketDebuggerUrl);
+    const page = {
+      evaluate: (fn, arg) => run(`(${fn})(${JSON.stringify(arg) ?? ''})`),
+      waitForTimeout: (ms) => new Promise((r) => setTimeout(r, ms)),
+    };
+    await until(() => page.evaluate(() => !!window.__diretor), 30_000);
+    const win = (method) => main(`(() => { const r = require('electron').BrowserWindow.getAllWindows()[0].${method}(); return typeof r === 'boolean' ? r : null; })()`);
+    const close = async () => {
+      const gone = new Promise((r) => proc.once('exit', r));
+      await main("setTimeout(() => require('electron').app.quit(), 0) && null");
+      const timer = setTimeout(() => proc.kill('SIGKILL'), 10_000);
+      await gone;
+      clearTimeout(timer);
+    };
+    return [{ win, close }, page];
+  };
+  /** Um projeto salvo na pasta do teste. `change` mexe no arquivo como ele está gravado. */
+  const salvar = async (p, fps, ops, change) => {
+    await p.evaluate((fps) => window.__diretor.createNew({ id: '16x9', label: 'x', hint: '', width: 640, height: 360 }, fps), fps);
+    await until(() => p.evaluate(() => window.__diretor.projects.isOpen() && !window.__diretor.projects.isHome()), 15_000);
+    const r = await p.evaluate((list) => window.__diretor.session.dispatch(list, 'teste'), ops);
+    if (!r.ok) throw new Error(JSON.stringify(r));
+    await p.evaluate(() => window.__diretor.flushProjects());
+    const file = await p.evaluate(() => window.__diretor.session.filePath);
+    if (change) {
+      // O arquivo muda com o projeto fechado (na tela Projetos), como o de uma versão antiga.
+      await p.evaluate(() => window.__diretor.showProjects());
+      const data = JSON.parse(readFileSync(file, 'utf8'));
+      change(data.project ?? data);
+      writeFileSync(file, JSON.stringify(data));
+    }
+    return file;
+  };
+  const media = (id, path, more) => ({ op: 'addMedia', media: { id, path, name: basename(path), duration: 6, width: 1280, height: 720, hasAudio: false, ...more } });
+  const foto = (id, path) => media(id, path, { duration: 0, width: 2400, height: 1600, still: true });
+  const camada = (id, mediaId, start, duration) => ({ op: 'addClip', clip: { kind: 'image', id, mediaId, start, duration } });
+  const a1 = still('janela-a.png', '0xff00ff');
+  const b1 = still('janela-b.png', '0xff00ff');
+  const hd = color('janela-hd.mp4', ['-f', 'lavfi', '-i', 'testsrc2=size=1920x1080:rate=30:duration=4', ...mpeg]);
+
+  let [appJ, pageJ] = await abrir();
+  const comFotos = await salvar(pageJ, 30, [media('v', src), foto('f', a1), { op: 'addClip', clip: { kind: 'video', id: 'v1', mediaId: 'v', start: 0, duration: 4, in: 0 } }, camada('f1', 'f', 0, 4)]);
+  const pesado = await salvar(pageJ, 30, [
+    media('v', hd, { duration: 4, width: 1920, height: 1080 }),
+    foto('f', b1),
+    { op: 'addClip', clip: { kind: 'video', id: 'v1', mediaId: 'v', start: 0, duration: 4, in: 0 } },
+    { op: 'addClip', clip: { kind: 'video', id: 'v2', mediaId: 'v', start: 0, duration: 4, in: 0, row: 1 } },
+    camada('f1', 'f', 0, 4),
+  ]);
+  await appJ.close();
+
+  /** Minimiza a janela (no Linux do contêiner não há quem minimize: ela é escondida, e para a página dá no mesmo). */
+  const esconder = () => appJ.win(process.platform === 'win32' ? 'minimize' : 'hide');
+  let decodeReal = '';
+  const sair = async () => {
+    // Recém-aberto, o Diretor ainda vai mostrar a janela: só depois disso ela pode sair da tela.
+    await until(() => appJ.win('isVisible'), 15_000);
+    await esconder();
+    const fora = await until(() => pageJ.evaluate(() => document.hidden), 5_000);
+    // Escondido, o Chromium pode não responder ao decode() (o do Linux responde; o registro diz o deste computador):
+    // daqui em diante, ninguém pode contar com ele.
+    decodeReal ||= await pageJ.evaluate(async (path) => {
+      const img = new Image();
+      const opened = new Promise((r) => (img.onload = img.onerror = r));
+      img.src = `media://local/${encodeURIComponent(path)}`;
+      await opened;
+      return Promise.race([img.decode().then(() => 'respondeu', String), new Promise((r) => setTimeout(() => r('não respondeu em 3 s'), 3000))]);
+    }, b1);
+    await pageJ.evaluate(() => void (HTMLImageElement.prototype.decode = () => new Promise(() => undefined)));
+    return fora;
+  };
+  const voltar = async () => {
+    await appJ.win('restore');
+    await appJ.win('show');
+  };
+  /** Põe o projeto aberto na fila da exportação, como a tela Exportar. Devolve o número do item. */
+  const naFila = (file) =>
+    pageJ.evaluate((outPath) => {
+      const d = window.__diretor;
+      const output = { width: 640, height: 360, fps: d.session.project.settings.fps, videoBitrate: 2_000_000, audioBitrate: 128_000, quickSync: false, volume: 'original' };
+      return d.exportQueue.add({ label: 'x', outPath, project: d.session.project, output, estimate: { seconds: 1, bytes: 1 } }).id;
+    }, file);
+  const item = (id) =>
+    pageJ.evaluate((id) => {
+      const x = window.__diretor.exportQueue.items().find((it) => it.id === id);
+      return { state: x.state, phase: x.phase ?? null, frame: x.frame, total: x.total, error: x.result?.error ?? null };
+    }, id);
+  const acabou = async (id, ms = 90_000) => {
+    const t = Date.now();
+    await until(async () => ['done', 'failed', 'cancelled'].includes((await item(id)).state), ms);
+    return { ...(await item(id)), s: Math.round((Date.now() - t) / 100) / 10 };
+  };
+  /** A cor média de cada quadro de um pedaço do vídeo exportado. */
+  const cores = (file, crop = 'iw:ih') => {
+    const raw = execFileSync(FFMPEG, ['-loglevel', 'error', '-i', file, '-vf', `crop=${crop},scale=1:1:flags=area`, '-fps_mode', 'passthrough', '-pix_fmt', 'rgb24', '-f', 'rawvideo', '-'], { maxBuffer: 1 << 28 });
+    return Array.from({ length: raw.length / 3 }, (_, i) => [raw[i * 3], raw[i * 3 + 1], raw[i * 3 + 2]]);
+  };
+  const perto = (c, [r, g, b]) => Math.abs(c[0] - r) < 40 && Math.abs(c[1] - g) < 40 && Math.abs(c[2] - b) < 40;
+  /** O vídeo saiu inteiro e com a imagem em todos os quadros. */
+  const inteiro = (file) => {
+    if (!existsSync(file)) return 'sem arquivo';
+    const c = cores(file, '40:40');
+    return c.length === 120 && c.every((x) => perto(x, [255, 0, 255])) ? 'ok' : `${c.length} quadros, ${c.filter((x) => perto(x, [255, 0, 255])).length} com a imagem`;
+  };
+
+  // 1) Minimizado logo ao abrir, antes de a imagem carregar.
+  [appJ, pageJ] = await abrir();
+  const fora1 = await sair();
+  await pageJ.evaluate((f) => window.__diretor.openProject(f), comFotos);
+  const out1 = join(out, 'janela-1.mp4');
+  const r1 = await acabou(await naFila(out1));
+  check('exportar com a janela minimizada antes de as imagens carregarem: termina', fora1 && r1.state === 'done' && inteiro(out1) === 'ok', JSON.stringify({ fora1, decodeReal, ...r1, video: inteiro(out1) }));
+  if (r1.state === 'running') await appJ.close().then(async () => ([appJ, pageJ] = await abrir()));
+
+  // 2) Minimizado no meio da exportação.
+  await voltar();
+  await pageJ.evaluate((f) => window.__diretor.openProject(f), comFotos);
+  const out2 = join(out, 'janela-2.mp4');
+  const id2 = await naFila(out2);
+  await until(async () => (await item(id2)).frame >= 5, 60_000);
+  await esconder();
+  const meio = await item(id2);
+  const r2 = await acabou(id2);
+  check('minimizar no meio da exportação: termina', meio.state === 'running' && meio.frame < meio.total && r2.state === 'done' && inteiro(out2) === 'ok', JSON.stringify({ aoMinimizar: `${meio.frame}/${meio.total}`, ...r2, video: inteiro(out2) }));
+
+  // 3) Exportar com um trecho pesado sendo preparado e a janela minimizada.
+  await voltar();
+  await appJ.close();
+  [appJ, pageJ] = await abrir();
+  await pageJ.evaluate(() => window.__diretor.proxies.setEnabled(false));
+  const fora3 = await sair();
+  await pageJ.evaluate((f) => window.__diretor.openProject(f), pesado);
+  const preparando = await until(() => pageJ.evaluate(() => !!window.__diretor.renderCache.rendering()), 45_000);
+  const out3 = join(out, 'janela-3.mp4');
+  const r3 = await acabou(await naFila(out3));
+  check('exportar com um trecho pesado sendo preparado e a janela minimizada: termina', fora3 && preparando && r3.state === 'done' && inteiro(out3) === 'ok', JSON.stringify({ fora3, preparando, ...r3, video: inteiro(out3) }));
+  if (r3.state === 'running') await appJ.close().then(async () => ([appJ, pageJ] = await abrir()));
+  await pageJ.evaluate(() => window.__diretor.renderCache.setAuto(false));
+
+  // 4) Cancelar com o preparo preso (uma imagem que nunca responde), e a exportação seguinte.
+  await voltar();
+  await pageJ.evaluate((f) => window.__diretor.openProject(f), comFotos);
+  const prender = (on) =>
+    pageJ.evaluate((on) => {
+      const pool = window.__diretor.imagePool;
+      if (!on) return void delete pool.ready;
+      pool.ready = (p, _abort, onFile) => (onFile?.(p.media.find((m) => m.still).path), new Promise(() => undefined));
+    }, on);
+  await prender(true);
+  const out4 = join(out, 'janela-4.mp4');
+  const id4 = await naFila(out4);
+  await pageJ.waitForTimeout(1500);
+  const preso = await item(id4);
+  await pageJ.evaluate((id) => window.__diretor.exportQueue.cancel(id), id4);
+  const r4 = await acabou(id4, 10_000);
+  await prender(false);
+  const out5 = join(out, 'janela-5.mp4');
+  const r5 = r4.state === 'cancelled' ? await acabou(await naFila(out5)) : null;
+  check(
+    'cancelar durante o preparo: para em poucos segundos, e a exportação seguinte funciona',
+    preso.phase === 'checking' && r4.state === 'cancelled' && r4.s < 3 && !existsSync(out4) && r5?.state === 'done' && inteiro(out5) === 'ok',
+    JSON.stringify({ preso, cancelar: r4, seguinte: r5 }),
+  );
+
+  // 5) 60 s sem avançar (o relógio da página anda 15× mais rápido): para, diz onde parou e anota no registro.
+  if (r4.state === 'cancelled') {
+    await prender(true);
+    await pageJ.evaluate(() => {
+      const real = performance.now.bind(performance);
+      window.__relogio = real;
+      performance.now = () => real() * 15;
+    });
+    const r6 = await acabou(await naFila(out4), 30_000);
+    await pageJ.evaluate(() => void (performance.now = window.__relogio));
+    await prender(false);
+    const log = join(env.DIRETOR_USER_DATA, 'exportacao.log');
+    const linha = existsSync(log) ? (readFileSync(log, 'utf8').trim().split('\n').pop() ?? '') : '';
+    check(
+      'preparo parado por 60 s: a exportação para e diz a etapa e o arquivo, também no exportacao.log',
+      r6.state === 'failed' && /60 segundos sem avançar na etapa “abrir as imagens”, no arquivo “janela-a\.png”/.test(r6.error ?? '') && /"parouEm":"abrir as imagens"/.test(linha) && /janela-a\.png/.test(linha),
+      JSON.stringify({ ...r6, linha }),
+    );
+  }
+
+  // O corte em 355,366667 s num projeto de 60 fps: o quadro do corte já é do clipe novo, e do ponto em que ele começa
+  // (o arquivo dele tem 1 s vermelho antes). O segundo projeto é como os de antes gravavam: 1 ms de vão no corte.
+  const longo = color('corte-longo.mp4', ['-f', 'lavfi', '-i', 'color=c=0x0000ff:size=160x90:rate=60:duration=360', ...mpeg]);
+  const novo = color('corte-novo.mp4', ['-f', 'lavfi', '-i', 'color=c=0xff0000:size=160x90:rate=60:duration=1', '-f', 'lavfi', '-i', 'color=c=0x00ff00:size=160x90:rate=60:duration=4', '-filter_complex', '[0][1]concat', ...mpeg]);
+  for (const [nome, fim, comeco] of [['encostados', 355.367, 355.367], ['com 1 ms de vão, de uma versão antiga', 355.366, 355.367]]) {
+    const file = await salvar(
+      pageJ,
+      60,
+      [
+        media('a', longo, { duration: 360, width: 160, height: 90 }),
+        media('b', novo, { duration: 5, width: 160, height: 90 }),
+        { op: 'addClip', clip: { kind: 'video', id: 'ca', mediaId: 'a', start: 0, duration: 355, in: 0 } },
+        { op: 'addClip', clip: { kind: 'video', id: 'cb', mediaId: 'b', start: 355.5, duration: 3, in: 1 } },
+      ],
+      (p) => {
+        for (const c of p.clips) {
+          if (c.id === 'ca') c.duration = fim;
+          if (c.id === 'cb') c.start = comeco;
+        }
+      },
+    );
+    await pageJ.evaluate((f) => window.__diretor.openProject(f), file);
+    const outC = join(out, 'corte-60.mp4');
+    const r = await pageJ.evaluate((outPath) => {
+      const d = window.__diretor;
+      const p = d.session.project;
+      // Só o trecho 355,2 a 355,6 s, como o Exportar o trecho: a imagem sai do projeto inteiro.
+      const cut = { ...p, clips: p.clips.filter((c) => c.id === 'ca').map((c) => ({ ...c, duration: 0.4 })) };
+      return d.exportProject(cut, { outPath, look: { project: p, start: 355.2 } });
+    }, outC);
+    const c = r.ok ? cores(outC) : [];
+    const letras = c.map((x) => (perto(x, [0, 0, 255]) ? 'A' : perto(x, [0, 255, 0]) ? 'N' : perto(x, [255, 0, 0]) ? 'v' : '-')).join('');
+    check(`corte em 355,366667 s a 60 fps (${nome}): o quadro do corte mostra o clipe novo`, letras === 'A'.repeat(10) + 'N'.repeat(14), JSON.stringify({ letras, error: r.error }));
+  }
+  await appJ.close();
+  writeFileSync(join(out, 'resultado.json'), JSON.stringify(results, null, 2));
+}
+
 const failed = results.filter((r) => !r.ok);
 console.log(`\n${results.length - failed.length}/${results.length} verificações passaram.${skipped.length ? ` ${skipped.length} pulada(s) neste sistema: ${skipped.join('; ')}.` : ''}`);
 process.exit(failed.length ? 1 : 0);

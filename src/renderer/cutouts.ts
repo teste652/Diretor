@@ -10,6 +10,8 @@ import { type FrameGrid, gridFrame } from '../core/frameGrid';
 import { onFileChanged } from '../core/fileRev';
 import type { Project, VideoClip } from '../core/model';
 import { setCutoutSource, sourceTime, type VideoFrame } from '../core/render';
+import type { PrepPoint } from '../core/prepWatch';
+import { FRAME_SLACK } from '../core/time';
 import './matteEdgePass';
 import './lumaPass';
 import { session } from './store';
@@ -76,6 +78,8 @@ function arrived(keys: Iterable<string>): void {
 /** O vídeo ganhou (ou pode ter ganhado) blocos: tudo o que se esperava dele. */
 const arrivedFrom = (path: string): void => arrived([...missed].filter((k) => k === path || k.startsWith(`${path}|`)));
 
+/** Os avisos que chegaram do processo que recorta (cada quadro, cada pedaço do download). */
+let heard = 0;
 /** O pedido em andamento. */
 let job: { path: string; blocks: string[]; frames: number; total: number; download: number | null; done: Promise<void> } | null = null;
 
@@ -152,6 +156,7 @@ function listen(): void {
   listening = true;
   window.diretor.onCutout((e) => {
     if (!job || job.path !== e.path) return;
+    heard++;
     if (e.phase === 'download') job.download = e.total > 0 ? e.got / e.total : 0;
     else {
       job.download = null;
@@ -340,10 +345,12 @@ export const cutouts = {
     if (!window.diretor?.cutoutRun) return Promise.resolve(['O recorte da pessoa só funciona no aplicativo.']);
     return complete(p, () => !!signal?.aborted);
   },
+  /** Em que ponto o preparo do recorte está (para quem espera por ele saber se ainda anda). */
+  point: (): PrepPoint => ({ mark: `${sources.size}|${job?.path ?? ''}|${heard}`, file: job?.path }),
   /** Os recortes do instante `t` abertos na memória, antes de desenhar um quadro que não pode sair sem eles. */
   async open(p: Project, t: number): Promise<void> {
     for (const s of cutoutSpans(p)) {
-      if (t < s.from - 1e-6 || t > s.to + 1e-6) continue;
+      if (t < s.from - FRAME_SLACK || t > s.to + 1e-6) continue;
       const m = mediaOf(p, s.clip);
       if (!m || m.still) continue;
       await source(m.path);
