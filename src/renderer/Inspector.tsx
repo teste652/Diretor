@@ -67,6 +67,8 @@ import { WavePanel } from './WavePanel';
 import { AnimationGallery } from './AnimationGallery';
 import { TextEffectsSection } from './TextEffects';
 import { TextBoxSection } from './TextBoxPanel';
+import { FitTextField } from './FitTextField';
+import { FONT_SIZE_MAX } from '../core/textFit';
 import { isKeyboard } from '../core/keyboard';
 import { chatHome } from '../core/chat';
 import { isChat } from '../core/chatInfo';
@@ -78,6 +80,7 @@ import { SeparateSection } from './SeparateDialog';
 import { hasSpeedCurve, normalizeSpeed, soundOdd, SPEED_MAX, SPEED_MIN, SPEED_PRESETS, speedAt, speedCurveFit, speedLabel, speedOf, toTimeline } from '../core/speed';
 import { SPEED_SHAPES, speedShapeOps } from '../core/speedCurves';
 import { kfArea } from './KeyframeArea';
+import { pickSound, replaceSound, SoundLaneField } from './SoundLane';
 import { tipOnce } from './tips';
 import { ClipVolumeSlider } from './ClipVolume';
 import { KeyframeNav } from './KeyframeNav';
@@ -274,6 +277,7 @@ function InspectorBody() {
 
       {(c.kind === 'video' || c.kind === 'audio') && !(c.kind === 'video' && c.freeze) && (
         <>
+          {c.kind === 'audio' && <SoundLaneField clip={c} />}
           <SpeedField clip={c} />
           <SlipField clip={c} />
           <div className="field">
@@ -1181,7 +1185,7 @@ function StyleSection({ clip: c, time: t, set }: { clip: Extract<Clip, { kind: '
       <div className="field">
         <label title="Tamanho da letra (px) e o peso. Para animar o tamanho, use o Tamanho lá em cima, com o ◆.">Letra</label>
         <div className="row">
-          <NumberField value={st.fontSize} min={6} max={400} step={1} digits={0} onCommit={(v) => style({ fontSize: v }, 'Tamanho do texto')} />
+          <NumberField value={st.fontSize} min={6} max={FONT_SIZE_MAX} step={1} digits={0} onCommit={(v) => style({ fontSize: v }, 'Tamanho do texto')} />
           <select className="input" title="Peso" value={fontWeight(st.fontFamily, st.fontWeight)} onChange={(e) => style({ fontWeight: Number(e.target.value) }, 'Peso do texto')} data-testid="font-weight">
             {weightsFor(st.fontFamily).map((w) => (
               <option key={w} value={w}>
@@ -1191,6 +1195,7 @@ function StyleSection({ clip: c, time: t, set }: { clip: Extract<Clip, { kind: '
           </select>
         </div>
       </div>
+      {c.kind === 'title' && <FitTextField clip={c} />}
       <div className="field">
         <label>Cor</label>
         <div className="row">
@@ -1726,17 +1731,22 @@ function SwapMedia({ clip: c }: { clip: Clip }) {
   const s = useSession();
   if (c.kind !== 'video' && c.kind !== 'image' && c.kind !== 'audio') return null;
   const list = s.view.media.filter((m) => m.id === c.mediaId || swapFits(c, m));
-  if (list.length < 2) return null;
+  if (list.length < 2 && c.kind !== 'audio') return null;
   return (
     <div className="field">
       <label title="Troca o arquivo e mantém posição, keyframes, máscara, cor e efeitos">Arquivo</label>
-      <select className="input" value={c.mediaId} onChange={(e) => run([{ op: 'swapMedia', clipId: c.id, mediaId: e.target.value }], 'Trocar a mídia')} data-testid="swap-media">
+      <select className="input" value={c.mediaId} onChange={(e) => (c.kind === 'audio' ? replaceSound(c.id, list.find((m) => m.id === e.target.value)!) : run([{ op: 'swapMedia', clipId: c.id, mediaId: e.target.value }], 'Trocar a mídia'))} data-testid="swap-media">
         {list.map((m) => (
           <option key={m.id} value={m.id}>
             {m.name}
           </option>
         ))}
       </select>
+      {c.kind === 'audio' && (
+        <button className="btn small" title="Escolher outro arquivo do computador, no lugar deste" onClick={() => void pickSound(c)} data-testid="swap-sound-file">
+          Trocar…
+        </button>
+      )}
     </div>
   );
 }

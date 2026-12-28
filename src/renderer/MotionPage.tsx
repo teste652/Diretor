@@ -8,6 +8,7 @@
 // 6. O chat (à direita) anima e mexe na câmera pelas mesmas operações, sempre como rascunho.
 //
 // Tudo vira operações (run): desfazer, rascunho do Claude e salvar funcionam como nas outras telas.
+import { FONT_SIZE_MAX } from '../core/textFit';
 import { useEffect, useLayoutEffect, useRef, useState } from 'react';
 import { FontPicker, fontChange } from './TextTemplates';
 import {
@@ -599,7 +600,7 @@ function PropsPanel({ project: p, clip: c, time: t }: { project: Project; clip: 
                   </div>
                   <div className="field">
                     <label>Letra</label>
-                    <NumberField value={c.style.fontSize} min={8} max={600} step={1} digits={0} onCommit={(fontSize) => run([{ op: 'updateClip', clipId: c.id, set: { style: { fontSize } } }], 'Tamanho da letra')} />
+                    <NumberField value={c.style.fontSize} min={8} max={FONT_SIZE_MAX} step={1} digits={0} onCommit={(fontSize) => run([{ op: 'updateClip', clipId: c.id, set: { style: { fontSize } } }], 'Tamanho da letra')} />
                   </div>
                   <div className="field">
                     <label>Cor</label>

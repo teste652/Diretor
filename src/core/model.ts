@@ -31,6 +31,7 @@ import { type NeonStyle, normalizeNeon } from './neon';
 import { normalizeSpeed, syncSpeed } from './speed';
 import { type KeyboardSpec, normalizeKeyboard } from './keyboard';
 import { normalizeBox, type TextBox } from './textBox';
+import { FONT_SIZE_MAX, normalizeFit, type TextFit } from './textFit';
 import { normalizeTextFx, type TextFx } from './textFx';
 import { type ClipVideoFx, type EffectSpec, effectName, normalizeClipVideoFx, normalizeEffect } from './effects';
 
@@ -183,6 +184,8 @@ export interface TextStyle {
   glow?: string;
   /** Neon: a letra vira um tubo de luz que ilumina o vídeo em volta (src/core/neon.ts). Sem = desligado. */
   neon?: NeonStyle;
+  /** Ajustar ao espaço: a letra se acerta para a frase ocupar esta largura (src/core/textFit.ts). Só em título. Sem = desligado. */
+  fit?: TextFit;
   /** A caixa do texto: folga, cantos, rabicho, largura máxima e para onde ela cresce (src/core/textBox.ts). Sem = a de sempre. */
   box?: TextBox;
 }
@@ -1046,6 +1049,13 @@ export function trackForKind(p: Project, kind: ClipKind): Track | undefined {
 const TRACK_OF: Record<ClipKind, TrackKind> = { video: 'video', image: 'graphics', shape: 'graphics', effect: 'effects', title: 'text', caption: 'captions', camera: 'camera', audio: 'audio', sfx: 'sfx' };
 /** A faixa padrão do tipo de clipe (o áudio vai para a Música; o som separado de um vídeo, para a faixa Áudio). */
 export const trackKindOf = (kind: ClipKind): TrackKind => TRACK_OF[kind];
+/** As faixas que aceitam um arquivo de som, com o nome que as operações usam: voz (abaixa a música), som pronto e música. */
+export type SoundLane = 'voice' | 'sounds' | 'music';
+export const SOUND_LANES: SoundLane[] = ['voice', 'sounds', 'music'];
+export const soundLaneTrack = (p: Pick<Project, 'tracks'>, lane: SoundLane): Track | undefined => p.tracks.find((t) => t.kind === (lane === 'music' ? 'audio' : lane));
+/** Em que faixa de som está este clipe de áudio. */
+export const soundLaneOf = (p: Pick<Project, 'tracks'>, c: AudioClip): SoundLane => (isVoiceAudio(p, c) ? 'voice' : isSoundClip(p, c) ? 'sounds' : 'music');
+
 /** O clipe pode ficar numa faixa desse tipo: a do tipo dele, ou as faixas Áudio e Sons para um clipe de áudio. */
 export const fitsTrack = (kind: ClipKind, track: TrackKind): boolean => track === TRACK_OF[kind] || (kind === 'audio' && (track === 'voice' || track === 'sounds'));
 
@@ -1054,7 +1064,7 @@ export function isSoundClip(p: Pick<Project, 'tracks'>, c: Clip): c is AudioClip
   return c.kind === 'audio' && p.tracks.find((t) => t.id === c.trackId)?.kind === 'sounds';
 }
 
-/** Clipe de áudio na faixa Áudio: o som separado de um vídeo (conta como voz, não como música). */
+/** Clipe de áudio na faixa Áudio: o som separado de um vídeo ou um arquivo posto como voz (conta como voz, não como música). */
 export function isVoiceAudio(p: Pick<Project, 'tracks'>, c: Clip): c is AudioClip {
   return c.kind === 'audio' && p.tracks.find((t) => t.id === c.trackId)?.kind === 'voice';
 }
@@ -1064,7 +1074,7 @@ export function isMusicClip(p: Pick<Project, 'tracks'>, c: Clip): c is AudioClip
   return c.kind === 'audio' && !isVoiceAudio(p, c);
 }
 
-/** O som da fala: o de um vídeo (com som, não parado) ou um áudio separado de vídeo. */
+/** O som da fala: o de um vídeo (com som, não parado) ou um áudio na faixa Áudio. */
 export function isVoiceClip(p: Pick<Project, 'tracks'>, c: Clip): c is MediaClip {
   return (c.kind === 'video' && !c.freeze) || isVoiceAudio(p, c);
 }
@@ -1152,7 +1162,7 @@ function normalizeStyle(raw: unknown, base: TextStyle): TextStyle {
   const has = (k: keyof TextStyle) => Object.prototype.hasOwnProperty.call(s, k) && s[k] !== undefined;
   const out: TextStyle = {
     fontFamily: canonicalFamily(str(s.fontFamily, base.fontFamily) || base.fontFamily),
-    fontSize: Math.min(400, Math.max(6, num(s.fontSize, base.fontSize))),
+    fontSize: Math.min(FONT_SIZE_MAX, Math.max(6, num(s.fontSize, base.fontSize))),
     fontWeight: Math.min(1000, Math.max(100, num(s.fontWeight, base.fontWeight))),
     color: str(s.color, base.color) || base.color,
     background: str(s.background, base.background),
@@ -1179,6 +1189,8 @@ function normalizeStyle(raw: unknown, base: TextStyle): TextStyle {
   if (neon) out.neon = neon;
   const box = normalizeBox(s.box);
   if (box) out.box = box;
+  const fit = normalizeFit(s.fit);
+  if (fit) out.fit = fit;
   return out;
 }
 

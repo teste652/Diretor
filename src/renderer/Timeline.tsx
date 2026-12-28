@@ -56,6 +56,7 @@ import {
 import { type CacheRange, renderCache, useRenderCache } from './renderCache';
 import { Icon, run, showToast } from './ui';
 import { chooseProjectFps } from './projectFps';
+import { laneMenu } from './SoundLane';
 import { canDetachAudio, captionToTitles, copySelection, cutSelection, detachAudio, duplicateSelection, freezeAtPlayhead, moveVideoRow, pasteAtPlayhead, pasteEffects, setVideosFront, timelineClipboard, trimHint, trimToPlayhead, groupSelection, ungroupSelection, zoomTimeline } from './editActions';
 import { timelineAt, timelineCursor } from './timelineCursor';
 import { fxDrag, type FxKind } from './fxDrag';
@@ -2056,6 +2057,7 @@ function ClipMenu({ menu, close }: { menu: { x: number; y: number; clipId: strin
         )}
       {c.kind === 'video' && item('Pôr por cima (linha de cima)', '', () => moveVideoRow(c.id, 1), 'clip-menu-row-up', videoRow(c) >= VIDEO_ROW_MAX)}
       {c.kind === 'video' && videoRow(c) > 0 && item('Pôr por baixo (linha de baixo)', '', () => moveVideoRow(c.id, -1), 'clip-menu-row-down')}
+      {c.kind === 'audio' && laneMenu(c).map((l) => item(l.label, '', l.act, l.testId))}
       {canDetachAudio(c) && item('Separar áudio', '', () => detachAudio(c.id), 'clip-menu-detach')}
       {c.kind === 'video' && !videoRow(c) && hasSound(session.view, c) && item('Cortar respirações e pausas…', '', openBreathReview, 'clip-menu-breaths')}
       {c.kind === 'caption' && item('Virar títulos (uma palavra por vez)', '', () => captionToTitles(c.id, 'word'), 'clip-menu-caption-words')}

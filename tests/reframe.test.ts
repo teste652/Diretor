@@ -5,7 +5,7 @@ import { evalClipProp } from '../src/core/properties';
 import { placeAxis } from '../src/core/reframe';
 import { CAPTION_TALL_BASE, tallCaptionY } from '../src/core/captions';
 import { SAFE_MARGIN } from '../src/core/exportSettings';
-import { FRAME_ZONE, SAFE_ZONE_ALL, isTallFormat, safeAreaMoves, safeAreaOps } from '../src/core/safeArea';
+import { FRAME_ZONE, SAFE_ZONE_ALL, coveredTexts, isTallFormat, safeAreaMoves, safeAreaOps } from '../src/core/safeArea';
 import { CAPTION_TALL_HALF, imageRect, layoutText, videoRect } from '../src/core/render';
 import { EditorSession } from '../src/core/session';
 import { formatCopyName } from '../src/core/projectList';
@@ -191,6 +191,29 @@ describe('área livre do vídeo em pé (Reels, Shorts e TikTok)', () => {
     expect(sc(clip(fixed, 'c1'), 'y')).toBe(tallCaptionY(1080, 1920));
     // Depois de mover, não sobra nada para mover.
     expect(safeAreaMoves(ctx, fixed)).toEqual([]);
+  });
+
+  it('Exportar: o texto solto na faixa do alto pode ser movido; o de dentro de um grupo fica no lugar', () => {
+    const y = -960 + 60;
+    const p = run(createProject('x', SHORTS), [
+      { op: 'addClip', clip: { kind: 'title', id: 'solto', text: 'SOLTO', start: 0, duration: 3 } } as Op,
+      { op: 'setProperty', clipId: 'solto', prop: 'y', value: y },
+      // Um celular com o tamanho em 50% e puxado para cima: a hora dele aparece no alto do quadro.
+      { op: 'addClip', clip: { kind: 'title', id: 'hora', text: '19:22', start: 0, duration: 3 } } as Op,
+      { op: 'addClip', clip: { kind: 'title', id: 'meio', text: 'Quero ir!', start: 0, duration: 3 } } as Op,
+      { op: 'setProperty', clipId: 'hora', prop: 'y', value: -800 },
+      { op: 'group', clipIds: ['hora', 'meio'], id: 'celular', name: 'Celular' } as Op,
+      { op: 'setProperty', clipId: 'celular', prop: 'scale', value: 0.5 },
+      { op: 'setProperty', clipId: 'celular', prop: 'y', value: -300 },
+    ]);
+    const found = coveredTexts(ctx, p, 1080, 1920, 'tiktok');
+    const by = (id: string) => found.find((w) => w.clipId === id);
+    expect(by('solto')).toMatchObject({ where: 'topo', held: false });
+    expect(by('solto')!.shiftPx).toBeGreaterThan(0);
+    // Avisa onde ele está de verdade (contando o grupo), mas não oferece mover.
+    expect(by('hora')).toMatchObject({ where: 'topo', held: true, shiftPx: null });
+    // Sem o grupo ele cairia noutro lugar: o do meio não está coberto.
+    expect(by('meio')).toBeUndefined();
   });
 
   it('a legenda nova do vídeo em pé já nasce um pouco abaixo do meio; no 16:9 continua embaixo', () => {

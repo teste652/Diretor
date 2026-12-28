@@ -20,6 +20,7 @@ import { revealClip, scrollToShow } from './reveal';
 import { soundFxGallery } from './soundFx';
 import { openScreenRecorder } from './ScreenRecorder';
 import { addSoundOf } from './sounds';
+import { putSoundItems } from './SoundLane';
 import './media-workflow.css';
 
 /** A imagem (PNG, JPG...) como item da Mídia, com o tamanho dela; null (com aviso) se não abrir. */
@@ -247,12 +248,13 @@ function MediaMenu({ media, x, y, onClose }: { media: MediaItem; x: number; y: n
     <ContextMenu
       x={x}
       y={y}
-      height={150}
+      height={media.still || media.width > 0 ? 150 : 260}
       label={`Opções de ${media.name}`}
       testId="media-menu"
       onClose={onClose}
       items={[
         ...(missingFiles.has(media.path) ? [{ label: 'Localizar arquivo…', title: 'Mostre onde ele está agora. Cortes, animações e efeitos continuam.', act: () => void locateMedia(media), testId: 'media-menu-locate' }] : []),
+        ...(media.still || media.width > 0 ? [] : [...putSoundItems(media, addMusic), 'line' as const]),
         {
           label: 'Recarregar arquivo',
           title: 'Lê o arquivo de novo do computador e refaz a prévia dele. O Diretor já faz isso sozinho quando a data ou o tamanho mudam.',

@@ -30,7 +30,7 @@ export interface EncodeRequest {
 }
 
 const api = {
-  openMediaDialog: (only?: 'drawing' | 'video'): Promise<string[]> => ipcRenderer.invoke('media:openDialog', only),
+  openMediaDialog: (only?: 'drawing' | 'video' | 'audio'): Promise<string[]> => ipcRenderer.invoke('media:openDialog', only),
   /** O caminho de um arquivo arrastado do Explorer ('' se não for um arquivo do disco). */
   pathForFile: (file: File): string => {
     try {

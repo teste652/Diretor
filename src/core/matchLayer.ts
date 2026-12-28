@@ -271,11 +271,30 @@ export function planMatch(p: Project, o: MatchLayerOp): { ops: Op[]; warnings: s
   if (later && !o.reverse) warnings.push(`${nameOf(c)} tem outros pontos de animação depois de ${round(t1)} s: ela sai do destino por causa deles.`);
   if (o.motionBlur !== undefined) ops.push({ op: 'updateClip', clipId: c.id, set: { motionBlur: o.motionBlur } } as Op);
   if (dest && o.hideOther !== false) {
-    // A troca: até ela aparece uma; dali em diante, a outra.
-    const [before, after] = o.reverse ? [dest, c] : [c, dest];
-    ops.push(...cut(before, swap, frame, false), ...cut(after, swap, frame, true));
+    // A troca: até ela aparece uma; dali em diante, a outra. O destino só some enquanto esta camada está no lugar dele: a
+    // foto do chat aparece antes de a camada entrar e volta quando ela acaba.
+    const end = c.start + c.duration;
+    if (o.reverse) ops.push(...hide(dest, swap, end, frame), ...cut(c, swap, frame, true));
+    else ops.push(...cut(c, swap, frame, false), ...hide(dest, c.start, swap, frame));
   }
   return { ops, warnings };
+}
+
+/** Esconde a camada só entre `a` e `b` (linha do tempo), de um quadro para o outro. Já escondida ali, só o fim muda. */
+function hide(c: Clip, a: number, b: number, frame: number): Op[] {
+  const [A, B] = [round(a - c.start), round(b - c.start)];
+  if (B <= frame / 2 || A >= c.duration - 1e-6) return [];
+  const keys = c.props.opacity?.keyframes ?? [];
+  const value = (local: number) => r3(evalClipProp(c, 'opacity', c.start + Math.max(0, local)));
+  // Como a camada fica quando aparece: a de agora ou, já escondida por outra troca, a de antes dela.
+  const back = value(B) || [...keys].reverse().find((k) => k.t < B && k.v > 0)?.v || c.props.opacity?.value || 1;
+  const hidden = B - frame >= 0 && value(B - frame) === 0;
+  const own = keys.filter((k) => k.t <= B + frame / 2 && k.v > 0).pop();
+  const key = (t: number, v: number, ease: Easing, curve?: Curve): Op => ({ op: 'setKeyframe', clipId: c.id, prop: 'opacity', t: round(t), v, ...(ease === 'custom' && curve ? { curve } : { ease }) }) as Op;
+  const from = hidden ? B - frame : A;
+  const drop = keys.filter((k) => k.t > from - frame / 2 && k.t < B + frame / 2).map((k): Op => ({ op: 'removeKeyframe', clipId: c.id, prop: 'opacity', keyframeId: k.id }));
+  const gone = hidden ? [key(B - frame, 0, 'hold')] : A > frame / 2 ? [key(Math.max(0, A - frame), value(A - frame), 'hold'), key(A, 0, 'hold')] : [key(0, 0, 'hold')];
+  return [...drop, ...gone, ...(B < c.duration - frame / 2 ? [key(B, back, own?.ease === 'hold' ? 'linear' : (own?.ease ?? 'linear'), own?.curve)] : [])];
 }
 
 /** Esconde a camada de `at` em diante (`from` false) ou até `at` (`from` true), de um quadro para o outro. */

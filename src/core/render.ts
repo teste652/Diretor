@@ -1,8 +1,8 @@
 // Composição de um quadro. É o MESMO código na prévia e na exportação: o que
 // você vê é o que vai para o MP4 (enquadramento, tempo, legendas e animação).
 
-import { setTextSize } from './textWidth';
-import { boxContent, boxPad, GROW_TIME, growingSize, paintBox, typedLines } from './textBox';
+import { setTextInk, setTextSize } from './textWidth';
+import { boxReach, boxContent, boxPad, GROW_TIME, growingSize, paintBox, typedLines } from './textBox';
 import { ANCHOR_SIDE, BLEND_MODES, type CaptionClip, type Clip, type ClipColorKey, canHaveVideoFx, counterText, type EffectClip, findClip, type ImageClip, type ImageFit, type Layer3DClip, type Project, type ShapeClip, type TextStyle, type TitleClip, type VideoClip, type VisualClip, growSide, hasTextBox, in3D, is3D } from './model';
 import { fxActiveAt, fxSpan } from './clipFx';
 import { evalClipProp, flatTurn, stretchOf } from './properties';
@@ -1360,6 +1360,23 @@ setTextSize((p, c, t) => {
   const [w, h] = [Math.max(...rows.map((x) => x.length)) * each, rows.length * c.style.fontSize * (c.style.lineHeight ?? 1.2)];
   return box ? [Math.max(box.minWidth ?? 0, w + px * 2), Math.max(box.minHeight ?? 0, h + py * 2)] : [w, h];
 });
+setTextInk((_p, c) => {
+  const rows = shownText(c, c.start).split('\n');
+  const g = measureCtx();
+  // Sem quem meça (os testes sem tela): uma letra média.
+  if (!g) return { w: Math.max(...rows.map((r) => r.length * (c.style.fontSize * 0.55 + (c.style.letterSpacing ?? 0)))), cap: c.style.fontSize * 0.72, lines: rows.length };
+  setTextFont(g, c.style);
+  g.textAlign = 'left';
+  let first = 0;
+  const w = rows.map((r) => {
+    // Da tinta da primeira letra à da última; com palavras de pesos diferentes, a soma das larguras.
+    const m = c.words?.some((x) => x.weight) ? null : g.measureText(r);
+    const wide = m ? m.actualBoundingBoxLeft + m.actualBoundingBoxRight : measureWords(g, c.style, c.words, r, first);
+    first += textWords(r).length;
+    return wide;
+  });
+  return { w: Math.max(...w), cap: g.measureText('H').actualBoundingBoxAscent, lines: rows.length };
+});
 
 /**
  * Os instantes em que desenhar as camadas `clips` para o rastro sair liso (null: nenhuma tem desfoque de movimento, ou
@@ -2629,6 +2646,16 @@ function measureWords(ctx: Ctx2D, style: TextStyle, words: WordStyle[] | undefin
     else sum += inWord(ctx, style, words, i++, () => ctx.measureText(part).width);
   }
   return sum;
+}
+
+/**
+ * Quanto a imagem de um texto passa das letras, para cada lado (px do projeto): caixa, contorno, sombra (desce e espalha
+ * até ~0,5 da letra) e as letras que os efeitos tiram do lugar. Nas letras de pôster (acima de 400) sem sombra, a
+ * folga da sombra sai: são dezenas de MB a menos na placa.
+ */
+export function textMargin(s: TextStyle, L: TextLayout): number {
+  const shade = s.fontSize > 400 && !s.shadow && !s.glow && !s.neon ? 0.15 : 0.6;
+  return s.fontSize * 0.45 + s.fontSize * shade + textOutlineReach(s) + (L.fx?.pad ?? 0) * s.fontSize + boxReach(s);
 }
 
 /** Faz `draw` com o peso da palavra `i` na fonte do contexto (sem peso próprio, na do texto). */

@@ -64,6 +64,17 @@ describe('virar outra camada', () => {
     expect([alpha('card', 0), alpha('card', 3.5 - 1 / 30), alpha('card', 3.5), alpha('card', 9)]).toEqual([0, 0, 1, 1]);
     expect([alpha('foto', 0), alpha('foto', 3.5 - 1 / 30), alpha('foto', 3.5), alpha('foto', 9)]).toEqual([1, 1, 0, 0]);
   });
+  it('o destino só some enquanto a camada está no lugar dele: aparece antes de ela entrar e volta quando ela acaba', () => {
+    const p = run(base(), [{ op: 'addClip', clip: { kind: 'image', id: 'cheia', mediaId: findClip(base(), 'foto')!.kind === 'image' ? (findClip(base(), 'foto') as { mediaId: string }).mediaId : '', start: 2, duration: 4 } }]);
+    const alpha = (q: Project, id: string) => [1, 1.95, 2, 2.9, 3.6, 4.4, 4.6, 5.9, 6.1, 9].map((t) => evalClipProp(findClip(q, id)!, 'opacity', t));
+    const back = run(p, [{ op: 'matchLayer', clipId: 'cheia', to: 'card', at: 4, duration: 0.5 }]);
+    expect(alpha(back, 'card')).toEqual([1, 1, 0, 0, 0, 0, 1, 1, 1, 1]);
+    const open = run(p, [{ op: 'matchLayer', clipId: 'cheia', to: 'card', at: 3, duration: 0.5, reverse: true }]);
+    expect(alpha(open, 'card')).toEqual([1, 1, 1, 1, 0, 0, 0, 0, 1, 1]);
+    // Abre e volta para o mesmo lugar, com a mesma camada.
+    const both = run(open, [{ op: 'matchLayer', clipId: 'cheia', to: 'card', at: 4, duration: 0.5 }]);
+    expect(alpha(both, 'card')).toEqual([1, 1, 1, 1, 0, 0, 1, 1, 1, 1]);
+  });
   it('ao contrário: sai do lugar da outra e chega ao próprio', () => {
     const p = base();
     const q = run(p, [{ op: 'matchLayer', clipId: 'foto', to: 'logo', at: 4, duration: 0.5, reverse: true, hideOther: false }]);
