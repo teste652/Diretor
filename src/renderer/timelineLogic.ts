@@ -8,7 +8,7 @@ import { beatsOnTimeline, wordsOnTimeline } from '../core/beats';
 import { type Clip, type Project, type VideoClip, isMusicClip, isVoiceAudio, videoRow } from '../core/model';
 import { type Op, type TrimEdge, trimLimits } from '../core/operations';
 import { MAX_RANGES, normalizeRanges, type TimeRange, tagShiftOps } from '../core/ripple';
-import { EPS, MIN_DURATION, SAME_T, round } from '../core/time';
+import { coversFrame, EPS, MIN_DURATION, SAME_T, round } from '../core/time';
 
 /** Marcas I e O da régua (s): o trecho que "Apagar trecho" tira. */
 export interface Marks {
@@ -255,7 +255,7 @@ export function nextEdit(points: number[], t: number, fps: number): number | nul
  */
 export function clipAtPlayhead(view: Project, selection: string[], t: number, videoOnly = false, lane: string | null = null): Clip | undefined {
   const open = new Set(view.tracks.filter((tr) => !tr.locked && !tr.hidden).map((tr) => tr.id));
-  const covers = (c: Clip) => open.has(c.trackId) && c.start - EPS <= t && t < c.start + c.duration - EPS && (!videoOnly || c.kind === 'video');
+  const covers = (c: Clip) => open.has(c.trackId) && coversFrame(c, t) && (!videoOnly || c.kind === 'video');
   const chosen = view.clips.find((c) => selection.includes(c.id) && covers(c));
   if (chosen) return chosen;
   if (lane === VOICE_LANE && !videoOnly) return view.clips.find((c) => isVoiceAudio(view, c) && covers(c));
@@ -320,7 +320,7 @@ export function trimToPlayheadPlan(view: Project, c: Clip, t: number, side: 'sta
   const runEnd = endOf(run[run.length - 1]);
   // O clipe do botão direito pode ser outro pedaço do mesmo vídeo; longe da agulha, nada.
   if (t < runStart - MIN_DURATION || t > runEnd + MIN_DURATION) return null;
-  const at = run.find((x) => x.start - EPS <= t && t < endOf(x) - EPS) ?? (t < runStart ? run[0] : run[run.length - 1]);
+  const at = run.find((x) => coversFrame(x, t)) ?? (t < runStart ? run[0] : run[run.length - 1]);
   // Colada num corte, a agulha está nele: nenhum pedaço menor que o mínimo fica nem sai.
   const s = t - at.start < MIN_DURATION ? at.start : endOf(at) - t < MIN_DURATION ? endOf(at) : round(t);
   let a = side === 'start' ? runStart : s;

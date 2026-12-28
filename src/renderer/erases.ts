@@ -6,6 +6,7 @@ import { type EraseHead, type EraseItem, flashItem, sameSpot, unpackErase } from
 import { fileKey } from '../core/fileRev';
 import { gridFrame } from '../core/frameGrid';
 import { newId, type Project, type VideoClip } from '../core/model';
+import type { PrepPoint } from '../core/prepWatch';
 import { setEraseSource, sourceTime, type VideoFrame } from '../core/render';
 import { sourceEnd } from '../core/speed';
 import { session } from './store';
@@ -88,12 +89,15 @@ function listen(): void {
 
 let count = 0;
 let busy = 0;
+/** O pedaço sendo feito agora. */
+let making: { id: string; path: string } | null = null;
 let turn: Promise<unknown> = Promise.resolve();
 
 /** Faz (ou abre) um pedaço. */
 async function make(path: string, item: EraseItem, key: string): Promise<void> {
   const id = `apagar-${++count}`;
   entries.set(key, { phase: 'working', id, progress: 0 });
+  making = { id, path };
   busy++;
   emit();
   try {
@@ -107,6 +111,7 @@ async function make(path: string, item: EraseItem, key: string): Promise<void> {
   } catch (e) {
     entries.set(key, { phase: 'failed', error: e instanceof Error ? e.message : String(e) });
   } finally {
+    making = null;
     busy--;
     // Os mais esquecidos saem da memória (o arquivo continua guardado).
     const open = [...entries].filter((x): x is [string, Extract<Entry, { phase: 'ready' }>] => x[1].phase === 'ready').sort((a, b) => a[1].used - b[1].used);
@@ -291,6 +296,12 @@ export const erases = {
     } finally {
       wanted.delete(p);
     }
+  },
+  /** Em que ponto o preparo está (para quem espera por ele saber se ainda anda). */
+  point(): PrepPoint {
+    const now = making;
+    const e = now && [...entries.values()].find((x) => x.phase === 'working' && x.id === now.id);
+    return { mark: `${now?.id ?? ''}|${e?.phase === 'working' ? e.progress : ''}`, file: now?.path };
   },
   /** As imagens do instante `t` abertas, antes de desenhar um quadro que não pode sair sem elas. */
   async open(p: Project, t: number): Promise<void> {

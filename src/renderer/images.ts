@@ -9,6 +9,32 @@ import { IMAGE_EXTENSIONS } from '../shared/mediaFiles';
 /** `alpha`: a transparência medida (src/core/coverage.ts), feita na primeira vez que alguém pergunta. */
 type Slot = { img: HTMLImageElement; ready: boolean; error: string | null; done: Promise<void>; alpha?: ImageAlpha };
 
+/** Quanto se espera a imagem ficar decodificada de antemão (ver `warm`). */
+const WARM_MS = 500;
+
+/**
+ * Deixa a imagem decodificada antes de aparecer, para o primeiro desenho dela não engasgar a prévia. É só isso: depois do
+ * `onload` ela já pode ser desenhada (quem desenha num canvas decodifica na hora). Com a janela minimizada ou escondida o
+ * Chromium não responde ao `decode()`, e quem esperava por ele (a exportação) ficava parado para sempre: escondida, não
+ * se espera; à vista, só um instante.
+ */
+function warm(img: HTMLImageElement): Promise<void> {
+  if (document.hidden) return Promise.resolve();
+  return new Promise((resolve) => {
+    const onHide = () => {
+      if (document.hidden) done();
+    };
+    const done = () => {
+      clearTimeout(timer);
+      document.removeEventListener('visibilitychange', onHide);
+      resolve();
+    };
+    const timer = setTimeout(done, WARM_MS);
+    document.addEventListener('visibilitychange', onHide);
+    img.decode().then(done, done);
+  });
+}
+
 /** Lado da imagem reduzida em que a transparência é medida (16×16 pedaços de 8×8 pixels). */
 const ALPHA_SIDE = 128;
 
@@ -40,17 +66,14 @@ class ImagePool {
     const slot: Slot = { img, ready: false, error: null, done: Promise.resolve() };
     slot.done = new Promise<void>((resolve) => {
       img.onload = () => {
-        img
-          .decode()
-          .catch(() => undefined)
-          .finally(() => {
-            slot.ready = img.naturalWidth > 0;
-            if (!slot.ready) slot.error = 'imagem vazia';
-            // Agora dá para medir a transparência: os avisos de vídeo coberto e borda preta refazem a conta.
-            if (slot.ready) imageAlphaChanged();
-            resolve();
-            for (const fn of this.listeners) fn();
-          });
+        void warm(img).then(() => {
+          slot.ready = img.naturalWidth > 0;
+          if (!slot.ready) slot.error = 'imagem vazia';
+          // Agora dá para medir a transparência: os avisos de vídeo coberto e borda preta refazem a conta.
+          if (slot.ready) imageAlphaChanged();
+          resolve();
+          for (const fn of this.listeners) fn();
+        });
       };
       img.onerror = () => {
         slot.error = 'formato não suportado ou arquivo não encontrado';
@@ -113,13 +136,14 @@ class ImagePool {
     return { width: s.img.naturalWidth, height: s.img.naturalHeight };
   }
 
-  /** Carrega todas as imagens usadas no projeto (antes de exportar). Devolve as que não abriram. */
-  async ready(p: Project, abort?: AbortSignal): Promise<string[]> {
+  /** Carrega todas as imagens usadas no projeto (antes de exportar). Devolve as que não abriram. `onFile`: a que está sendo esperada. */
+  async ready(p: Project, abort?: AbortSignal, onFile?: (path: string) => void): Promise<string[]> {
     const used = new Set(p.clips.filter((c) => c.kind === 'image').map((c) => (c as ImageClip).mediaId));
     const bad: string[] = [];
     for (const m of p.media) {
       if (abort?.aborted) break;
       if (!used.has(m.id)) continue;
+      onFile?.(m.path);
       const s = this.slot(m.path);
       await s.done;
       if (!s.ready) bad.push(`${m.name} (${s.error ?? 'não abriu'}): ${m.path}`);

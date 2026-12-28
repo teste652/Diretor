@@ -12,8 +12,8 @@
 
 import { byLevel, levelPath } from './stack';
 import { type Clip, type EffectClip, isOffImageTrack, type Project, type VideoClip, type VisualClip } from './model';
-import { SAME_T } from './time';
-import { sourceEnd, speedOf, toSource } from './speed';
+import { FRAME_SLACK, SAME_T } from './time';
+import { shownSource, sourceEnd, speedOf, toSource } from './speed';
 
 export type TransitionType =
   | 'dissolve'
@@ -185,8 +185,8 @@ export function rampAt(p: Project, c: Clip, t: number): { span: TransitionSpan; 
   if (c.kind !== 'video') return undefined;
   for (const s of transitionSpans(p)) {
     if (s.type !== 'speedRamp' || t < s.t0 - 1e-9 || t >= s.t1 - 1e-9) continue;
-    if (s.a.id === c.id && t < s.cut - 1e-9) return { span: s, side: 'a' };
-    if (s.b.id === c.id && t >= s.cut - 1e-9) return { span: s, side: 'b' };
+    if (s.a.id === c.id && t < s.cut - FRAME_SLACK) return { span: s, side: 'a' };
+    if (s.b.id === c.id && t >= s.cut - FRAME_SLACK) return { span: s, side: 'b' };
   }
   return undefined;
 }
@@ -272,7 +272,7 @@ export function heldSourceTime(p: Project, c: VideoClip, t: number): { src: numb
   // Na rampa de velocidade o arquivo anda mais rápido que o relógio: o instante mostrado é outro.
   const ramp = rampAt(p, c, t);
   const warp = ramp ? rampTime(ramp.span, ramp.side, t) : null;
-  const raw = toSource(c, warp ? warp.t : t);
+  const raw = warp ? toSource(c, warp.t) : shownSource(c, t);
   if (raw < 0) return { src: 0, hold: true };
   if (raw > last) return { src: last, hold: true };
   return warp ? { src: raw, hold: false, rate: warp.rate } : { src: raw, hold: false };

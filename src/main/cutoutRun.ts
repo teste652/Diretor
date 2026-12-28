@@ -129,6 +129,7 @@ async function runGroup(ort: Ort, session: InferenceSession, job: CutoutJob, g: 
         if (signal.aborted) return;
         const out = await look(wait[i].rgb, () => rec)();
         rec = memory(out);
+        onProgress(0);
         if (i >= n) continue;
         const back = alphaOf(out);
         const a = wait[i].alpha;
@@ -138,6 +139,9 @@ async function runGroup(ort: Ort, session: InferenceSession, job: CutoutJob, g: 
     };
     let n = from;
     const done = async (rgb: Uint8Array, out: Out) => {
+      // Este quadro ainda não fica pronto (o aquecimento, o Capricho esperando a volta), mas a conta andou: a exportação
+      // que espera pelo recorte precisa saber que ele não parou.
+      if (n < first || g.fine) onProgress(0);
       if (n++ < first) return;
       const alpha = alphaOf(out);
       if (!g.fine) return keep(alpha);

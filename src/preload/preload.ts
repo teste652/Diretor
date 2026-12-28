@@ -92,6 +92,8 @@ const api = {
   framesGet: (id: number, t: number, have?: number): Promise<{ data: Uint8Array; pts: number } | { same: true; pts: number } | { error: string }> =>
     ipcRenderer.invoke('frames:get', id, t, have),
   framesClose: (id: number): Promise<boolean> => ipcRenderer.invoke('frames:close', id),
+  /** Uma exportação está sendo preparada (os vídeos, as imagens...), antes de haver o que gravar. */
+  exportPreparing: (on: boolean): void => ipcRenderer.send('export:preparing', on),
   /** Uma linha no registro das exportações (<dados do app>/exportacao.log): o tempo de cada etapa. */
   exportLog: (line: string): Promise<boolean> => ipcRenderer.invoke('export:log', line),
   exportFinish: (jobId: number, abandon?: boolean): Promise<{ ok: boolean; outPath?: string; error?: string; warning?: string; cancelled?: boolean }> =>

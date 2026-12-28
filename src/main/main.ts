@@ -705,6 +705,10 @@ function windowPlace(): string {
 let fullPower: number | null = null;
 /** Onde a janela estava quando a exportação de agora começou. */
 let exportBeganAt = '';
+/** A interface está preparando uma exportação (os vídeos, as imagens, as fontes...). */
+let preparing = false;
+/** O Chromium não segura a janela em segundo plano. */
+let unthrottled = false;
 
 /**
  * Exportando um vídeo (não o preparo da prévia, que roda enquanto a pessoa edita), o Diretor continua com a força
@@ -714,12 +718,17 @@ let exportBeganAt = '';
  */
 function exportPace(): void {
   const busy = [...jobs.values()].some((j) => !j.cache);
-  if (busy === (fullPower !== null)) return;
-  try {
-    if (win && !win.isDestroyed()) win.webContents.setBackgroundThrottling(!busy);
-  } catch {
-    /* janela fechando */
+  // Já na conferência dos vídeos e imagens, antes de haver um ffmpeg gravando.
+  const awake = busy || preparing;
+  if (awake !== unthrottled) {
+    unthrottled = awake;
+    try {
+      if (win && !win.isDestroyed()) win.webContents.setBackgroundThrottling(!awake);
+    } catch {
+      /* janela fechando */
+    }
   }
+  if (busy === (fullPower !== null)) return;
   // As cópias leves (proxies) esperam: feitas junto, a exportação levava bem mais (medido: 116 ms por quadro contra 81).
   proxies.hold(busy);
   if (busy) {
@@ -802,6 +811,8 @@ function abortExport(id: number, job: ExportJob): Promise<void> {
 
 /** Janela fechada, recarregada ou que caiu: nenhuma exportação fica órfã. */
 function abortAllExports(): Promise<void> {
+  preparing = false;
+  exportPace();
   frameReaders.closeAll();
   for (const m of mixes) m.cancel();
   for (const w of audioWaits) w.abort();
@@ -1089,6 +1100,11 @@ ipcMain.handle('export:log', (_e, line: string) => {
   } catch {
     return false;
   }
+});
+
+ipcMain.on('export:preparing', (_e, on: unknown) => {
+  preparing = on === true;
+  exportPace();
 });
 
 ipcMain.handle('export:cancel', async (_e, jobId: number) => {

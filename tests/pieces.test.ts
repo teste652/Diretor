@@ -1,8 +1,8 @@
 import { describe, expect, it } from 'vitest';
 import { type Clip, type Project, type VideoClip, findClip } from '../src/core/model';
 import { type Op, OpValidationError } from '../src/core/operations';
-import { draftSeams, isContiguous, mapPlayhead } from '../src/core/pieces';
-import { ACTIVE_EPS, isActiveAt } from '../src/core/render';
+import { draftSeams, isContiguous, mapPlayhead, SOURCE_EPS } from '../src/core/pieces';
+import { isActiveAt } from '../src/core/render';
 import { mapTime, normalizeRanges } from '../src/core/ripple';
 import { round } from '../src/core/time';
 import { base, run, videos } from './fixtures';
@@ -169,9 +169,10 @@ describe('agulha: sem prender na ponta de outro pedaço nem em cópias', () => {
       const toAntes = (t: number) => {
         const p = depois.clips.find((c): c is VideoClip => c.kind === 'video' && isActiveAt(c, t));
         if (!p) return false;
-        const src = p.in + (t - p.start);
+        // O primeiro quadro pode cair até meio milésimo antes do começo guardado: ele mostra o ponto de entrada.
+        const src = p.in + Math.max(0, t - p.start);
         // Meio-aberto com a folga de isActiveAt: na borda exata entre dois pedaços do arquivo vale o da direita, mesmo com o ruído da soma.
-        const q = antes.clips.find((c): c is VideoClip => c.kind === 'video' && c.mediaId === p.mediaId && c.in - ACTIVE_EPS <= src && src < c.in + c.duration - ACTIVE_EPS);
+        const q = antes.clips.find((c): c is VideoClip => c.kind === 'video' && c.mediaId === p.mediaId && c.in - SOURCE_EPS <= src && src < c.in + c.duration - SOURCE_EPS);
         const got = mapPlayhead(depois, antes, t);
         if (!q) bad.push(`Depois→Antes t=${t}: nenhum pedaço de Antes mostra ${src} | ${where}`);
         else if (!(Math.abs(got - (q.start + (src - q.in))) <= 0.002)) bad.push(`Depois→Antes t=${t}: ${got} em vez de ${q.start + (src - q.in)} | ${where}`);
@@ -183,7 +184,7 @@ describe('agulha: sem prender na ponta de outro pedaço nem em cópias', () => {
       }
       for (let k = 0, t = 0.0137; t < shown; t = 0.0137 + ++k * 0.0731) if (toAntes(t)) instants++;
       // Sondas onde a grade não chega: o último instante de cada pedaço (que encosta no vizinho do arquivo) e logo depois do começo.
-      const probesOf = (version: Project) => version.clips.filter((c) => c.kind === 'video').flatMap((c) => [c.start + c.duration - 1e-5, c.start + 1e-5, c.start + c.duration - 3e-6]);
+      const probesOf = (version: Project) => version.clips.filter((c) => c.kind === 'video').flatMap((c) => [c.start + c.duration - 6e-4, c.start + c.duration - 1e-5, c.start + 1e-5, c.start + c.duration - 3e-6]);
       for (const t of probesOf(antes)) {
         if (t < 0 || t >= end) continue;
         toDepois(t);
@@ -203,12 +204,13 @@ describe('agulha no último instante de um pedaço: não pula para o vizinho no 
   it('pedaços fora da ordem do arquivo: o último instante não vai para o começo do vizinho', () => {
     const antes = videos([['W', 0, 5, 5], ['V', 5, 5, 0]]);
     const depois = cut(antes, [[5, 6]]);
-    expect(mapPlayhead(antes, depois, 9.99999)).toBeCloseTo(8.99999, 6);
-    expect(mapPlayhead(depois, antes, 8.99999)).toBeCloseTo(9.99999, 6);
+    // O último instante de um clipe: a menos de meio milésimo do fim, o quadro já é do que vem depois (coversFrame).
+    expect(mapPlayhead(antes, depois, 9.9994)).toBeCloseTo(8.9994, 6);
+    expect(mapPlayhead(depois, antes, 8.9994)).toBeCloseTo(9.9994, 6);
   });
   it('pedaço tirado inteiro: o último instante dele vai para a borda do corte', () => {
     const antes = videos([['W', 0, 5, 5], ['V', 5, 5, 0], ['X', 10, 5, 10]]);
-    expect(mapPlayhead(antes, cut(antes, [[5, 10]]), 9.99999)).toBeCloseTo(5, 6);
+    expect(mapPlayhead(antes, cut(antes, [[5, 10]]), 9.9994)).toBeCloseTo(5, 6);
   });
   it('plano de corte de outra mídia, corte no meio da tomada: Depois→Antes não vai para o fim do plano de corte', () => {
     const antes = videos([['I1', 0, 10, 0], ['X', 10, 5, 0, 'm2'], ['I2', 15, 5, 10]]);
@@ -218,10 +220,10 @@ describe('agulha no último instante de um pedaço: não pula para o vizinho no 
     const antes = videos([['I1', 0, 10, 0], ['X', 10, 5, 0, 'm2'], ['I2', 15, 5, 10]]);
     expect(mapPlayhead(antes, cut(antes, [[0, 1]]), 9.99999)).toBeCloseTo(8.99999, 6);
   });
-  it('instante de um quadro a 59,94 qps no último instante do pedaço', () => {
+  it('instante de um quadro a 59,94 qps no fim do pedaço (guardado em milésimos)', () => {
     const antes = videos([['W', 0, 5, 5], ['V', 5, 0.322, 4.678]]);
     const t = (319 * 1001) / 60000;
-    expect(mapPlayhead(antes, cut(antes, [[5, 5.1]]), t)).toBeCloseTo(t - 0.1, 6);
+    expect(mapPlayhead(antes, cut(antes, [[5, 5.1]]), t)).toBeCloseTo(t - 0.1, 3);
   });
 });
 
@@ -331,8 +333,9 @@ describe('agulha no ponto da divisão: vai para o pedaço que o mostra', () => {
         const p = from.clips.find((c): c is VideoClip => isVideo(c) && isActiveAt(c, t));
         if (!p) return;
         checks++;
-        const src = p.in + (t - p.start);
-        const q = to.clips.filter((c): c is VideoClip => isVideo(c) && c.mediaId === p.mediaId && c.in - ACTIVE_EPS <= src && src < c.in + c.duration - ACTIVE_EPS);
+        // O primeiro quadro pode cair até meio milésimo antes do começo guardado: ele mostra o ponto de entrada.
+        const src = p.in + Math.max(0, t - p.start);
+        const q = to.clips.filter((c): c is VideoClip => isVideo(c) && c.mediaId === p.mediaId && c.in - SOURCE_EPS <= src && src < c.in + c.duration - SOURCE_EPS);
         if (q.length !== 1) {
           bad.push(`${dir} t=${t}: ${q.length} pedaços mostram ${src} | ${where}`);
           return;
@@ -347,10 +350,10 @@ describe('agulha no ponto da divisão: vai para o pedaço que o mostra', () => {
       }
       // Sondas: as pontas de cada vídeo das duas versões e, em Antes, a volta de cada ponto de divisão.
       const edges = (version: Project) =>
-        version.clips.filter(isVideo).flatMap((c) => [c.start, c.start + 2e-9, c.start + 1e-5, c.start + c.duration - 1e-5, c.start + c.duration - 3e-6]);
+        version.clips.filter(isVideo).flatMap((c) => [c.start, c.start + 2e-9, c.start + 1e-5, c.start + c.duration - 6e-4, c.start + c.duration - 1e-5, c.start + c.duration - 3e-6]);
       for (const t of edges(antes)) check('Antes→Depois', antes, depois, t);
       for (const t of edges(depois)) check('Depois→Antes', depois, antes, t);
-      for (const [, at] of splits) for (const t of [at, at + 2e-9, at + 1e-5, at - 1e-5, at - 3e-6]) check('Antes→Depois', antes, depois, t);
+      for (const [, at] of splits) for (const t of [at, at + 2e-9, at + 1e-5, at - 6e-4, at - 1e-5, at - 3e-6]) check('Antes→Depois', antes, depois, t);
     }
     expect(bad.slice(0, 5), `${bad.length} errados em ${checks} conferências (${drafts} rascunhos, ${skipped} pulados, ${splitTotal} divisões)`).toEqual([]);
     expect(checks).toBeGreaterThan(40000);

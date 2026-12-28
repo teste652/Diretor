@@ -4,6 +4,11 @@ Este arquivo registra mudanças para quem usa o Diretor e para continuar o traba
 
 ## Ainda não publicado
 
+- **Exportar com a janela minimizada não fica mais parado em 0%.** A exportação esperava, sem limite, o Chromium decodificar cada imagem, e com a janela minimizada ou escondida ele podia não responder. Agora basta a imagem ter carregado.
+  - **Cancelar** funciona na hora também enquanto o Diretor confere os vídeos, as imagens e o som.
+  - Um trecho pesado sendo preparado não segura mais a exportação: ele tem até 5 segundos para parar.
+  - Se a preparação ficar 60 segundos sem avançar, ela para e diz em que etapa e em que arquivo parou (também no `exportacao.log`). Um recorte de pessoa ou um download que está andando pode demorar o que precisar.
+- **O vídeo não some mais por um quadro no corte.** Em alguns cortes (por exemplo, 355,366667 s a 60 fps), o quadro da emenda saía preto ou ainda mostrava o clipe de antes. O primeiro quadro agora é sempre do clipe novo, na prévia, na exportação e nos trechos preparados. Projetos antigos ficam certos ao abrir, e os trechos pesados já preparados são refeitos uma vez.
 - **Virar outra camada** (Propriedades da imagem, do vídeo e da forma): **Abrir em tela cheia** e **Ir até outra camada** montam a animação inteira num clique. A camada anda, cresce, gira e muda os cantos até encaixar na outra, e as duas trocam no mesmo quadro.
   - O destino se escolhe clicando na prévia, na linha do tempo ou pelo nome. **Sair de lá** faz o caminho contrário.
   - Funciona com a foto dentro de um grupo (sai do cartão e o cartão fica). Tudo vira keyframes comuns, que dá para mexer um por um.

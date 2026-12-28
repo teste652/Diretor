@@ -339,8 +339,8 @@ export async function seekExact(el: HTMLVideoElement, time: number, abort?: Abor
   if (!el.error && el.readyState < 2 && !abort?.aborted) await once(el, ['canplay', 'loadeddata'], 5_000, abort);
 }
 
-/** Abre os arquivos do projeto antes de exportar (uma vez por mídia); devolve os que falharam. Para na hora se `abort` disparar. */
-export async function preflight(pool: VideoPool, project: Project, abort?: AbortSignal): Promise<string[]> {
+/** Abre os arquivos do projeto antes de exportar (uma vez por mídia); devolve os que falharam. Para na hora se `abort` disparar. `onFile`: o que está sendo aberto. */
+export async function preflight(pool: VideoPool, project: Project, abort?: AbortSignal, onFile?: (path: string) => void): Promise<string[]> {
   const bad: string[] = [];
   const seen = new Set<string>();
   for (const c of project.clips) {
@@ -350,6 +350,7 @@ export async function preflight(pool: VideoPool, project: Project, abort?: Abort
     const el = pool.element(c, project);
     const media = project.media.find((m) => m.id === c.mediaId);
     if (!el || !media) continue;
+    onFile?.(media.path);
     if (el.readyState < 1 && !el.error) await once(el, ['loadedmetadata'], 15_000, abort);
     if (abort?.aborted) break;
     if (el.error || el.readyState < 1) bad.push(`${media.name} (${el.error ? await explainMediaError(media.path, el.error) : 'não abriu a tempo'}): ${media.path}`);

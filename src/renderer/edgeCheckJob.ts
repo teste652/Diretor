@@ -8,10 +8,9 @@ import { useSyncExternalStore } from 'react';
 import { blobPoint, checkEdgeFrame, type EdgeIssueKind, edgeMiss, edgeShift, edgeTruth, jumpFrames } from '../core/edgeCheck';
 import { type ClipMatte, hasPerson, isPersonMatte } from '../core/mask';
 import { type Clip, type ImageClip, newId, type Project, type VideoClip, type VisualClip, findClip } from '../core/model';
-import { drawFlat, isActiveAt, matteAt, matteImage, renderFrame } from '../core/render';
+import { drawFlat, isActiveAt, matteAt, matteImage, renderFrame, sourceTime } from '../core/render';
 import { evalClipProp } from '../core/properties';
 import { applyOps, type Op } from '../core/operations';
-import { toSource } from '../core/speed';
 import { videosAt } from '../core/transitions';
 import { colorize } from './colorPass';
 import { effect } from './effectPass';
@@ -414,7 +413,7 @@ async function run(job: EdgeCheckJob, p: Project, times: number[], variantsIn: V
       await erases.open(p, t);
       if (v.kind === 'video') {
         const protect = new Set([v.id]);
-        await videos.prepare(v as VideoClip, p, toSource(v as VideoClip, t), protect);
+        await videos.prepare(v as VideoClip, p, sourceTime(v as VideoClip, t), protect);
         videos.release(protect);
         if (pool.failed.size) throw new Error(`Um vídeo parou de abrir: ${[...pool.failed.keys()].join(', ')}`);
       }
@@ -495,7 +494,7 @@ async function run(job: EdgeCheckJob, p: Project, times: number[], variantsIn: V
         // Todos os vídeos que aparecem no quadro (dois clipes do mesmo arquivo não podem trocar de cena).
         const v = matteAt(p, layer, t)?.source;
         const shown = videosAt(p, t, isActiveAt).map((x) => ({ clip: x.clip, src: x.src }));
-        if (v?.kind === 'video' && !shown.some((x) => x.clip.id === v.id)) shown.push({ clip: v as VideoClip, src: toSource(v as VideoClip, t) });
+        if (v?.kind === 'video' && !shown.some((x) => x.clip.id === v.id)) shown.push({ clip: v as VideoClip, src: sourceTime(v as VideoClip, t) });
         const protect = new Set(shown.map((x) => x.clip.id));
         for (const { clip, src } of shown) await videos.prepare(clip, p, src, protect);
         videos.release(protect);

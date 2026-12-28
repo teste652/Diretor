@@ -8,6 +8,7 @@ import { missingFiles, missingIn } from '../core/missing';
 import { type MediaFacts, pastTheEnd, withMediaFacts } from '../core/mediaFacts';
 import type { Op } from '../core/operations';
 import type { Project } from '../core/model';
+import type { PrepPoint } from '../core/prepWatch';
 import { imagePool, isImagePath } from './images';
 import { session } from './store';
 import { showToast } from './ui';
@@ -29,6 +30,9 @@ const known = new Map<string, Known>();
 const broken = new Map<string, string>();
 /** O que foi lido de novo nesta sessão: um projeto na fila da exportação ainda tem os números de antes. */
 const facts = new Map<string, MediaFacts>();
+
+/** Os arquivos sendo lidos de novo agora. */
+const reading = new Set<string>();
 
 const sleep = (ms: number) => new Promise((done) => setTimeout(done, ms));
 const nameOf = (path: string) => path.split(/[\\/]/).pop() ?? path;
@@ -127,7 +131,8 @@ async function look(paths: string[], force: boolean): Promise<string[]> {
       const stamp = await settled(path, now);
       if (!stamp || (!force && k!.s === stamp)) return;
       const rev = force ? `${stamp}|${Date.now()}` : stamp;
-      const got = await read(path, rev);
+      reading.add(path);
+      const got = await read(path, rev).finally(() => reading.delete(path));
       if (!got) {
         broken.set(path, stamp);
         failed.push(path);
@@ -199,6 +204,11 @@ export const fileWatch = {
       return false;
     }
     return (await queue(() => [path], true)).length > 0;
+  },
+  /** Em que ponto a conferência está (para quem espera por ela saber se ainda anda). */
+  point(): PrepPoint {
+    const list = [...reading];
+    return { mark: list.join('|'), file: list[0] };
   },
   /** Antes de exportar: confere os arquivos deste projeto e o devolve com os números dos que mudaram. */
   async sync(p: Project): Promise<Project> {

@@ -15,6 +15,7 @@
 
 import type { AnimProp, Clip, MediaClip } from './model';
 import { evalProp } from './properties';
+import { FRAME_SLACK } from './time';
 
 /** Velocidades aceitas: de 0,1× (dez vezes mais lento) a 10× (dez vezes mais rápido). */
 export const SPEED_MIN = 0.1;
@@ -171,6 +172,14 @@ export function toSource(c: MediaClip, t: number): number {
   if (c.kind === 'video' && c.freeze) return c.in;
   const ap = speedCurve(c);
   return ap ? c.in + curveSource(c, ap, t - c.start) : c.in + (t - c.start) * speedOf(c);
+}
+
+/**
+ * O ponto do arquivo que o clipe mostra no quadro do instante `t`. O primeiro quadro dele pode cair até meio milésimo
+ * antes do começo guardado (FRAME_SLACK): ali vale o ponto de entrada, nunca o que vem antes dele no arquivo.
+ */
+export function shownSource(c: MediaClip, t: number): number {
+  return toSource(c, t < c.start && t >= c.start - FRAME_SLACK ? c.start : t);
 }
 
 /** Instante da linha do tempo em que o clipe mostra o ponto `src` do arquivo. */

@@ -244,6 +244,7 @@ import { solveStore } from './glue';
 import { followShapeOps } from './maskFollow';
 import { KEYS_MAX } from './keyText';
 import { speedAt, speedCurve, syncSpeed, toTimeline } from './speed';
+import { closeVideoSeams } from './videoSeams';
 import { edgePlaceAt } from './render';
 import {
   type EdgeEdit,
@@ -4761,29 +4762,6 @@ function defaultLayerDuration(p: Project, kind: ClipKind, start: number): number
  * 1,3333), arredondar cada número sozinho deixava 1 ms de vão até o vídeo seguinte, e o quadro que caía nele saía preto.
  */
 const spanDuration = (start: number, duration: number): number => round(round(start + duration) - round(start));
-
-/**
- * O vídeo que acabou de entrar ou de mudar (`ids`) encosta no vizinho da mesma linha quando o vão é de menos de meio
- * quadro: ninguém deixa um vão assim de propósito, e nele cabe um quadro preto. Só ele cresce; o vizinho não muda.
- */
-function closeVideoSeams(p: Project, ids: ReadonlySet<string>): void {
-  const near = 0.5 / p.settings.fps;
-  for (const c of p.clips) {
-    if (c.kind !== 'video' || !ids.has(c.id)) continue;
-    const end = round(c.start + c.duration);
-    let from = c.start;
-    let to = end;
-    for (const x of p.clips) {
-      if (x === c || x.kind !== 'video' || x.trackId !== c.trackId || (x.row ?? 0) !== (c.row ?? 0)) continue;
-      const xEnd = round(x.start + x.duration);
-      if (xEnd < c.start && c.start - xEnd < near) from = Math.min(from, xEnd);
-      if (x.start > end && x.start - end < near) to = Math.max(to, x.start);
-    }
-    if (from === c.start && to === end) continue;
-    c.start = from;
-    c.duration = round(to - from);
-  }
-}
 
 function applyPrimitive(p: Project, o: Op): void {
   switch (o.op) {
