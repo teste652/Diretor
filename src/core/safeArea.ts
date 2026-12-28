@@ -4,9 +4,9 @@
 // o que está na faixa de cima ou de baixo, e puxa para a esquerda (diminuindo, se não couber) o que fica embaixo dos
 // botões. O vídeo principal, as fotos de fundo e os fundos prontos (o que atravessa o quadro) não mudam.
 
-import { settled } from './attach';
+import { outerOf, settled } from './attach';
 import { CAPTION_TALL_BASE } from './captions';
-import { SAFE_MARGIN, SAFE_ZONE_ALL, type SafeZone } from './exportSettings';
+import { coveredBy, fitTransform, type Platform, SAFE_MARGIN, SAFE_ZONE_ALL, SAFE_ZONES, type SafeZone, safeShift } from './exportSettings';
 import { type Clip, type Project, type VisualClip } from './model';
 import { matteSources } from './mask';
 import type { Op } from './operations';
@@ -241,4 +241,49 @@ export function safeAreaOps(p: Project, moves: SafeMove[]): Op[] {
     if (mv.dy) ops.push(...propOps(c, 'y', (v) => v + mv.dy));
   }
   return ops;
+}
+
+/** Um texto que a interface da rede cobre. */
+export interface Covered {
+  clipId: string;
+  text: string;
+  at: number;
+  where: 'topo' | 'rodapé' | 'botões';
+  /** Quanto a Posição Y precisa andar (px do projeto) para sair da faixa; null = não resolve mudando a altura. */
+  shiftPx: number | null;
+  /** Está dentro de um grupo (ou preso em algo): mover só ele desmontaria o desenho. */
+  held: boolean;
+}
+
+/** Textos (títulos e legendas) que a interface da rede cobre, num tempo do meio de cada um. */
+export function coveredTexts(ctx: Ctx2D, project: Project, outW: number, outH: number, platform: Platform): Covered[] {
+  const fit = fitTransform(project.settings.width, project.settings.height, outW, outH);
+  const out: Covered[] = [];
+  for (const c of project.clips) {
+    if (c.kind !== 'title' && c.kind !== 'caption') continue;
+    const t = c.start + Math.min(c.duration / 2, 1.5);
+    // Onde ele está na tela, contando os grupos em volta.
+    const at = settled(project, c, t);
+    const L = layoutText(ctx, at.p, at.c, t);
+    if (L.opacity <= 0.05 || L.scale <= 0) continue;
+    // Texto girado: a caixa em volta dele inteiro.
+    const a = ((L.turn ?? 0) * Math.PI) / 180;
+    const w2 = (L.width * L.scale) / 2;
+    const h2 = (L.height * L.scale) / 2;
+    const hw = w2 * Math.abs(Math.cos(a)) + h2 * Math.abs(Math.sin(a));
+    const hh = w2 * Math.abs(Math.sin(a)) + h2 * Math.abs(Math.cos(a));
+    const box = {
+      x0: (fit.x + (L.cx - hw) * fit.scale) / outW,
+      y0: (fit.y + (L.cy - hh) * fit.scale) / outH,
+      x1: (fit.x + (L.cx + hw) * fit.scale) / outW,
+      y1: (fit.y + (L.cy + hh) * fit.scale) / outH,
+    };
+    const where = coveredBy(box, SAFE_ZONES[platform]);
+    if (!where) continue;
+    // A legenda embaixo do nome da conta vai para o lugar dela no vídeo em pé (um pouco abaixo do meio).
+    const held = !!outerOf(project, c, t);
+    const shift = held ? null : safeShift(box, SAFE_ZONES[platform], c.kind === 'caption' && outH / outW >= 1.6 ? CAPTION_TALL_BASE : undefined);
+    out.push({ clipId: c.id, text: c.text, at: c.start, where, shiftPx: shift === null ? null : (shift * outH) / fit.scale, held });
+  }
+  return out;
 }

@@ -7,8 +7,6 @@ import { AUDIO_FORMATS, type AudioFormat, COMFORT_LUFS, COMFORT_MAX_BOOST_DB, ex
 import {
   aspectMismatch,
   AUDIO_BITRATE,
-  type Box,
-  coveredBy,
   DEFAULT_SPEED,
   estimateAudioBytes,
   estimateAudioSeconds,
@@ -36,14 +34,13 @@ import {
   outputFps,
   SAFE_ZONES,
   safeFileName,
-  safeShift,
   shiftYOps,
   videoBitrate,
 } from '../core/exportSettings';
-import { type CaptionClip, findClip, PROJECT_FORMATS, PROJECT_FPS, type Project, type TitleClip } from '../core/model';
+import { findClip, PROJECT_FORMATS, PROJECT_FPS, type Project } from '../core/model';
 import { formatMenu } from './FormatPicker';
-import { CAPTION_TALL_BASE } from '../core/captions';
-import { layoutText, renderFrame } from '../core/render';
+import { type Covered, coveredTexts } from '../core/safeArea';
+import { renderFrame } from '../core/render';
 import { colorize } from './colorPass';
 import { transition } from './transitionPass';
 import { effect } from './effectPass';
@@ -332,7 +329,10 @@ export function ExportPage() {
   const tall = fmt.height > fmt.width;
   const net = PLATFORM_NAMES[prefs.platform];
   const covered = useMemo(
-    () => (tall && !audioOnly ? coveredTexts(project, fmt.width, fmt.height, prefs.platform) : []),
+    () => {
+      const ctx = tall && !audioOnly ? document.createElement('canvas').getContext('2d') : null;
+      return ctx ? coveredTexts(ctx, project, fmt.width, fmt.height, prefs.platform) : [];
+    },
     [project, fmt.width, fmt.height, prefs.platform, tall, audioOnly],
   );
   const wav = audioOnly && prefs.audioFormat === 'wav';
@@ -582,6 +582,11 @@ export function ExportPage() {
                   Mover para a área livre
                 </button>
               )}
+              {covered.some((w) => w.held) && (
+                <p className="hint" data-testid="export-covered-held">
+                  O que está dentro de um grupo fica no lugar, para não desmontar o desenho. Se precisar, mova o grupo.
+                </p>
+              )}
             </div>
           )}
           {credits > 0 && (
@@ -672,47 +677,6 @@ function FpsChoice({ project }: { project: Project }) {
       </span>
     </div>
   );
-}
-
-interface Covered {
-  clipId: string;
-  text: string;
-  at: number;
-  where: 'topo' | 'rodapé' | 'botões';
-  /** Quanto a Posição Y precisa andar (px do projeto) para sair da faixa; null = não resolve mudando a altura. */
-  shiftPx: number | null;
-}
-
-/** Textos (títulos e legendas) que a interface da rede cobre, num tempo do meio de cada um. */
-function coveredTexts(project: Project, outW: number, outH: number, platform: Platform): Covered[] {
-  const ctx = document.createElement('canvas').getContext('2d');
-  if (!ctx) return [];
-  const fit = fitTransform(project.settings.width, project.settings.height, outW, outH);
-  const out: Covered[] = [];
-  for (const c of project.clips) {
-    if (c.kind !== 'title' && c.kind !== 'caption') continue;
-    const t = c.start + Math.min(c.duration / 2, 1.5);
-    const L = layoutText(ctx, project, c as TitleClip | CaptionClip, t);
-    if (L.opacity <= 0.05 || L.scale <= 0) continue;
-    // Texto girado: a caixa em volta dele inteiro.
-    const a = ((L.turn ?? 0) * Math.PI) / 180;
-    const w2 = (L.width * L.scale) / 2;
-    const h2 = (L.height * L.scale) / 2;
-    const hw = w2 * Math.abs(Math.cos(a)) + h2 * Math.abs(Math.sin(a));
-    const hh = w2 * Math.abs(Math.sin(a)) + h2 * Math.abs(Math.cos(a));
-    const box: Box = {
-      x0: (fit.x + (L.cx - hw) * fit.scale) / outW,
-      y0: (fit.y + (L.cy - hh) * fit.scale) / outH,
-      x1: (fit.x + (L.cx + hw) * fit.scale) / outW,
-      y1: (fit.y + (L.cy + hh) * fit.scale) / outH,
-    };
-    const where = coveredBy(box, SAFE_ZONES[platform]);
-    if (!where) continue;
-    // A legenda embaixo do nome da conta vai para o lugar dela no vídeo em pé (um pouco abaixo do meio).
-    const shift = safeShift(box, SAFE_ZONES[platform], c.kind === 'caption' && outH / outW >= 1.6 ? CAPTION_TALL_BASE : undefined);
-    out.push({ clipId: c.id, text: c.text, at: c.start, where, shiftPx: shift === null ? null : (shift * outH) / fit.scale });
-  }
-  return out;
 }
 
 const WHERE_TEXT = { topo: 'no alto, embaixo das abas do app', rodapé: 'na faixa de baixo, embaixo do nome e da descrição do post', botões: 'embaixo dos botões da direita' } as const;
