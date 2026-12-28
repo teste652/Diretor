@@ -12,6 +12,11 @@ Este arquivo registra mudanças para quem usa o Diretor e para continuar o traba
   - **Acompanhar a digitação:** com o Digitando ou o Apagando, a caixa cresce junto com as letras.
   - O **Fundo** saiu de "Mais" e foi para essa seção. Títulos antigos com fundo ficam idênticos.
   - A peça **Balão de conversa** agora é um título só, sem retângulo separado. Pela IA: `style.box`.
+- **Digitando completo** (Efeitos de texto › Entrada › Digitando): esperar com o cursor piscando, começar com letras já escritas, letras por segundo, ritmo de gente, cor e espessura do cursor, **Errar e corrigir** uma palavra e **Som em cada tecla** (celular, teclado ou máquina).
+  - O som cai no mesmo quadro da letra e acompanha a frase: não é um clipe solto. O volume e o mudo da faixa Sons valem para ele.
+  - Emoji de família e bandeira contam como uma letra só. Títulos antigos com Digitando ficam idênticos.
+- **Teclado de celular** (Adicionar › Peças de aplicativo): aperta sozinho a tecla de cada letra do texto ligado, com acento, maiúscula, números, apagar e enter. Trocar a frase troca as teclas.
+  - iPhone ou Android, claro ou escuro, cores próprias, três jeitos de apertar, barra de sugestões e subida. É uma camada só. Pela IA: peça `teclado` com `from`.
 - **Proposta que muda o começo de um grupo:** as camadas de dentro andavam duas vezes. Agora andam junto com o grupo.
 - **Consertos para a IA que edita pelo Diretor:**
   - **Prévia e conferência voltam a funcionar no Claude de fora:** `preview_visual_edit` e `review_edit` eram recusadas inteiras pelo formato de um campo (`region`).

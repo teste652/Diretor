@@ -67,6 +67,8 @@ import { WavePanel } from './WavePanel';
 import { AnimationGallery } from './AnimationGallery';
 import { TextEffectsSection } from './TextEffects';
 import { TextBoxSection } from './TextBoxPanel';
+import { isKeyboard } from '../core/keyboard';
+import { KeyboardSection } from './KeyboardPanel';
 import { MatchSection } from './MatchPanel';
 import { hasSpeedCurve, normalizeSpeed, soundOdd, SPEED_MAX, SPEED_MIN, SPEED_PRESETS, speedAt, speedCurveFit, speedLabel, speedOf, toTimeline } from '../core/speed';
 import { SPEED_SHAPES, speedShapeOps } from '../core/speedCurves';
@@ -398,6 +400,7 @@ function InspectorBody() {
         </div>
       )}
 
+      {isKeyboard(c) && <KeyboardSection key={`kb-${c.id}`} clip={c} />}
       <MatchSection key={`match-${c.id}`} clip={c} time={t} />
       <ExtrasSection key={`extras-${c.id}`} clip={c} time={t} />
       {(c.kind === 'shape' || c.kind === 'image') && !c.behind && <ClickSection key={`click-${c.id}`} clip={c} time={t} />}

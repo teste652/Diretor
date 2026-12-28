@@ -26,6 +26,7 @@ import { type ColorKey, normalizeColorKey } from './colorKey';
 import { canonicalFamily, DEFAULT_FONT } from './fonts';
 import { type NeonStyle, normalizeNeon } from './neon';
 import { normalizeSpeed, syncSpeed } from './speed';
+import { type KeyboardSpec, normalizeKeyboard } from './keyboard';
 import { normalizeBox, type TextBox } from './textBox';
 import { normalizeTextFx, type TextFx } from './textFx';
 import { type ClipVideoFx, type EffectSpec, effectName, normalizeClipVideoFx, normalizeEffect } from './effects';
@@ -534,6 +535,8 @@ export interface ShapeSpec {
   color3?: string;
   /** Degradê girando sem parar (graus por segundo): fundo animado. */
   spin?: number;
+  /** Teclado de celular que aperta as teclas de um texto digitado (src/core/keyboard.ts). */
+  keyboard?: KeyboardSpec;
   /** Quadriculado por cima da cor: grid, pontos, xadrez, listras... (src/core/backgrounds.ts). */
   pattern?: ShapePattern;
   /** Luzes suaves de cor passeando dentro da forma (fundo aurora), na velocidade `speed` (1 = normal). */
@@ -1631,6 +1634,7 @@ export function normalizeShape(raw: unknown): ShapeSpec {
     ...(str(r.color2, '') && num(r.spin, 0) !== 0 ? { spin: Math.max(-SPIN_MAX, Math.min(SPIN_MAX, num(r.spin, 0))) } : {}),
     ...(normalizePattern(r.pattern) ? { pattern: normalizePattern(r.pattern)! } : {}),
     ...(normalizeLights(r.lights) ? { lights: normalizeLights(r.lights)! } : {}),
+    ...(normalizeKeyboard(r.keyboard) ? { keyboard: normalizeKeyboard(r.keyboard)! } : {}),
     ...normalizeLine(r),
   };
 }

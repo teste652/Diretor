@@ -1254,7 +1254,7 @@ function layerMag(world: number[], scene: Scene3D): number {
 function plainShape(sh: ShapeClip['shape']): boolean {
   // Cor com transparência ("#ff000040"): a malha de uma cor só não a entende (saía branca e opaca); vai como imagem.
   if (seeThrough(sh.color)) return false;
-  return sh.type !== 'path' && !sh.color2 && !sh.lights && !sh.pattern && !sh.hollow && !(sh.blur && sh.blur > 0) && !(sh.stroke && (sh.strokeWidth ?? 0) > 0);
+  return sh.type !== 'path' && !sh.color2 && !sh.lights && !sh.pattern && !sh.keyboard && !sh.hollow && !(sh.blur && sh.blur > 0) && !(sh.stroke && (sh.strokeWidth ?? 0) > 0);
 }
 
 /** A cor tem transparência própria ("#rrggbbaa", "#rgba", rgba(), hsla(), transparent)? */

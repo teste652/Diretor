@@ -19,6 +19,7 @@ import { changeExtras, extrasErrors, LEVEL_MAX, type LayerRepeat, type LayerShad
 import { type MorphSpec, morphErrors, normalizeMorph } from './morph';
 import { DEFAULT_WAVE, normalizeWave, WAVE_DURATION, WAVE_DURATION_LIMITS, type WaveSpec, waveErrors } from './waveSpec';
 import { isLinked } from './link';
+import { isKeyboard, KEYBOARD_KEYS, keyboardErrors, type KeyboardSpec, mergeKeyboard, newKeyboard, splitKeyboard } from './keyboard';
 import { cameraDistance } from './scene3d';
 import { hasLook, lookHint, lookNow, lookPatch } from './look';
 import { centerPoints, pointsNow } from './shapePath';
@@ -392,12 +393,13 @@ export type VideoFxPatch = {
 };
 
 /** Mudança na forma: o quadriculado e as luzes mudam só o que vier (null tira). */
-export type ShapeChanges = Omit<Partial<ShapeSpec>, 'pattern' | 'lights' | 'tip' | 'tail' | 'linkA' | 'linkB'> & {
+export type ShapeChanges = Omit<Partial<ShapeSpec>, 'keyboard' | 'pattern' | 'lights' | 'tip' | 'tail' | 'linkA' | 'linkB'> & {
   /** Linha: as pontas (null tira) e as camadas em que ela se prende (null solta). */
   tip?: LineTip | null;
   tail?: LineTip | null;
   linkA?: { clipId: string; side?: LinkSide } | null;
   linkB?: { clipId: string; side?: LinkSide } | null;
+  keyboard?: { [K in keyof KeyboardSpec]?: KeyboardSpec[K] | null } | null;
   pattern?: Partial<ShapePattern> | null;
   lights?: { colors?: string[]; speed?: number } | null;
 };
@@ -1150,7 +1152,7 @@ const CLIP_SPEC_KEYS = ['kind', 'track', 'id', 'name', 'start', 'duration', 'tex
 const MASK_FIELDS = ['shape', 'invert', 'points', 'person', 'retouch', 'edits', 'more'];
 const MASK_ITEM_FIELDS = ['retouch', 'shape', 'invert', 'points', 'mode', 'person', 'edits'];
 const MATTE_FIELDS = ['clipId', 'mode', 'invert'];
-const SHAPE_KEYS = ['type', 'width', 'height', 'radius', 'color', 'color2', 'angle', 'radial', 'radialX', 'radialY', 'radialReach', 'color3At', 'stroke', 'strokeWidth', 'hollow', 'blur', 'color3', 'spin', 'pattern', 'lights', 'points', 'smooth', 'bend', 'sCurve', 'd', 'evenodd', 'from', 'to', 'drawStart', 'drawBack', 'tip', 'tail', 'dash', 'gap', 'dashMove', 'linkA', 'linkB'];
+const SHAPE_KEYS = ['keyboard', 'type', 'width', 'height', 'radius', 'color', 'color2', 'angle', 'radial', 'radialX', 'radialY', 'radialReach', 'color3At', 'stroke', 'strokeWidth', 'hollow', 'blur', 'color3', 'spin', 'pattern', 'lights', 'points', 'smooth', 'bend', 'sCurve', 'd', 'evenodd', 'from', 'to', 'drawStart', 'drawBack', 'tip', 'tail', 'dash', 'gap', 'dashMove', 'linkA', 'linkB'];
 const PATTERN_KEYS = ['type', 'color', 'size', 'width', 'moveX', 'moveY', 'fade', 'react'];
 const FX_PICK_KEYS = ['effect', 'duration', 'amount', 'colors', 'soft', ...CURVE_KEYS, ...FX_EXTRA_KEYS, ...TYPING_KEYS];
 const SOLID_KEYS = ['depth', 'bevel', 'material', 'side', 'sideBack', 'drawn'];
@@ -1515,6 +1517,11 @@ function validateShape(p: Project, id: string | undefined, v: unknown, push: (co
   if (sh.spin !== undefined && (!isNum(sh.spin) || Math.abs(sh.spin) > SPIN_MAX)) push('out_of_range', `shape.spin (degradê girando, graus por segundo) vai de −${SPIN_MAX} a ${SPIN_MAX}.`);
   validatePattern(sh.pattern, push, !!cur?.pattern);
   validateReact(p, id, sh.pattern, push, cur);
+  if (sh.keyboard !== undefined && sh.keyboard !== null) {
+    if (!isObj(sh.keyboard)) push('invalid_param', `shape.keyboard deve ser um objeto {${KEYBOARD_KEYS.map((k) => `${k}?`).join(', ')}} ou null (tira).`);
+    else for (const m of keyboardErrors(p, sh.keyboard)) push('invalid_param', m);
+    if ((sh.type ?? cur?.type ?? 'rect') !== 'rect') push('invalid_param', 'shape.keyboard (teclado de celular) vale num retângulo.');
+  }
   if (sh.lights !== undefined && sh.lights !== null) {
     const l = sh.lights as Record<string, unknown>;
     if (!isObj(l) || Object.keys(l).some((k) => k !== 'colors' && k !== 'speed')) push('invalid_param', 'shape.lights deve ser {colors:[cores], speed?} ou null (tira).');
@@ -1653,6 +1660,8 @@ function validateMorph(p: Project, kind: ClipKind, self: string, raw: unknown, w
 }
 
 function dropBrokenWaves(p: Project): void {
+  // O teclado cujo texto saiu do projeto fica parado.
+  for (const c of p.clips) if (isKeyboard(c) && c.shape.keyboard!.from && !findClip(p, c.shape.keyboard!.from)) c.shape = { ...c.shape, keyboard: (({ from: _f, ...rest }) => rest)(c.shape.keyboard!) };
   const reacts = (c: Clip): c is ShapeClip => c.kind === 'shape' && !!c.shape.pattern?.react;
   if (!p.clips.some((c) => isWave(c) || reacts(c))) return;
   const ids = new Set(p.clips.map((c) => c.id));
@@ -4531,6 +4540,7 @@ function apply3dChanges(c: Clip, s: ClipChanges): void {
       if (next.pattern && react !== undefined) (next.pattern as Record<string, unknown>).react = react === null ? undefined : (normalizeReact(react, c.shape.pattern?.react) ?? undefined);
     }
     if (s.shape.lights !== undefined) next.lights = s.shape.lights === null ? undefined : { ...(c.shape.lights ?? { speed: 1 }), ...s.shape.lights };
+    if (s.shape.keyboard !== undefined) Object.assign(next, mergeKeyboard(c.shape, s.shape.keyboard as Record<string, unknown> | null, s.shape.color));
     const [mx, my] = lineSpec(next, s.shape, c.shape);
     c.shape = roundShape(normalizeShape(next));
     // Uma linha não tem borda para prender: as pontas dela já dizem o lugar.
@@ -4675,7 +4685,7 @@ function applyPrimitive(p: Project, o: Op): void {
       } else if (s.kind === 'shape') {
         // A onda: uma bolinha pequena marca o centro (a alça na prévia); o desenho dela é o anel.
         const wave = s.wave && !s.group ? normalizeWave(s.wave) : undefined;
-        const look: Record<string, unknown> = { ...DEFAULT_SHAPE, ...(wave ? { type: 'ellipse', width: 120, height: 120 } : {}), ...(s.shape ?? {}) };
+        const look: Record<string, unknown> = { ...DEFAULT_SHAPE, ...(wave ? { type: 'ellipse', width: 120, height: 120 } : {}), ...(s.shape ?? {}), ...(s.shape?.keyboard ? newKeyboard(p, s.shape) : {}) };
         const [mx, my] = s.shape ? lineSpec(look, s.shape as ShapeChanges) : [0, 0];
         clip = {
           ...base,
@@ -5000,6 +5010,12 @@ function applyPrimitive(p: Project, o: Op): void {
         else delete c.textFx;
         if (fx.right) piece.textFx = fx.right;
         else delete piece.textFx;
+      }
+      // O teclado de celular sobe no primeiro pedaço e desce no último.
+      if (isKeyboard(c) && isKeyboard(piece)) {
+        const [a, b] = splitKeyboard(c.shape.keyboard!);
+        c.shape = { ...c.shape, keyboard: a };
+        piece.shape = { ...piece.shape, keyboard: b };
       }
       // A transição fica na emenda do fim: vai com o pedaço da direita.
       if (c.kind === 'video') delete c.transitionOut;

@@ -22,6 +22,7 @@ import { ERASE_VERSION } from './erase';
 import { glueKey } from './glue';
 import { groupOf, pinKey } from './attach';
 import { hasWaves, waveRoles } from './waves';
+import { isKeyboard, keyboardKey } from './keyboard';
 import { isLinked, linkKey } from './link';
 import { type EffectSpec, shineOf } from './effects';
 
@@ -530,6 +531,8 @@ function clipSignature(p: Project, ix: ProjectIndex, c: Clip, a: number): { k: s
     ...('motionBlur' in c && c.motionBlur ? { mb: c.motionBlur } : {}),
     // Efeitos de texto (entrada, o tempo todo, saída e estilo).
     ...('textFx' in c && c.textFx ? { fx: c.textFx } : {}),
+    // O ritmo de gente sai do id da camada.
+    ...('textFx' in c && c.textFx?.in?.rhythm ? { id: c.id } : {}),
     // Efeito de vídeo dentro do clipe (o modelo, a força e o trecho).
     ...('videoFx' in c && c.videoFx ? { vfx: c.videoFx } : {}),
   };
@@ -563,7 +566,7 @@ function clipSignature(p: Project, ix: ProjectIndex, c: Clip, a: number): { k: s
     // O encaixe (Preencher, Ajustar) muda o tamanho da imagem no quadro.
     return { ...base, m: m ? [fileKey(m.path), m.width, m.height] : null, ...(c.fit ? { fit: c.fit } : {}), ...(c.solid ? { solid: c.solid } : {}) };
   }
-  if (c.kind === 'shape') return { ...base, shape: c.shape, ...(c.anchor ? { an: c.anchor } : {}), ...(c.solid ? { solid: c.solid } : {}), ...(isLinked(c) ? { lk: linkKey(p, c) } : {}) };
+  if (c.kind === 'shape') return { ...base, shape: c.shape, ...(c.anchor ? { an: c.anchor } : {}), ...(c.solid ? { solid: c.solid } : {}), ...(isKeyboard(c) ? { kb: keyboardKey(p, c) } : {}), ...(isLinked(c) ? { lk: linkKey(p, c) } : {}) };
   if (c.kind === 'camera') return { ...base, ...(c.fogColor ? { fc: c.fogColor } : {}) };
   // Efeito de vídeo: o modelo, a semente e os letreiros (a força está nas props). O desenho depende do tempo
   // dentro do bloco, que já entra pelo começo (s).

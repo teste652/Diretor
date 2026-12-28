@@ -66,6 +66,12 @@ export function relinkClips(p: Project, clips: readonly Clip[], ids: ReadonlyMap
       const { react, ...rest } = q.shape.pattern;
       q.shape = { ...q.shape, pattern: at ? { ...rest, react: { ...react, to: at } } : rest };
     }
+    // O teclado segue o texto colado junto, ou o de antes, se ele estiver neste projeto.
+    if (q.kind === 'shape' && q.shape.keyboard?.from) {
+      const from = to(q.shape.keyboard.from);
+      const { from: _f, ...rest } = q.shape.keyboard;
+      q.shape = { ...q.shape, keyboard: from ? { ...rest, from } : rest };
+    }
     if (q.kind === 'shape' && (q.shape.linkA || q.shape.linkB)) {
       q.shape = { ...q.shape };
       for (const k of ['linkA', 'linkB'] as const) {

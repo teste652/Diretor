@@ -11,6 +11,7 @@ import { waveCutsNow } from './waves';
 import { type SceneSolve, frameIndex, glueVideo, videoPlace } from './glue';
 import { type AnimProp, type Clip, type Layer3DFields, type Project, type ShapeClip, type VideoClip, findClip, growSide, in3D, is3D } from './model';
 import { copyId, repeatCopies } from './layerExtras';
+import { isKeyboard, resolveKeyboard } from './keyboard';
 import { isLinked, resolveLink } from './link';
 import { isMaskKind } from './mask';
 import { hasLookMotion, lookClip } from './look';
@@ -363,7 +364,7 @@ export const rootProject = (p: Project): Project => roots.get(p) ?? p;
 /** O projeto tem camada presa ou grupo? (Sem guardar: durante uma edição os clipes mudam no lugar.) */
 export const hasAttached = (p: Project): boolean => p.clips.some((c) => !!(c as Layer3DFields).pin || isGroup(c));
 /** Alguma coisa muda a camada antes de desenhar: presa, em grupo, com o visual animado, com cópias ou ligada a outra. */
-const needsSettle = (p: Project): boolean => p.clips.some((c) => !!(c as Layer3DFields).pin || isGroup(c) || !!(c as Layer3DFields).repeat || isLinked(c)) || hasLookMotion(p);
+const needsSettle = (p: Project): boolean => p.clips.some((c) => !!(c as Layer3DFields).pin || isGroup(c) || !!(c as Layer3DFields).repeat || isLinked(c) || isKeyboard(c)) || hasLookMotion(p);
 
 /** Quem repete a camada, de dentro para fora: ela mesma e os grupos em que está. */
 function repeaters(p: Project, c: Clip): { id: string; sim: (i: number, t: number) => Sim; n: number; delay: number; fade: (i: number) => number }[] {
@@ -449,6 +450,8 @@ export function settle(p: Project, t: number, shown?: ShownTime, drag?: Drag): P
     }),
   };
   roots.set(q, p);
+  // O teclado de celular: a tecla da hora, pelo texto digitado.
+  if (q.clips.some(isKeyboard)) q.clips = q.clips.map((c) => (isKeyboard(c) && t >= c.start - 0.5 && t <= c.start + c.duration + 0.5 ? resolveKeyboard(q, c, t) : c));
   // Por fim as linhas ligadas: as camadas em que elas se prendem já estão no lugar.
   if (q.clips.some(isLinked)) q.clips = q.clips.map((c) => (isLinked(c) && t >= c.start - 0.5 && t <= c.start + c.duration + 0.5 ? resolveLink(q, c, t, drag) : c));
   return q;

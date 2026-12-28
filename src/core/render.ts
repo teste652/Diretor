@@ -52,6 +52,7 @@ import { applySceneLight, type SceneLight } from './sceneLight';
 import { needsBehind, needsBackdrop, type TextFxFrame, textFxFrame, typedAt } from './textFx';
 import { drawTextFx, type TextPart } from './textFxRender';
 import { letterCount } from './typing';
+import { paintKeyboard } from './keyboard';
 import { hiddenByMorph, morphFrame, morphTravel } from './morphRender';
 import { textWords, type WordStyle } from './words';
 import { drawNeon, type NeonPass, neonReach } from './neon';
@@ -999,6 +1000,13 @@ export function paintShape(ctx: Ctx2D, c: ShapeClip, x: number, y: number, w: nu
       ctx.restore();
       shapePath(ctx, c, x, y, w, h, k);
     }
+  }
+  if (sh.keyboard) {
+    ctx.save();
+    ctx.clip(rule);
+    paintKeyboard(ctx, sh, x, y, w, h);
+    ctx.restore();
+    shapePath(ctx, c, x, y, w, h, k);
   }
   if (sh.stroke && (sh.strokeWidth ?? 0) > 0) strokeShape(ctx, c, x, y, w, h, sc, k, local);
   if (blur > 0.01) ctx.filter = 'none';

@@ -27,7 +27,10 @@ export function addPieceAtPlayhead(piece: string): boolean {
   const id = newId(def.group === 'pecas' ? 'grp' : 'shp');
   const between = def.link ? pair() : null;
   if (def.link && !between) return false;
-  const ok = run([{ op: 'addPiece', piece, id, ...(between ? { between } : { at: round(playback.get().time) }) }], def.label);
+  // O teclado acompanha o título escolhido, se ele é digitado (sem um escolhido, o que está sendo digitado na agulha).
+  const chosen = def.typed && session.selection.clipIds.length === 1 ? findClip(session.view, session.selection.clipIds[0]) : undefined;
+  const typed = chosen?.kind === 'title' && chosen.textFx?.in?.effect === 'typewriter' ? chosen : undefined;
+  const ok = run([{ op: 'addPiece', piece, id, ...(between ? { between } : typed ? { from: typed.id } : { at: round(playback.get().time) }) }], def.label);
   if (ok) session.setSelection({ clipIds: [id] });
   return ok;
 }
@@ -55,7 +58,7 @@ function demoOf(def: PieceDef): Project | null {
       const ops: Op[] = [
         { op: 'addBackground', background: 'cor-preto', at: 0, duration: 60, id: 'fundo', colors: ['#2a3240'] },
         ...(def.link ? [...card('a', -560, -230), ...card('b', 560, 230)] : []),
-        { op: 'addPiece', piece: def.id, at: 0, duration: 60, id: 'demo', ...(def.link ? { between: ['a', 'b'] as [string, string] } : { scale }) },
+        { op: 'addPiece', piece: def.id, at: 0, duration: 60, id: 'demo', ...(def.link ? { between: ['a', 'b'] as [string, string] } : { scale, ...(def.typed ? { y: 0 } : {}) }) },
         ...(def.link ? [{ op: 'updateClip', clipId: 'demo', set: { shape: { strokeWidth: 26 } } } as Op] : []),
       ];
       p = applyOps(base, ops).project;

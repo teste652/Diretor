@@ -146,7 +146,8 @@ function reframeShape(c: ShapeClip, W: number, H: number, W2: number, H2: number
   const s = c.shape;
   const sRest = restOf(c.props.scale, 1);
   // Um lado que atravessa o quadro (o fundo, uma faixa de lado a lado) estica com ele; o outro segue o lado menor.
-  const spanX = s.width * sRest >= W * FULL;
+  // O teclado de celular cresce inteiro, sem esticar as teclas.
+  const spanX = !s.keyboard && s.width * sRest >= W * FULL;
   const spanY = s.height * sRest >= H * FULL;
   const hw = (s.width * sRest) / 2;
   const hh = (s.height * sRest) / 2;
