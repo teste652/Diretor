@@ -14272,6 +14272,9 @@ dropIfOk(pedacos, pedOk);
 
 // ---------- Tela Projetos: lista com miniatura, busca, abrir, renomear, duplicar, tirar da lista e excluir ----------
 {
+  // Os blocos de antes devolvem o projeto deles com `dirty = false`, mesmo se o arquivo ainda não tinha a última mudança:
+  // marcado como mudado, ele é gravado ao voltar para a lista e o cartão abre o mesmo que está na tela.
+  await ev(() => void (window.__diretor.session.dirty = true));
   const keep = await ev(() => ({ project: window.__diretor.session.project, path: window.__diretor.session.filePath }));
   // Projetos postos direto na pasta (como quem copia arquivos para lá): entram sozinhos na lista, e a busca aparece.
   for (let i = 1; i <= 7; i++)
