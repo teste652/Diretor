@@ -37,6 +37,8 @@ import { CoverPage } from './CoverPage';
 import { studio } from './coverStudio';
 import { LeftPanel, type LeftTab, importPaths, removeMediaFromProject } from './MediaPanel';
 import { layersPick } from './LayersPanel';
+import { MomentsPage } from './MomentsPage';
+import { moments } from './momentsStudio';
 import { PAGES, isEditing, pages, usePage } from './pages';
 import { compareCompositors, Preview, previewPool, previewSettled, previewState, shuttle, togglePlay } from './Preview';
 import { isPreviewFullscreen } from './FullscreenPreview';
@@ -293,8 +295,8 @@ export function App() {
         if (target) (e.preventDefault(), pages.set(target));
         return;
       }
-      // Na tela Título e thumb: desfazer e refazer (as setas e o Delete são da thumb).
-      if (pages.get() === 'capa') {
+      // Nas telas Título e thumb e Melhores momentos: desfazer e refazer (as setas e o Delete são da thumb).
+      if (pages.get() === 'capa' || pages.get() === 'momentos') {
         if (mod && key === 'z' && !e.shiftKey) (e.preventDefault(), session.undo());
         else if (mod && (key === 'y' || (e.shiftKey && key === 'z'))) (e.preventDefault(), session.redo());
         return;
@@ -449,6 +451,7 @@ export function App() {
           </button>
         </div>
         {page === 'capa' && <CoverPage />}
+        {page === 'momentos' && <MomentsPage />}
         {page === 'midia' && <MediaPage />}
         {page === 'exportar' && <ExportPage />}
         {page === 'audio' && <AudioPage />}
@@ -489,15 +492,16 @@ const placeOnScreen = (id: string, t: number) => {
   const c = settled(p, findClip(p, id)!, t).c;
   return { x: evalClipProp(c, 'x', t), y: evalClipProp(c, 'y', t), scale: evalClipProp(c, 'scale', t), rotZ: evalClipProp(c, 'rotZ', t) };
 };
-window.__diretor = { session, playback, placeOnScreen, maskBoxing, groupClipping, shadowKeeping, gpuBusyCheck, maskCropping, matteSharing, lumaMatte, softMask, saveFrameImage, fileWatch, missingFiles, relinkMedia, voice, autoCaptions, loadStt, importPaths, exportProject, cancelExport, exportQueue, queueExport, saveNow, saveCopy, openProject, projects, chatRooms, createNew, showProjects, flushProjects, refreshProjects, updateThumb, addCaptionAtPlayhead, previewSettled, pages, proxies, previewPool, renderCache, previewState, compareCompositors, waves, colorActions, transitionPass, effectPass, motionActions, scene3dPass, imagePool, tracking, solving, edgeTracking, edgeChecks, cutouts, erases, timelineView, marks, loopPlay, downloads, downloadsActions: { analyze: analyzeLink, enqueueCurrent, cancel: cancelDownload, retry: retryDownload, switchQuality, updateSettings: updateDownloadSettings } };
+window.__diretor = { moments, session, playback, placeOnScreen, maskBoxing, groupClipping, shadowKeeping, gpuBusyCheck, maskCropping, matteSharing, lumaMatte, softMask, saveFrameImage, fileWatch, missingFiles, relinkMedia, voice, autoCaptions, loadStt, importPaths, exportProject, cancelExport, exportQueue, queueExport, saveNow, saveCopy, openProject, projects, chatRooms, createNew, showProjects, flushProjects, refreshProjects, updateThumb, addCaptionAtPlayhead, previewSettled, pages, proxies, previewPool, renderCache, previewState, compareCompositors, waves, colorActions, transitionPass, effectPass, motionActions, scene3dPass, imagePool, tracking, solving, edgeTracking, edgeChecks, cutouts, erases, timelineView, marks, loopPlay, downloads, downloadsActions: { analyze: analyzeLink, enqueueCurrent, cancel: cancelDownload, retry: retryDownload, switchQuality, updateSettings: updateDownloadSettings } };
 
 /**
- * As três áreas (Título e thumb, Mídia e Baixar e Editar). Dentro do Editar, ao lado dele, os modos: Áudio, Cor e Motion
+ * As áreas (Título e thumb, Melhores momentos, Mídia e Baixar e Editar). Dentro do Editar, ao lado dele, os modos: Áudio, Cor e Motion
  * 3D. Exportar é o botão azul da direita. Cada uma tem um Shift+número, e a que tem download em andamento mostra quantos.
  */
 function PageTabs() {
   const page = usePage();
   const cover = useSyncExternalStore(studio.subscribe, studio.get);
+  const mm = useSyncExternalStore(moments.subscribe, moments.get);
   const d = useSyncExternalStore(downloads.subscribe, downloads.get);
   const busy = d.items.filter((it) => it.status === 'starting' || it.status === 'downloading' || it.status === 'processing' || it.status === 'queued').length;
   const editing = isEditing(page);
@@ -510,15 +514,23 @@ function PageTabs() {
       aria-current={page === p.id ? 'page' : undefined}
       onClick={() => pages.set(p.id)}
     >
-      {p.id === 'capa' ? Icon.image : p.id === 'midia' ? Icon.download : p.id === 'editar' ? Icon.scissors : null}
-      {p.label}
+      {p.id === 'capa' ? Icon.image : p.id === 'momentos' ? Icon.spark : p.id === 'midia' ? Icon.download : p.id === 'editar' ? Icon.scissors : null}
+      {p.id === 'momentos' ? (
+        <>
+          <span className="tab-long">{p.label}</span>
+          <span className="tab-short">Momentos</span>
+        </>
+      ) : (
+        p.label
+      )}
       {p.id === 'capa' && cover.job && page !== 'capa' && <span className="page-badge">…</span>}
+      {p.id === 'momentos' && mm.busy && page !== 'momentos' && <span className="page-badge">…</span>}
       {p.id === 'midia' && busy > 0 && <span className="page-badge">{busy}</span>}
     </button>
   );
   return (
     <nav className="pages nodrag" aria-label="Telas">
-      {PAGES.filter((p) => p.id === 'capa' || p.id === 'midia').map(tab)}
+      {PAGES.filter((p) => p.id === 'capa' || p.id === 'momentos' || p.id === 'midia').map(tab)}
       <div className={`page-edit${editing ? ' open' : ''}`}>{PAGES.filter((p) => p.id === 'editar' || (editing && p.inEdit)).map(tab)}</div>
     </nav>
   );

@@ -1,3 +1,6 @@
+import { youtubeId } from '../core/cover';
+import { editRequest, LENGTHS, reportForAi } from '../core/moments';
+import { arrived, moments } from './momentsStudio';
 import { handleBridge } from '../core/api';
 import { checkBehindPersonForChat, trackMaskEdgeForChat } from './edgeChat';
 import { chat } from './chat';
@@ -90,6 +93,9 @@ const LABEL: Record<string, string> = {
   find_beats: 'achou as batidas da música',
   compare_videos: 'comparou dois vídeos quadro a quadro',
   import_media: 'conferiu um arquivo do computador para a Mídia',
+  find_moments: 'procurou os melhores momentos de um vídeo do YouTube',
+  get_moments: 'leu os Melhores momentos',
+  bring_moment: 'trouxe um trecho dos Melhores momentos para a Mídia',
   propose_storyboard: 'mostrou o roteiro em quadros',
   get_user_messages: 'leu as suas mensagens do Diretor',
   get_chat_history: 'leu a conversa do chat',
@@ -535,6 +541,100 @@ async function importMediaForChat(params: Record<string, unknown>, client: strin
   }
   const pending = { state: 'pending', retryAfterSeconds: 5, message: 'Ainda lendo o arquivo (o computador está ocupado, talvez exportando). Chame import_media de novo com o mesmo path: ele não entra duas vezes.' };
   return Promise.race([job, new Promise((done) => setTimeout(() => done(pending), 40_000))]);
+}
+
+// ---------- Melhores momentos ----------
+
+/** Espera `job` até 40 s; depois a IA chama de novo e continua esperando o mesmo trabalho. */
+const upTo40 = <T,>(job: Promise<T>, pending: () => unknown, signal: AbortSignal): Promise<unknown> =>
+  Promise.race([
+    job,
+    new Promise((done) => {
+      const t = setTimeout(() => done(pending()), 40_000);
+      signal.addEventListener('abort', () => (clearTimeout(t), done({ error: 'cancelled' })), { once: true });
+    }),
+  ]);
+
+let findingMoments: Promise<unknown> | null = null;
+
+/** find_moments: o mesmo que colar o link na tela. Chamar de novo com o mesmo link espera a análise que está andando. */
+async function findMomentsForChat(params: Record<string, unknown>, signal: AbortSignal): Promise<unknown> {
+  const url = typeof params.url === 'string' ? params.url.trim() : '';
+  const id = youtubeId(url);
+  if (url && !id) return { error: 'invalid_param', message: 'Passe o link de um vídeo do YouTube.' };
+  const now = moments.get();
+  const sameVideo = !id || youtubeId(now.url) === id;
+  const answer = () => {
+    const s = moments.get();
+    if (s.needsListening) return { state: 'needs_listening', message: 'O vídeo não tem legenda no YouTube. Pergunte ao usuário se pode ouvir o som no computador dele (demora vários minutos num vídeo longo) e chame de novo com listen:true.' };
+    if (s.error) return { error: 'moments_failed', message: s.error.message };
+    return s.report?.clips.length ? { state: 'ready', ...reportForAi(s.report) } : { error: 'stopped', message: 'A análise foi parada no Diretor.' };
+  };
+  const pending = () => {
+    const s = moments.get();
+    const doing = s.busy && Object.entries(s.busy.steps).find(([, v]) => v.state === 'doing')?.[0];
+    return { state: 'pending', retryAfterSeconds: 5, ...(doing ? { doing } : {}), message: 'Ainda analisando o vídeo (costuma levar de 1 a 5 minutos). Chame find_moments de novo com o mesmo url para continuar esperando.' };
+  };
+  if (now.busy) {
+    if (!sameVideo) return { error: 'busy', message: 'O Diretor está analisando outro vídeo na tela Melhores momentos. Espere terminar.' };
+    // Começada pela pessoa na tela: espera do mesmo jeito.
+    const job = findingMoments ?? new Promise<void>((done) => {
+      const off = moments.subscribe(() => {
+        if (!moments.get().busy) (off(), done());
+      });
+    });
+    return upTo40(job.then(answer), pending, signal);
+  }
+  const length = LENGTHS.some((l) => l.s === params.maxLength) ? (params.maxLength as number) : null;
+  const wish = typeof params.wish === 'string' ? params.wish.trim() : null;
+  const r = now.report;
+  const listen = params.listen === true;
+  if (!url && !r) return { error: 'invalid_param', message: 'Passe url: ainda não há um vídeo analisado na tela.' };
+  const changed = !!r && ((length !== null && length !== r.maxLength) || (wish !== null && wish !== r.wish));
+  if (r && sameVideo && !changed && !listen && r.clips.length && params.again !== true) return { state: 'ready', ...reportForAi(r) };
+  if (length !== null) moments.setLength(length);
+  if (wish !== null) moments.setWish(wish);
+  const start = r && sameVideo && listen && now.needsListening ? moments.listen() : r && sameVideo && r.clips.length ? moments.again() : moments.analyze(url || now.url, 'ia');
+  const job = start.finally(() => (findingMoments = null));
+  findingMoments = job;
+  return upTo40(job.then(answer), pending, signal);
+}
+
+/** get_moments: a análise que está na tela (ou uma das guardadas, pelo id do vídeo). */
+async function getMomentsForChat(params: Record<string, unknown>): Promise<unknown> {
+  await moments.refresh();
+  const s = moments.get();
+  const analyzed = s.recent.map((r) => ({ videoId: r.id, title: r.title, clips: r.clips, at: new Date(r.at).toLocaleString('pt-BR') }));
+  const want = typeof params.videoId === 'string' ? params.videoId : (s.report?.id ?? s.recent[0]?.id);
+  if (!want && !s.busy) return { state: 'empty', message: 'O usuário ainda não analisou nenhum vídeo. Com um link do YouTube, use find_moments.' };
+  if (s.busy && (!params.videoId || s.report?.id === want)) return { state: 'analyzing', video: { url: s.report?.url ?? s.url, title: s.report?.title ?? null }, message: 'O Diretor está analisando este vídeo agora: espere com find_moments e o mesmo url.', analyzed };
+  const r = s.report?.id === want ? s.report : (await window.diretor!.momentsLoad(want!))?.report;
+  if (!r) return { error: 'not_found', message: 'Não achei esta análise.', analyzed };
+  const here = r.clips.flatMap((c, i) => {
+    const m = moments.mediaOf(r, c);
+    return m ? [{ n: i + 1, mediaId: m.mediaId, in: m.from, duration: m.duration }] : [];
+  });
+  return { state: 'ready', videoId: r.id, ...reportForAi(r), ...(here.length ? { inProject: here } : {}), analyzed, next: 'Para editar um trecho, traga com bring_moment (n) e proponha a edição com propose_edit.' };
+}
+
+/** bring_moment: baixa só o trecho e põe na Mídia do projeto aberto, como o botão Levar para o projeto. */
+async function bringMomentForChat(params: Record<string, unknown>, signal: AbortSignal): Promise<unknown> {
+  const s = moments.get();
+  const videoId = typeof params.videoId === 'string' ? params.videoId : (s.report?.id ?? s.recent[0]?.id);
+  if (s.report?.id !== videoId) {
+    if (s.busy) return { error: 'busy', message: 'O Diretor está analisando outro vídeo. Espere terminar.' };
+    if (!videoId || !(await moments.open(videoId))) return { error: 'not_found', message: 'Não achei esta análise. Veja as que existem com get_moments.' };
+  }
+  const r = moments.get().report!;
+  const n = Number(params.n);
+  const c = r.clips[n - 1];
+  if (!c) return { error: 'invalid_param', message: `n vai de 1 a ${r.clips.length}.` };
+  if (!moments.bring(c)) return { error: 'unavailable', message: 'Não consegui começar o download do trecho.' };
+  const job = arrived(r, c).then((m) => {
+    if (!m) return { error: 'download_failed', message: moments.itemOf(r, c)?.error ?? moments.itemOf(r, c)?.addNote ?? 'O download do trecho foi cancelado.' };
+    return { state: 'ready', mediaId: m.mediaId, in: m.from, duration: m.duration, request: editRequest(r, c, n, m), hint: 'Na Mídia. Num projeto sem vídeo, o trecho já entrou na linha do tempo no corte certo (confira com get_context). O arquivo tem até 2 s de sobra de cada lado.' };
+  });
+  return upTo40(job, () => ({ state: 'pending', retryAfterSeconds: 5, message: 'Ainda baixando o trecho. Chame bring_moment de novo com o mesmo n: ele não baixa duas vezes.' }), signal);
 }
 
 const whoIs = (client: string | undefined) => (client === 'codex' ? 'Codex' : client ? 'Claude' : 'Claude Desktop');
@@ -1092,6 +1192,9 @@ export function connectBridge(): () => void {
       // A caixa do Claude de fora e a conversa do chat não dependem do projeto aberto.
       if (method === 'get_user_messages') result = client ? { error: 'not_available', message: 'Só para o Claude de fora do Diretor.' } : await userMessagesForChat(p, ctrl.signal, read, after);
       else if (method === 'get_chat_history') result = chatHistoryForAi(p, client);
+      // Os Melhores momentos são do Diretor, não do projeto; só trazer um trecho precisa de um aberto.
+      else if (method === 'find_moments') result = await findMomentsForChat(p, ctrl.signal);
+      else if (method === 'get_moments') result = await getMomentsForChat(p);
       else if (method === 'list_projects') result = await listProjectsForAi();
       else if (method === 'create_project') result = await createProjectForAi(p);
       else if (method === 'open_project') result = await openProjectForAi(p, ctrl.signal);
@@ -1113,6 +1216,7 @@ export function connectBridge(): () => void {
       else if (method === 'add_sound') result = await addSoundForChat((params ?? {}) as Record<string, unknown>);
       else if (method === 'find_beats') result = await findBeatsForChat((params ?? {}) as Record<string, unknown>);
       else if (method === 'compare_videos') result = await compareForChat((params ?? {}) as Record<string, unknown>);
+      else if (method === 'bring_moment') result = await bringMomentForChat(p, ctrl.signal);
       else if (method === 'import_media') result = await importMediaForChat((params ?? {}) as Record<string, unknown>, client);
       else if (method === 'propose_storyboard') result = await proposeStoryboardForChat((params ?? {}) as Record<string, unknown>, client === 'claude' || client === 'codex' ? client : null, ctrl.signal);
       else if (method === 'track_object') result = await trackForChat((params ?? {}) as Record<string, unknown>);

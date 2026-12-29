@@ -195,6 +195,23 @@ export function analyzeArgs(o: { url: string; jsRuntime?: string | null; cookies
   return [...baseArgs(o), ...cookieArgs(o.cookies), '-J', '--', o.url];
 }
 
+/**
+ * Ler os comentários (os mais relevantes primeiro, sem as respostas), sem baixar nada.
+ */
+export function commentArgs(o: { url: string; max: number; jsRuntime?: string | null; cookies?: CookieBrowser | null }): string[] {
+  return [...baseArgs(o), ...cookieArgs(o.cookies), '--ignore-no-formats-error', '--write-comments', '--extractor-args', `youtube:max_comments=${o.max},${o.max},0,0;comment_sort=top`, '-J', '--', o.url];
+}
+
+/** A legenda de um vídeo já lido, com o tempo de cada palavra (json3), num arquivo da pasta `dir`. */
+export function subtitleArgs(o: { infoJson: string; lang: string; auto: boolean; dir: string; jsRuntime?: string | null; cookies?: CookieBrowser | null }): string[] {
+  return [...baseArgs(o), ...cookieArgs(o.cookies), '--skip-download', o.auto ? '--write-auto-subs' : '--write-subs', '--sub-langs', o.lang, '--sub-format', 'json3', '-P', o.dir, '-o', 'fala', '--load-info-json', o.infoJson];
+}
+
+/** Só o som, no menor arquivo que serve para ouvir a fala, na pasta `dir`. */
+export function speechAudioArgs(o: { infoJson: string; dir: string; jsRuntime?: string | null; cookies?: CookieBrowser | null }): string[] {
+  return [...baseArgs(o), ...cookieArgs(o.cookies), '--socket-timeout', String(SOCKET_TIMEOUT_S), '--abort-on-unavailable-fragments', '-f', 'wa[abr>=48]/wa/ba/w', '-P', o.dir, '-o', 'som.%(ext)s', '--load-info-json', o.infoJson];
+}
+
 /** Quanto o yt-dlp espera um site que não manda nada antes de tentar de novo (o padrão dele é 20 s). */
 export const SOCKET_TIMEOUT_S = 15;
 

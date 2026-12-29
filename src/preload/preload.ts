@@ -1,5 +1,7 @@
 import { contextBridge, ipcRenderer, webUtils } from 'electron';
 import type { CoverResult } from '../main/cover';
+import type { MomentsEntry, MomentsFail, MomentsRead } from '../main/moments';
+import type { MomentComment, MomentsSaved, Word } from '../core/moments';
 import type { SeparateEvent, SeparateReply } from '../main/separate';
 import type { SeparateSpec } from '../core/separateSpec';
 import type { AiEvent, AiImage, AiKind, TerminalAction } from '../main/assistant';
@@ -160,12 +162,24 @@ const api = {
     return () => ipcRenderer.removeListener('ai:event', h);
   },
   // Título e thumb: uma pergunta só à IA, a imagem pelo Codex, o recorte da pessoa e os arquivos (Documentos/Diretor/Thumbs).
-  coverAsk: (o: { id: string; kind: AiKind; instructions: string; text: string; reference?: string }): Promise<CoverResult<{ text: string }>> => ipcRenderer.invoke('cover:ask', o),
+  coverAsk: (o: { id: string; kind: AiKind; instructions: string; text: string; reference?: string; jpeg?: Uint8Array; long?: boolean }): Promise<CoverResult<{ text: string }>> => ipcRenderer.invoke('cover:ask', o),
   coverImage: (o: { id: string; prompt: string; name: string }): Promise<CoverResult<{ path: string }>> => ipcRenderer.invoke('cover:image', o),
   coverCutout: (path: string): Promise<CoverResult<{ path: string }>> => ipcRenderer.invoke('cover:cutout', path),
   coverStop: (id: string): Promise<void> => ipcRenderer.invoke('cover:stop', id),
   coverPick: (title: string): Promise<string | null> => ipcRenderer.invoke('cover:pick', title),
   coverKeep: (name: string, png: Uint8Array): Promise<CoverResult<{ path: string }>> => ipcRenderer.invoke('cover:keep', name, png),
+  // ---------- Melhores momentos (src/main/moments.ts) ----------
+  momentsRead: (o: { url: string; cookies?: string | null }): Promise<MomentsRead | MomentsFail> => ipcRenderer.invoke('moments:read', o),
+  momentsSpeech: (o: { id: string; analysisId: string }): Promise<{ words: Word[] } | MomentsFail> => ipcRenderer.invoke('moments:speech', o),
+  momentsComments: (o: { id: string; url: string; login?: string | null; duration: number }): Promise<{ comments: MomentComment[] | null } | MomentsFail> => ipcRenderer.invoke('moments:comments', o),
+  momentsAudio: (o: { id: string; analysisId: string }): Promise<{ path: string } | MomentsFail> => ipcRenderer.invoke('moments:audio', o),
+  momentsDrop: (path: string): Promise<void> => ipcRenderer.invoke('moments:drop', path),
+  momentsSheet: (url: string): Promise<Uint8Array | null> => ipcRenderer.invoke('moments:sheet', url),
+  momentsStop: (id: string): Promise<void> => ipcRenderer.invoke('moments:stop', id),
+  momentsSave: (s: MomentsSaved): Promise<{ ok: true } | { error: string }> => ipcRenderer.invoke('moments:save', s),
+  momentsLoad: (id: string): Promise<MomentsSaved | null> => ipcRenderer.invoke('moments:load', id),
+  momentsList: (): Promise<MomentsEntry[]> => ipcRenderer.invoke('moments:list'),
+  momentsDelete: (id: string): Promise<void> => ipcRenderer.invoke('moments:delete', id),
   /** Baixa a thumb de um vídeo do YouTube pelo link. */
   coverFromLink: (link: string): Promise<CoverResult<{ path: string }>> => ipcRenderer.invoke('cover:fromLink', link),
   // ---------- Separar do fundo (src/main/separate.ts) ----------

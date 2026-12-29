@@ -37,6 +37,7 @@ import { registerCacheSpace } from './cacheSpace';
 import { registerCutouts } from './cutouts';
 import { registerSeparate } from './separate';
 import { registerCover } from './cover';
+import { registerMoments } from './moments';
 import { registerErases } from './erases';
 import { registerFrameReaders } from './frameReader';
 import { registerReferenceAnalyzer, type ReferenceRequest } from './referenceAnalyzer';
@@ -144,6 +145,7 @@ const cutouts = registerCutouts({
 const separating = registerSeparate({ ffmpegPath: () => ffmpegPath() || null, getWindow: () => win });
 
 // Tela Título e thumb: títulos e ideias pela IA, imagens pelo Codex e o recorte da pessoa.
+const moments = registerMoments(downloader.reader);
 const covers = registerCover({ still: cutouts.still, window: () => win, workDir: () => join(app.getPath('userData'), 'ia-thumb') });
 
 // Apagar do vídeo (riscos e manchas refeitos com os quadros vizinhos): conta pesada, num processo à parte.
@@ -1663,7 +1665,8 @@ app.whenReady().then(async () => {
       if (screenRecord.active()) return 'Gravando a tela';
       if (downloader.active()) return 'Baixando vídeos';
       if (aiRuns.size) return 'A IA está respondendo';
-      if (covers.active()) return 'Criando o título ou a thumb';
+      if (covers.active()) return 'A IA está respondendo';
+      if (moments.active()) return 'Lendo um vídeo do YouTube';
       if (pending.size) return 'O Claude está mexendo no projeto';
       if (scans.size) return 'Medindo o volume';
       if (proxies.active()) return 'Preparando a prévia leve dos vídeos';
@@ -1701,6 +1704,7 @@ app.on('will-quit', (event) => {
   cutouts.stopAll();
   separating.stopAll();
   covers.stopAll();
+  moments.stopAll();
   if (!jobs.size && !downloader.active() && !proxies.active() && !audioCache.active()) return;
   event.preventDefault();
   void Promise.all([abortAllExports(), downloader.stopAll(), proxies.stopAll(), audioCache.stopAll()]).finally(() => app.quit());

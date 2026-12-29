@@ -228,7 +228,18 @@ function which(name: string): string | null {
   return null;
 }
 
-export function registerDownloader(deps: Deps): { active: () => number; stopAll: () => Promise<void> } {
+/** Um vídeo lido pelo baixador: o que a tela mostra e o JSON inteiro do yt-dlp. */
+export type ReadVideo = { ok: true; info: VideoInfo; entry: Record<string, unknown>; analysisId: string | null; infoFile: string | null; login: CookieBrowser | null } | { error: string; update?: boolean };
+
+/** O baixador, para outras telas lerem um vídeo (a Melhores momentos) sem baixar nem instalar outro. */
+export type VideoReader = {
+  read: (url: string, cookies: unknown) => Promise<ReadVideo>;
+  /** Roda o yt-dlp até o fim com as opções de sempre; `stop` para no meio. */
+  run: (args: string[], timeoutMs: number) => { done: Promise<{ code: number; stdout: string; stderr: string; timedOut: boolean }>; stop: () => void };
+  thumb: (url: string | null) => Promise<string | null>;
+};
+
+export function registerDownloader(deps: Deps): { active: () => number; stopAll: () => Promise<void>; reader: VideoReader } {
   const toolsDir = () => join(app.getPath('userData'), 'ferramentas');
   const workDir = () => join(app.getPath('userData'), 'baixando');
   const asset = ytDlpAsset(process.platform, process.arch);
@@ -288,8 +299,10 @@ export function registerDownloader(deps: Deps): { active: () => number; stopAll:
   /** Ambiente do yt-dlp: o Diretor serve de Node para os desafios do YouTube; saída em UTF-8. */
   const ytEnv = (): NodeJS.ProcessEnv => ({ ...process.env, ELECTRON_RUN_AS_NODE: '1', PYTHONIOENCODING: 'utf-8', PYTHONUTF8: '1' });
 
+  /** Um baixador de mentira escrito em JavaScript (só nos testes) roda no próprio Diretor, como Node. */
+  const asScript = fixed && /\.[cm]?js$/.test(fixed) ? [fixed] : null;
   const spawnYt = (args: string[]): ChildProcess =>
-    spawn(ytPath()!, args, { env: ytEnv(), windowsHide: true, detached: process.platform !== 'win32', stdio: ['ignore', 'pipe', 'pipe'] });
+    spawn(asScript ? process.execPath : ytPath()!, asScript ? [...asScript, ...args] : args, { env: ytEnv(), windowsHide: true, detached: process.platform !== 'win32', stdio: ['ignore', 'pipe', 'pipe'] });
 
   const exited = (p: ChildProcess) => p.exitCode !== null || p.signalCode !== null;
   /** Espera o processo sair, até `ms`. */
@@ -571,7 +584,7 @@ export function registerDownloader(deps: Deps): { active: () => number; stopAll:
       .filter((b) => existsSync(b.dir))
       .map((b) => b.browser);
 
-  ipcMain.handle('download:analyze', async (_e, { url, cookies }: { url: string; cookies?: unknown }) => {
+  const readVideo = async (url: string, cookies: unknown): Promise<ReadVideo> => {
     if (typeof url !== 'string' || !/^https?:\/\//i.test(url)) return { error: 'Isso não parece um link de vídeo.' };
     const ready = await ensureReady();
     if ('error' in ready) return ready;
@@ -594,6 +607,7 @@ export function registerDownloader(deps: Deps): { active: () => number; stopAll:
     }
     if ('error' in r) return { error: r.error, update: r.update };
     const { info, json } = r;
+    const entry = pickEntry(json)!.entry;
     if (!version) version = await readVersion();
     // Guarda a análise: o download usa este JSON e não lê o link de novo.
     const id = randomBytes(6).toString('hex');
@@ -601,13 +615,19 @@ export function registerDownloader(deps: Deps): { active: () => number; stopAll:
     let saved = false;
     try {
       mkdirSync(dir, { recursive: true });
-      writeFileSync(join(dir, `${id}.json`), JSON.stringify(pickEntry(json)!.entry));
+      writeFileSync(join(dir, `${id}.json`), JSON.stringify(entry));
       saved = true;
     } catch {
       /* baixa pelo link, que funciona igual */
     }
     if (saved) analyses.set(id, { file: join(dir, `${id}.json`), at: Date.now(), url });
-    return { ok: true, info, analysisId: saved ? id : null, thumb: await fetchThumb(info.thumbnail), login: usedLogin };
+    return { ok: true, info, entry, analysisId: saved ? id : null, infoFile: saved ? join(dir, `${id}.json`) : null, login: usedLogin };
+  };
+
+  ipcMain.handle('download:analyze', async (_e, { url, cookies }: { url: string; cookies?: unknown }) => {
+    const r = await readVideo(url, cookies);
+    if ('error' in r) return r;
+    return { ok: true, info: r.info, analysisId: r.analysisId, thumb: await fetchThumb(r.info.thumbnail), login: r.login };
   });
 
   /**
@@ -989,7 +1009,18 @@ export function registerDownloader(deps: Deps): { active: () => number; stopAll:
 
   ipcMain.handle('clipboard:readText', () => clipboard.readText());
 
+  const reader: VideoReader = {
+    read: readVideo,
+    run: (args, timeoutMs) => {
+      let proc: ChildProcess | null = null;
+      const done = runYt(args, timeoutMs, (p) => (proc = p));
+      return { done, stop: () => void (proc && killTree(proc)) };
+    },
+    thumb: fetchThumb,
+  };
+
   return {
+    reader,
     active: () => jobs.size,
     stopAll: async () => {
       await Promise.all([...jobs.keys()].map((id) => cancel(id)));
