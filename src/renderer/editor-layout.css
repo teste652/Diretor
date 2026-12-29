@@ -130,8 +130,16 @@
 @media (min-width: 1441px) and (max-width: 1720px) {
   .titlebar .page-tab { padding-inline: 11px; }
 }
-@media (min-width: 1441px) and (max-width: 1500px) {
+@media (min-width: 1441px) and (max-width: 1660px) {
+  .titlebar .page-tab { padding-inline: 9px; }
   .titlebar .page-tab > svg { display: none; }
+}
+/* Mais estreito, "Melhores momentos" vira "Momentos": o nome continua escrito. */
+.tab-short { display: none; }
+@media (min-width: 1441px) and (max-width: 1530px) {
+  .titlebar .page-tab { padding-inline: 8px; }
+  .tab-long { display: none; }
+  .tab-short { display: inline; }
 }
 
 @media (max-width: 1440px) {

@@ -20,7 +20,8 @@ import {
   type VideoInfo,
 } from '../core/download';
 import type { DownloadEvent, ToolStatus } from '../main/downloader';
-import { importPaths } from './MediaPanel';
+import { addVideoPart, importPaths } from './MediaPanel';
+import { pages } from './pages';
 import { session } from './store';
 
 /** Quantos downloads ao mesmo tempo (os outros esperam na fila). */
@@ -69,6 +70,8 @@ export type DlItem = {
   adding: boolean;
   /** Por que não entrou sozinho no projeto (o botão "Pôr no projeto" aparece). */
   addNote: string | null;
+  /** Veio da tela Melhores momentos: a sobra (s) antes e depois do trecho e quanto ele dura, para entrar no projeto já cortado. */
+  moment?: { key: string; pad: number; length: number };
 };
 
 export type Analysis = {
@@ -240,31 +243,13 @@ export function clearAnalysis() {
 let idSeq = 0;
 const newId = () => `dl${Date.now().toString(36)}${(++idSeq).toString(36)}`;
 
-/** Põe o vídeo analisado na fila com as opções da tela. */
-export function enqueueCurrent(): string | null {
-  const a = state.analysis;
-  if (!a?.info || a.loading) return null;
-  const { settings } = state;
-  const sec = currentSection();
-  if ('error' in sec) return null;
-  const section = sec.section;
-  const res = settings.mode === 'video' ? state.res : null;
-  const qualityLabel = itemLabel(settings.mode, res, section);
-  const item: DlItem = {
+/** Um item novo na fila, com o andamento zerado. */
+function newItem(o: Pick<DlItem, 'url' | 'analysisId' | 'title' | 'site' | 'thumb' | 'mode' | 'res' | 'section' | 'resolutions' | 'cookies' | 'addToProject' | 'moment'>): DlItem {
+  return {
+    ...o,
     id: newId(),
-    url: a.url,
-    analysisId: a.analysisId,
-    title: a.info.title,
-    site: a.info.site,
-    thumb: a.thumb,
-    mode: settings.mode,
-    res,
-    qualityLabel,
-    section,
-    resolutions: a.info.resolutions,
-    dest: settings.dest,
-    cookies: a.login ?? settings.cookies,
-    addToProject: settings.mode === 'video' && settings.addToProject,
+    qualityLabel: itemLabel(o.mode, o.res, o.section),
+    dest: state.settings.dest,
     status: 'queued',
     fraction: 0,
     part: 0,
@@ -284,6 +269,57 @@ export function enqueueCurrent(): string | null {
     adding: false,
     addNote: null,
   };
+}
+
+/** Folga baixada antes e depois de um trecho dos Melhores momentos, para dar para esticar o corte na edição. */
+const MOMENT_PAD = 2;
+export const momentSection = (start: number, end: number, duration: number): Section => ({ start: Math.max(0, start - MOMENT_PAD), end: Math.min(duration, end + MOMENT_PAD) });
+
+/** Baixa um trecho da tela Melhores momentos e põe na Mídia do projeto aberto. Devolve o item da fila. */
+export function enqueueMoment(o: { key: string; url: string; analysisId: string | null; title: string; thumb: string | null; start: number; end: number; duration: number; login: CookieBrowser | null }): string {
+  const section = momentSection(o.start, o.end, o.duration);
+  const item = newItem({
+    url: o.url,
+    analysisId: o.analysisId,
+    title: o.title,
+    site: 'Youtube',
+    thumb: o.thumb,
+    mode: 'video',
+    // Vídeo curto sai em Full HD: acima disso só pesa mais para baixar e editar.
+    res: 1080,
+    section,
+    resolutions: [],
+    cookies: o.login ?? state.settings.cookies,
+    addToProject: true,
+    moment: { key: o.key, pad: o.start - section.start, length: o.end - o.start },
+  });
+  set({ items: [item, ...state.items] });
+  pump();
+  return item.id;
+}
+
+/** Põe o vídeo analisado na fila com as opções da tela. */
+export function enqueueCurrent(): string | null {
+  const a = state.analysis;
+  if (!a?.info || a.loading) return null;
+  const { settings } = state;
+  const sec = currentSection();
+  if ('error' in sec) return null;
+  const section = sec.section;
+  const res = settings.mode === 'video' ? state.res : null;
+  const item = newItem({
+    url: a.url,
+    analysisId: a.analysisId,
+    title: a.info.title,
+    site: a.info.site,
+    thumb: a.thumb,
+    mode: settings.mode,
+    res,
+    section,
+    resolutions: a.info.resolutions,
+    cookies: a.login ?? settings.cookies,
+    addToProject: settings.mode === 'video' && settings.addToProject,
+  });
   set({ items: [item, ...state.items] });
   pump();
   return item.id;
@@ -443,8 +479,21 @@ export async function addToProject(id: string): Promise<void> {
   if (!it?.path || it.mode !== 'video') return;
   if (session.project.media.some((m) => m.path === it.path)) return patchItem(id, { added: true, adding: false, addNote: null });
   patchItem(id, { adding: true });
-  const ok = await importPaths([it.path], { timeline: 'ifEmpty' });
+  const ok = it.moment ? await addMomentFile(it.path, it.moment) : await importPaths([it.path], { timeline: 'ifEmpty' });
   patchItem(id, ok ? { added: true, adding: false, addNote: null } : { adding: false, addNote: 'Não consegui pôr no projeto. Tente "Pôr no projeto" de novo.' });
+}
+
+/** O trecho entra na Mídia com a folga; num projeto sem vídeo, também na linha do tempo, já no corte certo. */
+async function addMomentFile(path: string, m: NonNullable<DlItem['moment']>): Promise<boolean> {
+  if (!(await importPaths([path], { timeline: 'never' }))) return false;
+  const media = session.project.media.find((x) => x.path === path);
+  if (!media) return false;
+  if (session.project.clips.some((c) => c.kind === 'video')) return true;
+  // Quem está escolhendo trechos continua onde está: pôr na linha do tempo leva ao Editar.
+  const at = pages.get();
+  const ok = addVideoPart(media, m.pad, m.pad + m.length);
+  pages.set(at);
+  return ok;
 }
 
 /** O que a lista mostra ao lado de "Vídeo MP4": a qualidade e, se for, o pedaço. */

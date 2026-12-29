@@ -518,6 +518,36 @@ export function createServer(call: typeof callEditor = callEditor): McpServer {
     async (args, extra) => text(await call('import_media', args, extra.signal)),
   );
 
+  server.tool(
+    'find_moments',
+    'Melhores momentos: lê um vídeo longo do YouTube (a fala, o gráfico das partes mais revistas e os comentários, sem baixar o vídeo) e devolve os trechos que rendem um vídeo curto, com o motivo de cada um, ideias de edição e o que os comentários dizem do público. É a mesma tela Melhores momentos do Diretor: o que você pede aparece lá, e o que o usuário analisou lá está em get_moments (olhe antes: não analise de novo o que já está pronto). Leva de 1 a 5 minutos: com state "pending", chame de novo com o mesmo url. Sem url, escolhe de novo no vídeo da tela, com outro maxLength ou wish.',
+    {
+      url: z.string().max(500).optional().describe('O link do vídeo no YouTube.'),
+      maxLength: z.union([z.literal(30), z.literal(60), z.literal(90), z.literal(180)]).optional().describe('Tamanho máximo de cada trecho, em segundos (padrão: o que está na tela, 60).'),
+      wish: z.string().max(300).optional().describe('O que o usuário procura, nas palavras dele (ex.: histórias pessoais).'),
+      again: z.boolean().optional().describe('true: escolhe outra vez mesmo com a análise pronta.'),
+      listen: z.boolean().optional().describe('Só depois de state "needs_listening" e do sim do usuário: ouve o som no computador dele.'),
+    },
+    async (args, extra) => text(await call('find_moments', args, extra.signal)),
+  );
+
+  server.tool(
+    'get_moments',
+    'O que está na tela Melhores momentos do Diretor: o vídeo analisado, os trechos (n, tempos, motivo, comentários, ideias de edição, fala), quais já estão no projeto e a lista das análises guardadas. Use quando o usuário disser que mandou um vídeo ou um link no Diretor, ou falar de um trecho dele.',
+    { videoId: z.string().max(20).optional().describe('Uma das análises guardadas (sem ele, a que está na tela).') },
+    async (args, extra) => text(await call('get_moments', args, extra.signal)),
+  );
+
+  server.tool(
+    'bring_moment',
+    'Baixa SÓ um trecho dos Melhores momentos (com até 2 s de sobra de cada lado) e põe na Mídia do projeto aberto. Devolve mediaId, in e duration do corte certo e, em request, o que levar em conta na edição; depois proponha a edição com propose_edit. Para um vídeo curto novo, crie antes um projeto (create_project). state "pending": chame de novo com o mesmo n.',
+    {
+      n: z.number().int().min(1).max(20).describe('O número do trecho em get_moments.'),
+      videoId: z.string().max(20).optional().describe('A análise (sem ele, a que está na tela).'),
+    },
+    async (args, extra) => text(await call('bring_moment', args, extra.signal)),
+  );
+
   server.tool('editor_status', 'Confere se o editor está aberto; mostra revisão, presets e propriedades animáveis.', {}, async (_args, extra) =>
     text(await call('status', {}, extra.signal)),
   );

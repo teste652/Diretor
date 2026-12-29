@@ -64,6 +64,24 @@ if (codex ? !argv.some((a) => a.startsWith('mcp_servers.')) : !valueOf('--mcp-co
     copyFileSync(from, join(dir, 'exec-1.png'));
     end('pronto');
   }
+  // Melhores momentos: escolhe pela fala do yt-dlp de mentira (com o tempo errado por uns segundos, como a IA de verdade);
+  // na segunda pergunta, diz o que viu na folha de prints.
+  if (/^Trechos do vídeo/.test(ask)) end(JSON.stringify({ clips: anexos ? [{ n: 1, frame: 'Fechar no rosto de quem fala, com espaço em cima para a legenda.', edit: ['Zoom lento até a palavra CORAGEM'] }] : [] }));
+  if (/"clips":\[\{"start"/.test(ask)) {
+    const curto = / a 30 segundos/.test(ask);
+    const id = (t) => ask.match(new RegExp(`^(c\\d+) \\| \\d+ \\| ${t}`, 'm'))?.[1];
+    end(
+      'Escolhi estes:\n```json\n' +
+        JSON.stringify({
+          clips: [
+            { start: 124, end: 129, first: 'eu perdi tudo em um', last: 'coragem de começar de novo', title: 'Perdi tudo em um dia', why: 'Abre com uma perda enorme e vira a história em uma frase: quem nunca viu o vídeo quer saber como.', context: 'Ele faliu em 2019', comments: [], score: 9, edit: ['Destacar PERDI TUDO na legenda', 'Silêncio de meio segundo antes de “coragem”'] },
+            ...(curto ? [] : [{ start: 360, end: 371, first: 'ninguém te conta isso mas', last: 'e isso muda tudo', title: 'O que o primeiro cliente compra', why: 'Promete um segredo e entrega em 10 segundos.', context: '', comments: [id('o primeiro cliente')].filter(Boolean), score: 8, edit: ['Destacar CERTEZA'] }]),
+          ],
+          audience: { liked: ['A virada depois de perder tudo'], who: ['Gente que começou a vender por conta própria'], wants: ['Um episódio sobre achar o primeiro cliente'] },
+        }) +
+        '\n```',
+    );
+  }
   if (/"titles"/.test(ask)) {
     const mais = /Já sugeridos/.test(ask);
     const t = mais

@@ -2,10 +2,11 @@
 // todas com o mesmo projeto e o mesmo chat. Cada uma tem um atalho: Shift + o número dela.
 import { useSyncExternalStore } from 'react';
 
-export type PageId = 'capa' | 'midia' | 'editar' | 'audio' | 'cor' | 'motion' | 'exportar';
+export type PageId = 'capa' | 'momentos' | 'midia' | 'editar' | 'audio' | 'cor' | 'motion' | 'exportar';
 
 export const PAGES: { id: PageId; label: string; /** Shift + este número. */ key: number; hint: string; /** Aparece dentro do Editar, ao lado dele. */ inEdit?: true }[] = [
   { id: 'capa', label: 'Título e thumb', key: 7, hint: 'Criar o título e a thumb com a IA, antes de gravar o vídeo' },
+  { id: 'momentos', label: 'Melhores momentos', key: 8, hint: 'Achar num vídeo longo do YouTube os trechos que rendem um vídeo curto' },
   { id: 'midia', label: 'Mídia e Baixar', key: 1, hint: 'Baixar vídeos da internet e ver a mídia do projeto' },
   { id: 'editar', label: 'Editar', key: 2, hint: 'Prévia, linha do tempo e propriedades' },
   { id: 'audio', label: 'Áudio', key: 3, hint: 'Forma de onda da voz, volume do projeto (LUFS) e mixer', inEdit: true },

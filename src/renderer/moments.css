@@ -1,0 +1,96 @@
+/* Tela Melhores momentos (MomentsPage.tsx): o pedido à esquerda, os trechos à direita, o chat no lugar de sempre. */
+.app.page-momentos { grid-template-rows: 52px minmax(0, 1fr); }
+.app.page-momentos > .timeline { display: none; }
+.main.on-momentos > .panel:not(.chat-panel) { display: none; }
+.moments-page { grid-column: 1 / 3; display: grid; grid-template-columns: minmax(250px, 320px) minmax(0, 1fr); gap: 10px; min-height: 0; }
+.main.is-compact .moments-page { grid-column: 1 / -1; }
+.mm-side .scroll { padding: 18px 16px 24px; }
+.mm-side h2 { margin: 0; font-size: 19px; }
+.mm-side > .scroll > .hint { margin: 4px 0 0; font-size: 12.5px; }
+.mm-ask { margin-top: 14px; }
+.mm-ask .row .input { flex: 1; min-width: 0; }
+.mm-label { display: block; margin: 11px 0 5px; color: var(--muted); font-size: 12px; }
+.mm-go { width: 100%; margin-top: 14px; }
+.mm-steps, .mm-note { margin-top: 14px; padding: 11px 13px; border-radius: 12px; background: var(--panel-2); border: 1px solid var(--line); }
+.mm-steps .row { justify-content: space-between; margin-top: 8px; color: var(--muted); }
+.mm-step { display: flex; gap: 8px; padding: 3px 0; font-size: 13px; color: var(--muted); }
+.mm-step > i { width: 16px; flex: none; font-style: normal; text-align: center; }
+.mm-step.doing, .mm-step.done { color: var(--text); }
+.mm-step.done > i { color: var(--ok); }
+.mm-step small { color: var(--muted); }
+.mm-spin { display: inline-block; width: 12px; height: 12px; vertical-align: -1px; border-radius: 50%; border: 2px solid var(--accent); border-top-color: transparent; animation: mm-spin 0.9s linear infinite; }
+@keyframes mm-spin { to { transform: rotate(360deg); } }
+.mm-note p { margin: 0 0 9px; font-size: 13px; user-select: text; overflow-wrap: anywhere; }
+.mm-note.warn { border-color: rgba(255, 212, 138, 0.45); background: rgba(255, 212, 138, 0.08); }
+.mm-note.warn p { color: var(--warn); }
+.mm-recent { margin-top: 20px; }
+.mm-recent h3 { margin: 0 0 6px; font-size: 13px; color: var(--muted); }
+.mm-old { display: flex; align-items: center; border-radius: 10px; }
+.mm-old:hover { background: var(--panel-2); }
+.mm-old > button:first-child { flex: 1; min-width: 0; display: flex; align-items: center; gap: 9px; padding: 6px; border: 0; background: none; text-align: left; cursor: pointer; }
+.mm-old img, .mm-noimg { width: 64px; aspect-ratio: 16 / 9; object-fit: cover; border-radius: 6px; flex: none; background: var(--panel-3); }
+.mm-old span { min-width: 0; }
+.mm-old strong { display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden; font-size: 12.5px; font-weight: 600; line-height: 1.3; }
+.mm-old small { color: var(--muted); font-size: 11.5px; }
+.mm-x { width: 28px; height: 28px; flex: none; border: 0; border-radius: 8px; background: none; color: var(--muted); cursor: pointer; opacity: 0; }
+.mm-old:hover .mm-x, .mm-x:focus-visible { opacity: 1; }
+
+.mm-main .scroll { padding: 18px 20px 30px; }
+.mm-empty { display: grid; place-content: center; justify-items: center; height: 100%; min-height: 260px; text-align: center; color: var(--muted); }
+.mm-empty strong { color: var(--text); font-size: 16px; }
+.mm-empty p { max-width: 400px; margin: 6px 0 0; font-size: 13px; }
+.mm-head { display: flex; gap: 14px; align-items: center; }
+.mm-head img { width: 148px; aspect-ratio: 16 / 9; object-fit: cover; border-radius: 10px; flex: none; }
+.mm-head h2 { margin: 0 0 4px; font-size: 17px; line-height: 1.3; user-select: text; }
+.mm-head p { margin: 2px 0; color: var(--muted); font-size: 12.5px; }
+.mm-heat { margin-top: 18px; }
+.mm-heat-head { display: flex; flex-wrap: wrap; align-items: baseline; gap: 4px 10px; margin-bottom: 26px; }
+.mm-heat-head .hint { margin: 0; font-size: 12px; }
+.mm-plot { position: relative; border-bottom: 1px solid var(--line); }
+.mm-plot svg { display: block; width: 100%; height: 100%; }
+.mm-plot .area { fill: var(--accent-soft); }
+.mm-plot .line { fill: none; stroke: var(--accent-strong); stroke-width: 2; stroke-linejoin: round; }
+.mm-band { position: absolute; top: 0; bottom: 0; min-width: 4px; padding: 0; border: 0; border-radius: 3px; background: rgba(255, 255, 255, 0.24); cursor: pointer; }
+.mm-band:hover, .mm-band.on { background: rgba(255, 255, 255, 0.42); }
+.mm-band b { position: absolute; left: 50%; bottom: 100%; transform: translate(-50%, -3px); min-width: 19px; height: 19px; padding: 0 4px; border-radius: 99px; background: var(--panel-3); border: 1px solid var(--line); color: var(--text); font-size: 11px; line-height: 17px; }
+.mm-band.on b { background: var(--accent); border-color: var(--accent); color: var(--accent-ink); }
+.mm-cross { position: absolute; top: 0; bottom: 0; width: 1px; background: var(--muted); pointer-events: none; }
+.mm-tip { position: absolute; bottom: 8px; margin-left: 8px; display: grid; gap: 1px; padding: 6px 9px; border-radius: 8px; background: var(--panel-3); border: 1px solid var(--line); font-size: 12px; white-space: nowrap; pointer-events: none; z-index: 2; }
+.mm-tip.left { transform: translateX(calc(-100% - 16px)); }
+.mm-tip span { color: var(--muted); }
+.mm-axis { display: flex; justify-content: space-between; margin-top: 4px; color: var(--muted); font-size: 11px; font-variant-numeric: tabular-nums; }
+.mm-peaks { margin: 8px 0 0; color: var(--muted); font-size: 12.5px; }
+.mm-peaks button { margin-right: 5px; padding: 2px 8px; border-radius: 99px; border: 1px solid var(--line); background: var(--panel-2); color: var(--text); font-size: 12px; cursor: pointer; font-variant-numeric: tabular-nums; }
+.mm-peaks button:hover { background: var(--panel-3); }
+.mm-audience { display: grid; grid-template-columns: repeat(auto-fit, minmax(190px, 1fr)); gap: 6px 20px; margin-top: 16px; padding: 13px 15px; border-radius: 12px; background: var(--panel-2); }
+.mm-audience h4 { margin: 0 0 4px; font-size: 12.5px; }
+.mm-audience ul, .mm-edit ul { margin: 0; padding-left: 16px; font-size: 12.5px; }
+.mm-audience li, .mm-edit li { margin: 3px 0; }
+.mm-audience .hint { grid-column: 1 / -1; margin: 2px 0 0; font-size: 11.5px; }
+.mm-title { margin: 20px 0 10px; font-size: 15px; }
+.mm-clips { display: grid; gap: 12px; }
+.mm-clip { padding: 14px 16px; border-radius: 14px; border: 1px solid var(--line); background: var(--panel-2); scroll-margin-top: 10px; }
+.mm-clip.on { border-color: var(--accent); }
+.mm-clip-head { display: flex; align-items: center; gap: 11px; }
+.mm-clip-head > div { flex: 1; min-width: 0; }
+.mm-n { display: grid; place-items: center; width: 28px; height: 28px; flex: none; border-radius: 50%; background: var(--accent-soft); color: var(--accent); font-size: 14px; }
+.mm-clip h4 { margin: 0; font-size: 14.5px; line-height: 1.3; }
+.mm-clip-head p { margin: 1px 0 0; color: var(--muted); font-size: 12px; font-variant-numeric: tabular-nums; }
+.mm-prints { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 6px; margin-top: 11px; max-width: 660px; }
+.mm-prints img { width: 100%; aspect-ratio: 16 / 9; object-fit: cover; border-radius: 8px; background: #000; }
+.mm-why { margin: 10px 0 0; font-size: 13.5px; user-select: text; }
+.mm-reasons { display: flex; flex-wrap: wrap; gap: 6px; margin-top: 9px; }
+.mm-reasons span { padding: 3px 9px; border-radius: 99px; background: var(--panel-3); font-size: 12px; }
+.mm-reasons i { font-style: normal; color: var(--accent); }
+.mm-clip blockquote { margin: 11px 0 0; padding-left: 11px; border-left: 2px solid var(--line); color: var(--muted); font-size: 12.5px; line-height: 1.5; max-height: 4.5em; overflow: hidden; position: relative; user-select: text; }
+.mm-clip blockquote.all { max-height: none; }
+.mm-clip blockquote button { border: 0; background: none; color: var(--accent); cursor: pointer; font-size: 12.5px; padding: 0 0 0 6px; }
+.mm-clip blockquote:not(.all) button { position: absolute; right: 0; bottom: 0; padding-left: 26px; background: linear-gradient(90deg, transparent, var(--panel-2) 22px); line-height: 1.5; }
+.mm-comments { list-style: none; margin: 10px 0 0; padding: 0; display: grid; gap: 6px; font-size: 12.5px; }
+.mm-comments li { padding: 7px 10px; border-radius: 9px; background: var(--panel-3); overflow-wrap: anywhere; user-select: text; }
+.mm-comments small { display: block; margin-top: 2px; color: var(--muted); font-size: 11.5px; }
+.mm-edit { margin-top: 11px; }
+.mm-edit h5 { margin: 0 0 3px; font-size: 12.5px; }
+.mm-actions { flex-wrap: wrap; margin-top: 13px; }
+.mm-actions small { color: var(--muted); font-size: 12px; }
+.mm-actions .mm-bad { color: var(--warn); }

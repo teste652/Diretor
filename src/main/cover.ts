@@ -36,6 +36,7 @@ interface Deps {
 
 /** Uma resposta demora segundos; uma imagem, de 30 s a uns 3 min. Depois disto, algo travou. */
 const ASK_MS = 4 * 60_000;
+const LONG_ASK_MS = 12 * 60_000;
 const IMAGE_MS = 8 * 60_000;
 
 export const thumbsDir = (): string => join(dirname(projectsDir()), 'Thumbs');
@@ -143,12 +144,12 @@ export function registerCover(deps: Deps) {
     return (k < 1 ? img.resize({ width: Math.round(width * k), quality: 'best' }) : img).toJPEG(88);
   }
 
-  ipcMain.handle('cover:ask', async (_e, o: { id: string; kind: AiKind; instructions: string; text: string; reference?: string }): Promise<CoverResult<{ text: string }>> => {
+  ipcMain.handle('cover:ask', async (_e, o: { id: string; kind: AiKind; instructions: string; text: string; reference?: string; /** Uma imagem já pronta (JPEG), no lugar da referência. */ jpeg?: Uint8Array; /** Um pedido grande (a fala de um vídeo inteiro) demora mais. */ long?: boolean }): Promise<CoverResult<{ text: string }>> => {
     if (o.kind !== 'claude' && o.kind !== 'codex') return { error: 'Assistente desconhecido.' };
-    const jpeg = o.reference ? referenceJpeg(String(o.reference)) : null;
+    const jpeg = o.jpeg instanceof Uint8Array ? Buffer.from(o.jpeg) : o.reference ? referenceJpeg(String(o.reference)) : null;
     const files: string[] = [];
     try {
-      const r = await once(String(o.id), o.kind, ASK_MS, (dir, runtime) => {
+      const r = await once(String(o.id), o.kind, o.long ? LONG_ASK_MS : ASK_MS, (dir, runtime) => {
         if (o.kind === 'claude') return { args: claudeAskArgs(String(o.instructions)), input: claudeInput(String(o.text), jpeg ? [{ mime: 'image/jpeg', data: jpeg.toString('base64') }] : []) };
         if (jpeg) {
           const f = join(dir, `referencia-${randomBytes(4).toString('hex')}.jpg`);

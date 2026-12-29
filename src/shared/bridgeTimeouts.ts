@@ -27,6 +27,8 @@ const LONG = new Set([
   'compare_videos',
   // Ler um vídeo grande de um disco externo ou da rede (import_media) pode passar dos 15 s.
   'import_media',
+  // Ler e escolher os trechos de um vídeo do YouTube, e baixar um deles.
+  'find_moments', 'bring_moment',
   // Abrir outro projeto: espera a pessoa responder na tela.
   'open_project',
 ]);

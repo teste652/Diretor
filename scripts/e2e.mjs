@@ -15419,7 +15419,7 @@ await app.close();
   const antes = JSON.stringify(await capa());
   await pageK.evaluate((f) => window.__diretor.openProject(f), file);
   check('o título e a thumb ficam gravados no projeto', JSON.stringify(await capa()) === antes);
-  // As três áreas e os modos do Editar cabem ao lado do Exportar no notebook.
+  // As áreas e os modos do Editar cabem ao lado do Exportar no notebook.
   // (Só o app instalado traz a versão ao lado da marca: nos outros, um calço do tamanho dela e do botão de atualizar.)
   await pageK.evaluate(() => {
     if (document.querySelector('[data-testid=app-version]')) return;
@@ -15427,7 +15427,7 @@ await app.close();
     calco.style.cssText = 'flex:none;width:96px';
     document.querySelector('.titlebar-brand').append(calco);
   });
-  // Fora do Editar, só as três áreas; dentro dele, os modos ao lado. Exportar é um botão só.
+  // Fora do Editar, só as quatro áreas; dentro dele, os modos ao lado. Exportar é um botão só.
   const abas = () => pageK.evaluate(() => [...document.querySelectorAll('.page-tab')].map((b) => b.dataset.testid.replace('page-', '')).join(' '));
   await pageK.getByTestId('page-midia').click();
   const fora = await abas();
@@ -15438,9 +15438,9 @@ await app.close();
   await pageK.getByTestId('export-top').click();
   const noExportar = await pageK.evaluate(() => [window.__diretor.pages.get(), document.querySelector('[data-testid=export-top]').getAttribute('aria-current')].join(' '));
   await pageK.getByTestId('page-editar').click();
-  check('no alto: três áreas, os modos só dentro do Editar e um Exportar que abre a tela', fora === 'capa midia editar' && dentro === 'capa midia editar audio cor motion' && naCor === dentro && noExportar === 'exportar page', JSON.stringify({ fora, dentro, naCor, noExportar }));
+  check('no alto: quatro áreas, os modos só dentro do Editar e um Exportar que abre a tela', fora === 'capa momentos midia editar' && dentro === 'capa momentos midia editar audio cor motion' && naCor === dentro && noExportar === 'exportar page', JSON.stringify({ fora, dentro, naCor, noExportar }));
   const cabe = [];
-  for (const w of [1441, 1536, 1600, 1721, 1920]) {
+  for (const w of [1441, 1531, 1536, 1600, 1661, 1721, 1920]) {
     await appK.evaluate(({ BrowserWindow }, width) => BrowserWindow.getAllWindows()[0].setContentSize(width, 820), w);
     await pageK.waitForTimeout(250);
     cabe.push([w, await pageK.evaluate(() => {
@@ -15459,6 +15459,120 @@ await app.close();
   check('Shift+7 abre a tela; em meia tela nada fica cortado para o lado', sobra.every((n) => n <= 1), JSON.stringify(sobra));
   await pageK.evaluate(() => window.__diretor.flushProjects());
   await appK.close();
+  writeFileSync(join(out, 'resultado.json'), JSON.stringify(results, null, 2));
+}
+
+// ---------- Melhores momentos (Shift+8): ler um vídeo do YouTube, escolher os trechos, levar ao projeto e o Claude de fora ----------
+{
+  const pasta = join(out, 'momentos');
+  mkdirSync(pasta, { recursive: true });
+  const longo = join(pasta, 'longo.mp4');
+  execFileSync(FFMPEG, ['-y', '-loglevel', 'error', '-f', 'lavfi', '-i', 'testsrc2=size=320x180:rate=10:duration=600', '-f', 'lavfi', '-i', 'sine=frequency=220:duration=600', '-c:v', 'libx264', '-preset', 'ultrafast', '-g', '100', '-pix_fmt', 'yuv420p', '-c:a', 'aac', '-shortest', longo]);
+  const folha = process.env.DIRETOR_TESTE_FOLHA ?? join(pasta, 'folha.jpg');
+  if (!process.env.DIRETOR_TESTE_FOLHA) execFileSync(FFMPEG, ['-y', '-loglevel', 'error', '-f', 'lavfi', '-i', 'testsrc2=size=320x180:rate=1:duration=9', '-vf', 'tile=3x3', '-frames:v', '1', folha]);
+  const bytes = readFileSync(longo);
+  const site = createServer((req, res) => {
+    const m = /bytes=(\d+)-(\d*)/.exec(req.headers.range ?? '');
+    const a = m ? Number(m[1]) : 0;
+    const b = m?.[2] ? Math.min(Number(m[2]), bytes.length - 1) : bytes.length - 1;
+    res.writeHead(m ? 206 : 200, { 'content-type': 'video/mp4', 'accept-ranges': 'bytes', 'content-length': b - a + 1, ...(m ? { 'content-range': `bytes ${a}-${b}/${bytes.length}` } : {}) });
+    res.end(bytes.subarray(a, b + 1));
+  });
+  await new Promise((ok) => site.listen(0, '127.0.0.1', ok));
+  const logY = join(pasta, 'ytdlp.jsonl');
+  const ponteY = join(pasta, 'ponte.json');
+  const appY = await _electron.launch({
+    executablePath: installed ?? electronPath,
+    args: [...(installed ? [] : ['dist/main/main.cjs']), ...(process.platform === 'linux' ? ['--no-sandbox'] : []), '--disable-gpu', '--enable-unsafe-swiftshader', ...(process.env.DIRETOR_TESTE_FOTOS ? ['--force-device-scale-factor=2'] : [])],
+    env: { ...appEnv, DIRETOR_BRIDGE_FILE: ponteY, DIRETOR_USER_DATA: join(pasta, 'perfil'), DIRETOR_PROJECTS_DIR: join(pasta, 'projetos'), DIRETOR_IA_LOG: join(pasta, 'ia.jsonl'), DIRETOR_YTDLP: resolve('scripts', 'ytdlp-simulado.mjs'), DIRETOR_YTDLP_LOG: logY, DIRETOR_TESTE_FOLHAS: folha, DIRETOR_TESTE_VIDEO: `http://127.0.0.1:${site.address().port}/v.mp4` },
+  });
+  const pageY = await appY.firstWindow();
+  await appY.evaluate(({ BrowserWindow }) => BrowserWindow.getAllWindows()[0].setContentSize(1536, 820));
+  await pageY.waitForFunction(() => !!window.__diretor);
+  const foto = (n) => pageY.screenshot({ path: join(out, `momentos-${n}.png`) });
+  const st = () => pageY.evaluate(() => window.__diretor.moments.get());
+  await pageY.getByTestId('projects-new').click();
+  await pageY.getByTestId('new-project').getByTestId('format-16x9').click();
+  await pageY.waitForFunction(() => window.__diretor.projects.isOpen());
+  await pageY.evaluate((dest) => window.__diretor.downloadsActions.updateSettings({ dest }), pasta);
+  await pageY.keyboard.press('Shift+Digit8');
+  await pageY.getByTestId('moments-link').waitFor({ timeout: 10_000 });
+  await foto('1-vazia');
+  await pageY.getByTestId('moments-link').fill('https://vimeo.com/123');
+  await pageY.getByTestId('moments-go').click();
+  await pageY.getByTestId('moments-error').waitFor({ timeout: 5000 });
+  const recusa = (await st()).error?.message ?? '';
+  await pageY.getByTestId('moments-link').fill('https://youtu.be/simulado001');
+  await pageY.getByTestId('moments-go').click();
+  await pageY.getByTestId('moments-heat').waitFor({ timeout: 20_000 });
+  await foto('2-lendo');
+  await pageY.waitForFunction(() => !window.__diretor.moments.get().busy, null, { timeout: 60_000 });
+  const r = (await st()).report;
+  await pageY.waitForTimeout(300);
+  await foto('3-trechos');
+  const [a, b] = r?.clips ?? [];
+  check('Melhores momentos: só aceita link do YouTube', /YouTube/.test(recusa), recusa);
+  check(
+    'Melhores momentos: o corte cai na primeira e na última palavra da frase, com o gráfico, o minuto citado e o comentário ligado pela IA separados',
+    r?.clips.length === 2 && Math.abs(a.start - 119.8) < 0.1 && a.end > 131 && a.end < 134 && a.peak && a.cited === 1 && a.comments[0].link === 'minuto' && !b.cited && b.comments[0]?.link === 'ia' && r.commentCount === 5 && r.speech === 'youtube',
+    JSON.stringify(r?.clips.map((c) => ({ ...c, prints: c.prints.length }))),
+  );
+  check('Melhores momentos: os prints de cada trecho e o enquadramento que a IA viu neles', a?.prints.length >= 2 && /rosto/.test(a.frame) && a.edit.length === 3, JSON.stringify([a?.prints.length, a?.frame]));
+  const pedidos = readFileSync(join(pasta, 'ia.jsonl'), 'utf8').trim().split('\n').map((l) => JSON.parse(l));
+  const nomes = readFileSync(join(pasta, 'perfil', 'momentos', 'simulado001.json'), 'utf8') + JSON.stringify(pedidos);
+  check('Melhores momentos: a IA responde sem o conector, recebe a folha dos prints, e o nome de quem comentou não é guardado nem mandado', pedidos.length === 2 && pedidos[1].images === 1 && !/Fulana/.test(nomes), JSON.stringify(pedidos.map((p) => p.images)));
+  await pageY.getByTestId('moments-band-1').click();
+  await pageY.waitForTimeout(700);
+  await foto('4-trecho-2');
+
+  // O mesmo pelo Claude de fora: vê o que a pessoa mandou na tela, traz o trecho e manda outro link.
+  const cliY = new Client({ name: 'e2e-momentos', version: '1' });
+  await cliY.connect(new StdioClientTransport({ command: process.execPath, args: [resolve('dist/mcp/server.cjs')], env: { ...process.env, DIRETOR_BRIDGE_FILE: ponteY } }));
+  const toolY = async (name, args = {}) => JSON.parse((await cliY.callTool({ name, arguments: args })).content[0].text);
+  const avisos = await toolY('get_user_messages');
+  const visto = await toolY('get_moments');
+  check('Claude de fora: fica sabendo do vídeo que a pessoa analisou na tela e lê os trechos', /simulado001/.test(JSON.stringify(avisos)) && visto.state === 'ready' && visto.clips.length === 2 && visto.peaks.length >= 2 && visto.video.views === 2006542, JSON.stringify(avisos).slice(0, 300));
+  const pronto = await toolY('find_moments', { url: 'https://www.youtube.com/watch?v=simulado001' });
+  const lidos = readFileSync(logY, 'utf8').split('\n').filter((l) => l.includes('--write-comments')).length;
+  check('Claude de fora: pedir de novo o vídeo já pronto não lê tudo outra vez', pronto.state === 'ready' && lidos === 1, String(lidos));
+  let trazido = await toolY('bring_moment', { n: 1 });
+  for (let i = 0; i < 5 && trazido.state === 'pending'; i++) trazido = await toolY('bring_moment', { n: 1 });
+  const noProjeto = await pageY.evaluate(() => {
+    const p = window.__diretor.session.project;
+    return { media: p.media.map((m) => [m.id, m.duration]), clips: p.clips.map((c) => [c.kind, c.start, c.in, c.duration]) };
+  });
+  const v = noProjeto.clips.find((c) => c[0] === 'video');
+  check(
+    'Claude de fora: traz só o trecho para o projeto (com sobra dos dois lados) e ele entra na linha do tempo no corte certo',
+    trazido.state === 'ready' && noProjeto.media.length === 1 && Math.abs(noProjeto.media[0][1] - (a.end - a.start + 4)) < 0.4 && !!v && Math.abs(v[2] - 2) < 0.05 && Math.abs(v[3] - (a.end - a.start)) < 0.1 && /9:16/.test(trazido.request),
+    JSON.stringify({ trazido: { ...trazido, request: undefined }, noProjeto }),
+  );
+  // "Editar com o Claude" na tela, com o Claude Desktop escolhido: o trecho vai para a Mídia e o pedido para a caixa dele.
+  check('Melhores momentos: trazer um trecho não tira a pessoa da tela Melhores momentos', await pageY.getByTestId('moments-edit-1').isVisible());
+  await pageY.getByTestId('ai-route').click();
+  await pageY.getByTestId('moments-edit-1').click();
+  const pedido = await toolY('get_user_messages', { waitSeconds: 40 });
+  check('Editar com o Claude: o trecho vai para a Mídia e o pedido, com as ideias de edição, para o Claude escolhido no chat', /trecho 2[\s\S]*mediaId med[\s\S]*CERTEZA/.test(JSON.stringify(pedido)), JSON.stringify(pedido).slice(0, 400));
+  await foto('5-pedido');
+  await pageY.waitForFunction(() => document.querySelector('.app').classList.contains('page-editar'), null, { timeout: 5000 });
+  const outro = await toolY('find_moments', { maxLength: 30 });
+  check('Claude de fora: outro tamanho escolhe de novo, sem reler o vídeo, e a tela mostra', outro.state === 'ready' && outro.clips.length === 1 && (await st()).maxLength === 30 && readFileSync(logY, 'utf8').split('\n').filter((l) => l.includes('--write-comments')).length === 1, JSON.stringify(outro.error ?? outro.clips?.length));
+  await pageY.keyboard.press('Shift+Digit8');
+  const mudo = await toolY('find_moments', { url: 'https://youtu.be/semlegenda0' });
+  await foto('6-sem-legenda');
+  check('vídeo sem legenda, sem gráfico e sem comentários: diz o que falta e oferece ouvir o som aqui', mudo.state === 'needs_listening' && (await pageY.getByTestId('moments-listen').count()) === 1 && (await st()).report.heat === null, JSON.stringify(mudo));
+  await pageY.getByTestId('moments-old').first().click();
+  await pageY.waitForFunction(() => window.__diretor.moments.get().report?.id === 'simulado001');
+  check('a análise guardada abre de novo na lista', (await st()).report.clips.length === 1);
+  await appY.evaluate(({ BrowserWindow }) => BrowserWindow.getAllWindows()[0].setContentSize(960, 780));
+  await pageY.waitForTimeout(500);
+  await foto('7-estreita');
+  const sobra = await pageY.evaluate(() => [...document.querySelectorAll('.moments-page, .moments-page .scroll')].map((e) => e.scrollWidth - e.clientWidth));
+  check('Melhores momentos em meia tela: nada fica cortado para o lado', sobra.every((n) => n <= 1), JSON.stringify(sobra));
+  await cliY.close();
+  await pageY.evaluate(() => window.__diretor.flushProjects());
+  await appY.close();
+  site.close();
   writeFileSync(join(out, 'resultado.json'), JSON.stringify(results, null, 2));
 }
 
