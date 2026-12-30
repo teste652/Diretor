@@ -60,6 +60,14 @@ describe('trocar o formato depois de criado (setFormat)', () => {
     expect(describeOp({ op: 'setFormat', ...SHORTS })).toBe('Formato 9:16');
   });
 
+  it('4:3: o vídeo deitado cobre o quadro inteiro, cortando só dos lados', () => {
+    const p = run(youtube(), [{ op: 'setFormat', width: 1440, height: 1080 }]);
+    const r = videoRect(p, clip(p, 'v1') as VideoClip, { width: 1920, height: 1080 }, 0);
+    expect(r.h).toBeCloseTo(1080, 0);
+    expect(r.w).toBeCloseTo(1920, 0);
+    expect(describeOp({ op: 'setFormat', width: 1440, height: 1080 })).toBe('Formato 4:3');
+  });
+
   it('Preencher: o vídeo deitado cobre o quadro em pé e o vídeo em pé passa a ocupar tudo', () => {
     const p = shorts(youtube());
     const v1 = clip(p, 'v1') as VideoClip;

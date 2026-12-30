@@ -1,5 +1,5 @@
 // Formatos prontos ao criar um projeto: a pessoa escolhe para que rede é o vídeo (YouTube 16:9,
-// vídeo curto 9:16, quadrado, retrato) e a tela já vem no formato certo. "Pelo primeiro vídeo"
+// vídeo curto 9:16, quadrado, retrato, 4:3) e a tela já vem no formato certo. "Pelo primeiro vídeo"
 // mantém o jeito antigo: o tamanho segue o primeiro vídeo importado. O FPS (30 ou 60) é escolhido aqui
 // também, já marcado com o último usado, e fica travado até a exportação.
 

@@ -117,13 +117,17 @@ export function formatLabel(w: number, h: number): string {
         ? '1:1 quadrado'
         : near(4 / 5)
           ? '4:5 retrato'
-          : r > 1
-            ? 'deitado'
-            : 'em pé';
+          : near(4 / 3)
+            ? '4:3 deitado'
+            : r > 1
+              ? 'deitado'
+              : 'em pé';
   return `${name}, ${w}×${h}`;
 }
 
 function formatFromText(t: string): string | null {
+  // "Reels em 4:3": a proporção escrita vale mais que o nome da rede (se for a única escrita).
+  if (/\b4 ?[:x/] ?3\b/.test(t) && !/\b(9 ?[:x/] ?16|16 ?[:x/] ?9|1 ?[:x/] ?1|4 ?[:x/] ?5)\b/.test(t)) return formatLabel(1440, 1080);
   if (/\b(9 ?[:x/] ?16|vertical|em pe|tiktok|reels?|shorts|stories|story)\b/.test(t)) return formatLabel(1080, 1920);
   if (/\b(16 ?[:x/] ?9|horizontal|deitado|youtube|widescreen)\b/.test(t)) return formatLabel(1920, 1080);
   if (/\b(1 ?[:x/] ?1|quadrado)\b/.test(t)) return formatLabel(1080, 1080);
