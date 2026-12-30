@@ -36,7 +36,7 @@ import { chat } from './chat';
 import { studio } from './coverStudio';
 import { addToProject, downloads, type DlItem, enqueueMoment, enqueueWhole, initDownloads, momentSection, retry, setWholeParts } from './downloads';
 import { addVideo } from './MediaPanel';
-import { cutInMoments, goToMoment } from './momentMarks';
+import { cutInMoments, goToMoment, numberMoments } from './momentMarks';
 import { pages } from './pages';
 import { outside } from './outside';
 import { projects } from './projects';
@@ -274,6 +274,10 @@ export const moments = {
   setOrder(order: ClipOrder) {
     localStorage.setItem(ORDER_KEY, order);
     set({ order });
+    // O vídeo inteiro já cortado no projeto aberto acompanha (clicar na ordem que já está escolhida também acerta).
+    const r = state.report;
+    const media = r && projects.isOpen() ? moments.wholeOf(r) : null;
+    if (r && media) numberMoments(media, partsOf(r));
   },
   setWish: (wish: string) => set({ wish: wish.slice(0, 300) }),
   clearError: () => set({ error: null }),

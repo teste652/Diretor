@@ -1102,6 +1102,8 @@ export type Op =
   | { op: 'addTag'; tag: NewTagSpec }
   | { op: 'updateTag'; tagId: string; set: { name?: string; color?: TagColor; at?: number } }
   | { op: 'removeTag'; tagId: string }
+  /** Troca o número (e o nome) de várias etiquetas de uma vez: uma por uma, dois números se repetiriam no meio. */
+  | { op: 'numberTags'; tags: { id: string; n: number; name?: string }[] }
   /** Macro: vira pontos de animação editáveis (setKeyframe) ao ser preparada. */
   | {
       op: 'animate';
@@ -1126,7 +1128,7 @@ export interface NewTagSpec {
 }
 
 /** As operações das etiquetas: não mexem em clipe nenhum (o rascunho da IA aberto continua valendo). */
-export const TAG_OPS: Op['op'][] = ['addTag', 'updateTag', 'removeTag'];
+export const TAG_OPS: Op['op'][] = ['addTag', 'updateTag', 'removeTag', 'numberTags'];
 export const isTagOnly = (ops: Op[]): boolean => ops.length > 0 && ops.every((o) => TAG_OPS.includes(o.op));
 
 /** Operações que só a interface usa (o Claude não importa arquivos, não trava/esconde faixas nem mexe nas etiquetas). */
@@ -1276,6 +1278,7 @@ const OP_KEYS: Record<Op['op'], string[]> = {
   addTag: ['tag'],
   updateTag: ['tagId', 'set'],
   removeTag: ['tagId'],
+  numberTags: ['tags'],
 };
 const TAG_SPEC_KEYS = ['id', 'n', 'name', 'color', 'at', 'clipId'];
 const TAG_SET_KEYS = ['name', 'color', 'at'];
@@ -3539,6 +3542,18 @@ export function validateOp(p: Project, o: Op, index = 0): OpError[] {
     case 'removeTag':
       if (!(p.tags ?? []).some((x) => x.id === o.tagId)) push('target_not_found', `Etiqueta "${o.tagId}" não existe nesta revisão.`);
       break;
+    case 'numberTags': {
+      const list = o.tags as unknown;
+      if (!Array.isArray(list) || !list.length || !list.every((t) => isObj(t) && Number.isInteger(t.n) && (t.n as number) >= 1 && (t.name === undefined || (isStr(t.name) && t.name.length <= TAG_NAME_MAX)))) {
+        push('invalid_param', `tags: uma lista de { id, n (inteiro de 1 em diante), name (até ${TAG_NAME_MAX} letras) }.`);
+        break;
+      }
+      const lost = o.tags.find((t) => !(p.tags ?? []).some((x) => x.id === t.id));
+      if (lost) push('target_not_found', `Etiqueta "${lost.id}" não existe nesta revisão.`);
+      const after = (p.tags ?? []).map((x) => o.tags.find((t) => t.id === x.id)?.n ?? x.n);
+      if (new Set(after).size !== after.length || new Set(o.tags.map((t) => t.id)).size !== o.tags.length) push('invalid_param', 'tags: números ou ids repetidos.');
+      break;
+    }
     case 'setCover':
       if (!isObj(o.set) || !Object.keys(o.set).length) push('invalid_param', 'set deve ter algum campo.');
       break;
@@ -5635,6 +5650,12 @@ function applyPrimitive(p: Project, o: Op): void {
       p.tags = (p.tags ?? []).filter((x) => x.id !== o.tagId);
       if (!p.tags.length) delete p.tags;
       return;
+    case 'numberTags':
+      p.tags = (p.tags ?? []).map((x) => {
+        const t = o.tags.find((y) => y.id === x.id);
+        return t ? { ...x, n: t.n, ...(t.name?.trim() ? { name: t.name.trim() } : {}) } : x;
+      });
+      return;
     case 'setCover': {
       const cover = normalizeCover({ ...p.cover, ...o.set });
       if (cover) p.cover = cover;
@@ -5985,6 +6006,8 @@ export function describeOp(o: Op): string {
       return o.set.at !== undefined ? 'Mover a etiqueta' : o.set.color !== undefined ? 'Cor da etiqueta' : 'Nome da etiqueta';
     case 'removeTag':
       return 'Tirar etiqueta';
+    case 'numberTags':
+      return 'Numerar as etiquetas';
     case 'setCover':
       return 'Título e thumb';
     case 'renameProject':

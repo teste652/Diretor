@@ -243,8 +243,8 @@ function Whole({ r }: { r: MomentsReport }) {
 }
 
 const ORDERS: { id: ClipOrder; label: string; hint: string }[] = [
-  { id: 'melhor', label: 'Mais interessantes', hint: 'Do que mais deve prender para o que menos deve, na opinião da IA' },
-  { id: 'video', label: 'Ordem do vídeo', hint: 'Do primeiro que aparece no vídeo para o último, numerados nessa ordem' },
+  { id: 'melhor', label: 'Mais interessantes', hint: 'Do que mais deve prender para o que menos deve, na opinião da IA. As etiquetas na linha do tempo acompanham.' },
+  { id: 'video', label: 'Ordem do vídeo', hint: 'Do primeiro que aparece no vídeo para o último, numerados nessa ordem. As etiquetas na linha do tempo acompanham.' },
 ];
 
 function Report({ r }: { r: MomentsReport }) {

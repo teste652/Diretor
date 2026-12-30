@@ -15698,7 +15698,23 @@ await app.close();
   const desfeito = await linha();
   await pageY.keyboard.press('Control+y');
   check('Um Ctrl+Z desfaz todos os cortes e as etiquetas', desfeito.clips.length === 1 && desfeito.tags.length === 0 && (await linha()).clips.length === 7, JSON.stringify(desfeito));
+  // Trocar a ordem na tela renumera as etiquetas que já estão na linha do tempo; voltar, volta.
   await pageY.keyboard.press('Shift+Digit8');
+  const numeros = async () => (await linha()).tags.map(([n, nome]) => `${n} ${nome.slice(0, 9)}`).join(', ');
+  const porMelhor = await numeros();
+  await pageY.getByTestId('moments-order-video').click();
+  const porVideo = await numeros();
+  await pageY.evaluate(() => window.__diretor.pages.set('editar'));
+  await pageY.waitForTimeout(600);
+  await foto('9-ordem-na-linha');
+  const pedacos = await linha();
+  await pageY.keyboard.press('Shift+Digit8');
+  await pageY.getByTestId('moments-order-melhor').click();
+  check(
+    'Trocar a ordem em Melhores momentos troca também os números na linha do tempo, sem mexer nos cortes',
+    porMelhor === '1 Trecho 1:, 2 Trecho 2:, 3 Trecho 3:' && porVideo === '2 Trecho 2:, 3 Trecho 3:, 1 Trecho 1:' && (await numeros()) === porMelhor && JSON.stringify(pedacos.clips) === JSON.stringify((await linha()).clips),
+    JSON.stringify({ porMelhor, porVideo }),
+  );
   await pageY.getByTestId('moments-show-1').click();
   const noTrecho = await pageY.evaluate(() => [window.__diretor.pages.get(), window.__diretor.playback.get().time]);
   check('Ver no vídeo inteiro: abre o Editar com a agulha no começo do trecho', noTrecho[0] === 'editar' && cortado.clips.some((c) => Math.abs(c[1] - noTrecho[1]) < 0.06 && Math.abs(c[2] - r.clips[1].start) < 0.06), JSON.stringify(noTrecho));

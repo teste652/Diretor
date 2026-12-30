@@ -81,3 +81,36 @@ export function momentCutOps(p: Project, mediaId: string, parts: MomentPart[]): 
   }
   return { ops, found: placed.filter((x) => x.at).length };
 }
+
+/**
+ * Os números das etiquetas dos trechos como estão em `parts` (a pessoa trocou a ordem na tela). Só os números e o nome
+ * "Trecho n: ..." mudam. A etiqueta com outro nome, dado pela pessoa, muda só o número. null: não há o que mudar.
+ */
+export function momentNumberOp(p: Project, mediaId: string, parts: MomentPart[]): Op | null {
+  const all = spans(p, mediaId);
+  const clips = new Set(all.map((s) => s.c.id));
+  const mine = (p.tags ?? []).filter((t) => t.clipId && clips.has(t.clipId));
+  const near = Math.max(1 / p.settings.fps, MIN_DURATION);
+  const used = new Set<string>();
+  const found: { id: string; n: number; name?: string }[] = [];
+  for (const part of [...parts].sort((a, b) => a.n - b.n)) {
+    let own = mine.filter((t) => !used.has(t.id) && isTagOf(t.name, part));
+    const at = own.length ? null : place(p, all, part);
+    if (at) own = mine.filter((t) => !used.has(t.id) && !/^Trecho \d+: /.test(t.name ?? '') && Math.abs(tagTime(p, t)! - at.t) <= near).slice(0, 1);
+    for (const t of own) {
+      used.add(t.id);
+      found.push({ id: t.id, n: part.n, ...(at ? {} : { name: tagName(part) }) });
+    }
+  }
+  // Um número que já é de outra etiqueta (ou um trecho copiado): as dos trechos trocam entre si os números que já têm.
+  const others = new Set((p.tags ?? []).filter((t) => !used.has(t.id)).map((t) => t.n));
+  if (found.some((t) => others.has(t.n)) || new Set(found.map((t) => t.n)).size !== found.length) {
+    const numbers = mine.filter((t) => used.has(t.id)).map((t) => t.n).sort((a, b) => a - b);
+    found.forEach((t, i) => (t.n = numbers[i]));
+  }
+  const tags = found.filter((t) => {
+    const old = mine.find((x) => x.id === t.id)!;
+    return old.n !== t.n || (t.name !== undefined && old.name !== t.name);
+  });
+  return tags.length ? { op: 'numberTags', tags } : null;
+}
