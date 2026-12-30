@@ -38,6 +38,7 @@ import { registerCutouts } from './cutouts';
 import { registerSeparate } from './separate';
 import { registerCover } from './cover';
 import { registerMoments } from './moments';
+import { registerStyles } from './styles';
 import { registerErases } from './erases';
 import { registerFrameReaders } from './frameReader';
 import { registerReferenceAnalyzer, type ReferenceRequest } from './referenceAnalyzer';
@@ -146,6 +147,7 @@ const separating = registerSeparate({ ffmpegPath: () => ffmpegPath() || null, ge
 
 // Tela Título e thumb: títulos e ideias pela IA, imagens pelo Codex e o recorte da pessoa.
 const moments = registerMoments(downloader.reader);
+const styles = registerStyles({ ffmpegPath: () => ffmpegPath() || null });
 const covers = registerCover({ still: cutouts.still, window: () => win, workDir: () => join(app.getPath('userData'), 'ia-thumb') });
 
 // Apagar do vídeo (riscos e manchas refeitos com os quadros vizinhos): conta pesada, num processo à parte.
@@ -409,7 +411,7 @@ ipcMain.handle('voice:ensure', () => {
   return voiceEnsure;
 });
 
-ipcMain.handle('voice:config', () => ({ model: VOICE_MODEL_FILE, simulated: process.env.DIRETOR_STT_SIMULADO || null }));
+ipcMain.handle('voice:config', () => ({ model: VOICE_MODEL_FILE, simulated: process.env.DIRETOR_STT_SIMULADO || null, ready: existsSync(join(voiceModelRoot(app.getPath('userData')), VOICE_MODEL_FILE)) }));
 
 /** Confere o motor e o modelo e deixa o modelo na memória do sistema: chamado ao começar a gravar. */
 ipcMain.handle('voice:start', async () => {
@@ -1705,6 +1707,7 @@ app.on('will-quit', (event) => {
   separating.stopAll();
   covers.stopAll();
   moments.stopAll();
+  styles.stopAll();
   if (!jobs.size && !downloader.active() && !proxies.active() && !audioCache.active()) return;
   event.preventDefault();
   void Promise.all([abortAllExports(), downloader.stopAll(), proxies.stopAll(), audioCache.stopAll()]).finally(() => app.quit());

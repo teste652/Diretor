@@ -29,6 +29,8 @@ const LONG = new Set([
   'import_media',
   // Ler e escolher os trechos de um vídeo do YouTube, e baixar um deles.
   'find_moments', 'bring_moment',
+  // Baixar e analisar um vídeo para os Estilos.
+  'add_style',
   // Abrir outro projeto: espera a pessoa responder na tela.
   'open_project',
 ]);

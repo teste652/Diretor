@@ -12,7 +12,9 @@ if (argv.includes('--version')) {
   process.exit(0);
 }
 const sem = /semlegend/.test(argv.join(' '));
-const id = sem ? 'semlegenda0' : 'simulado001';
+// Estilos: um vídeo curto de outro site ("/curto") e um longo que não é do YouTube ("/longo").
+const curto = /\/curto/.test(argv.join(' '));
+const id = sem ? 'semlegenda0' : curto ? 'curto000001' : 'simulado001';
 const FALA = [
   [2, 'oi gente sejam muito bem vindos a mais um episódio do nosso podcast'],
   [120, 'eu perdi tudo em um único dia e foi a melhor coisa que me aconteceu porque naquela noite eu entendi que dinheiro nenhum compra a coragem de começar de novo'],
@@ -29,9 +31,9 @@ const json3 = {
 };
 const base = {
   id,
-  title: sem ? 'Entrevista sem legenda' : 'Ele perdeu tudo e recomeçou do zero | Podcast',
+  title: curto ? 'Abertura com letras grandes' : sem ? 'Entrevista sem legenda' : 'Ele perdeu tudo e recomeçou do zero | Podcast',
   uploader: 'Canal de Teste',
-  duration: 600,
+  duration: curto ? 8 : 600,
   language: 'pt-BR',
   webpage_url: `https://www.youtube.com/watch?v=${id}`,
   extractor_key: 'Youtube',
@@ -76,7 +78,7 @@ if (argv.includes('--write-comments')) {
   }
   console.log('DIRETOR_PROGRESSO finished 1000000 1000000 NA NA NA NA NA');
   const destino = join(val('-P').replace(/^home:/, ''), `${base.title.replace('|', '')} [${id}].mp4`);
-  copyFileSync(process.env.DIRETOR_TESTE_ARQUIVO, destino);
+  copyFileSync((curto && process.env.DIRETOR_TESTE_CURTO) || process.env.DIRETOR_TESTE_ARQUIVO, destino);
   appendFileSync(argv[argv.indexOf('--print-to-file') + 2], `${destino}\n`);
 } else {
   console.error('ERROR: argumentos que o teste não conhece');

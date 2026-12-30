@@ -1,3 +1,6 @@
+import { BLOCK_IDS, blockLabel, filledBlocks, STYLE_MAX_SECONDS, styleForAi } from '../core/videoStyle';
+import { mediaKind } from './MediaPanel';
+import { styles } from './stylesStudio';
 import { youtubeId } from '../core/cover';
 import { editRequest, LENGTHS, inOrder, reportForAi } from '../core/moments';
 import { downloads } from './downloads';
@@ -97,6 +100,8 @@ const LABEL: Record<string, string> = {
   find_moments: 'procurou os melhores momentos de um vídeo do YouTube',
   get_moments: 'leu os Melhores momentos',
   bring_moment: 'trouxe um trecho dos Melhores momentos para a Mídia',
+  get_styles: 'leu os Estilos guardados',
+  add_style: 'analisou um vídeo para os Estilos',
   propose_storyboard: 'mostrou o roteiro em quadros',
   get_user_messages: 'leu as suas mensagens do Diretor',
   get_chat_history: 'leu a conversa do chat',
@@ -657,6 +662,59 @@ async function bringMomentForChat(params: Record<string, unknown>, signal: Abort
     return { state: 'ready', n, title: c.title, mediaId: m.mediaId, in: m.from, duration: m.duration, request: editRequest(r, c, n, m), hint: 'Na Mídia. Num projeto sem vídeo, o trecho já entrou na linha do tempo no corte certo (confira com get_context). O arquivo tem até 2 s de sobra de cada lado.' };
   });
   return upTo40(job, () => ({ state: 'pending', retryAfterSeconds: 5, message: 'Ainda baixando o trecho. Chame bring_moment de novo com o mesmo n: ele não baixa duas vezes.' }), signal);
+}
+
+// ---------- Estilos ----------
+
+let addingStyle: { key: string; job: Promise<unknown> } | null = null;
+
+/** add_style: o mesmo que Mídia › Estilos › Novo estilo. Chamar de novo com o mesmo vídeo espera a análise que está andando. */
+async function addStyleForChat(params: Record<string, unknown>, signal: AbortSignal): Promise<unknown> {
+  const url = typeof params.url === 'string' ? params.url.trim() : '';
+  const wanted = typeof params.media === 'string' ? params.media.trim() : '';
+  if (!url === !wanted) return { error: 'invalid_param', message: 'Passe url (o link do vídeo) ou media (um vídeo da Mídia), um dos dois.' };
+  const from = typeof params.from === 'number' ? params.from : null;
+  const to = typeof params.to === 'number' ? params.to : null;
+  if ((from === null) !== (to === null) || (from !== null && !(to! > from && to! - from <= STYLE_MAX_SECONDS))) return { error: 'invalid_param', message: `from e to vão juntos, em segundos, com até ${STYLE_MAX_SECONDS} s entre eles.` };
+  const key = JSON.stringify([url || wanted, from, to]);
+  const pending = () => {
+    const doing = Object.entries(styles.get().busy?.steps ?? {}).find(([, v]) => v.state === 'doing')?.[0];
+    return { state: 'pending', retryAfterSeconds: 5, ...(doing ? { doing } : {}), message: 'Ainda analisando o vídeo (costuma levar de 1 a 4 minutos). Chame add_style de novo com os mesmos dados para continuar esperando.' };
+  };
+  if (addingStyle?.key === key) return upTo40(addingStyle.job, pending, signal);
+  if (styles.get().busy) return { error: 'busy', message: 'O Diretor está analisando outro vídeo em Estilos. Espere terminar.' };
+  const media = wanted ? session.project.media.find((m) => m.id === wanted || m.name === wanted) : undefined;
+  if (wanted && !(media && mediaKind(media) === 'video')) return { error: 'not_found', message: 'Não achei este vídeo na Mídia. Veja os nomes com get_context.' };
+  const o = { ...(typeof params.name === 'string' ? { name: params.name } : {}), ...(from !== null ? { section: { start: from, end: to! } } : {}) };
+  const job = (media ? styles.addMedia(media, o) : styles.addLink(url, o)).then((made) => {
+    if (made) return { state: 'ready', ...styleForAi(made) };
+    const s = styles.get();
+    if (s.choosing) {
+      const { title, duration } = s.choosing;
+      styles.cancelPiece();
+      return { state: 'needs_piece', title, duration, message: `O vídeo tem mais de ${STYLE_MAX_SECONDS} s. Pergunte ao usuário que pedaço analisar (ou escolha o mais representativo) e chame de novo com from e to.` };
+    }
+    return { error: 'style_failed', message: s.error?.message ?? 'A análise foi parada no Diretor.' };
+  });
+  addingStyle = { key, job };
+  // Pronto, fica guardado por um tempo: quem chamou pode ter desistido de esperar bem antes. Se falhou, chamar de novo tenta de novo.
+  void job.then((r) => setTimeout(() => addingStyle?.job === job && (addingStyle = null), 'error' in (r as object) ? 0 : 120_000));
+  return upTo40(job, pending, signal);
+}
+
+/** get_styles: a lista dos estilos guardados ou, com name (ou id), um deles com os quadros. */
+async function getStylesForChat(params: Record<string, unknown>): Promise<unknown> {
+  await styles.refresh();
+  const { entries, busy } = styles.get();
+  const list = entries.map((e) => ({ id: e.id, name: e.name, summary: e.summary, blocks: e.blocks }));
+  const want = typeof params.style === 'string' ? params.style.trim() : '';
+  if (!want) return { styles: list, ...(busy ? { analyzing: busy.title } : {}), blocks: Object.fromEntries(BLOCK_IDS.map((id) => [id, blockLabel(id)])), next: list.length ? 'Peça um com style (nome ou id) e, se o usuário quiser só uma parte, blocks.' : 'Nenhum estilo ainda. Com o link de um vídeo curto, crie com add_style.' };
+  const hit = entries.find((e) => e.id === want) ?? entries.find((e) => e.name.toLowerCase() === want.toLowerCase());
+  const s = hit && (await window.diretor!.stylesLoad(hit.id));
+  if (!s) return { error: 'not_found', message: 'Não achei este estilo.', styles: list };
+  const blocks = Array.isArray(params.blocks) ? BLOCK_IDS.filter((b) => (params.blocks as unknown[]).includes(b)) : [];
+  const image = await styles.imageFor([{ style: s, blocks: blocks.length ? blocks : filledBlocks(s) }]);
+  return { ...styleForAi(s, blocks), ...(image ? { jpeg: image.data } : {}) };
 }
 
 const whoIs = (client: string | undefined) => (client === 'codex' ? 'Codex' : client ? 'Claude' : 'Claude Desktop');
@@ -1238,6 +1296,8 @@ export function connectBridge(): () => void {
       else if (method === 'add_sound') result = await addSoundForChat((params ?? {}) as Record<string, unknown>);
       else if (method === 'find_beats') result = await findBeatsForChat((params ?? {}) as Record<string, unknown>);
       else if (method === 'compare_videos') result = await compareForChat((params ?? {}) as Record<string, unknown>);
+      else if (method === 'get_styles') result = await getStylesForChat(p);
+      else if (method === 'add_style') result = await addStyleForChat(p, ctrl.signal);
       else if (method === 'bring_moment') result = await bringMomentForChat(p, ctrl.signal);
       else if (method === 'import_media') result = await importMediaForChat((params ?? {}) as Record<string, unknown>, client);
       else if (method === 'propose_storyboard') result = await proposeStoryboardForChat((params ?? {}) as Record<string, unknown>, client === 'claude' || client === 'codex' ? client : null, ctrl.signal);
