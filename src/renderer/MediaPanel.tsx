@@ -21,6 +21,7 @@ import { soundFxGallery } from './soundFx';
 import { openScreenRecorder } from './ScreenRecorder';
 import { addSoundOf } from './sounds';
 import { putSoundItems } from './SoundLane';
+import { styles, useStyles } from './stylesStudio';
 import './media-workflow.css';
 
 /** A imagem (PNG, JPG...) como item da Mídia, com o tamanho dela; null (com aviso) se não abrir. */
@@ -248,13 +249,16 @@ function MediaMenu({ media, x, y, onClose }: { media: MediaItem; x: number; y: n
     <ContextMenu
       x={x}
       y={y}
-      height={media.still || media.width > 0 ? 150 : 260}
+      height={media.still ? 150 : media.width > 0 ? 190 : 260}
       label={`Opções de ${media.name}`}
       testId="media-menu"
       onClose={onClose}
       items={[
         ...(missingFiles.has(media.path) ? [{ label: 'Localizar arquivo…', title: 'Mostre onde ele está agora. Cortes, animações e efeitos continuam.', act: () => void locateMedia(media), testId: 'media-menu-locate' }] : []),
         ...(media.still || media.width > 0 ? [] : [...putSoundItems(media, addMusic), 'line' as const]),
+        ...(mediaKind(media) === 'video'
+          ? [{ label: 'Adicionar como estilo', title: 'Analisa o design, as cores, os textos, as animações e os cortes deste vídeo e guarda em Estilos, para usar nos seus.', act: () => addAsStyle(media), testId: 'media-menu-style' }, 'line' as const]
+          : []),
         {
           label: 'Recarregar arquivo',
           title: 'Lê o arquivo de novo do computador e refaz a prévia dele. O Diretor já faz isso sozinho quando a data ou o tamanho mudam.',
@@ -266,6 +270,21 @@ function MediaMenu({ media, x, y, onClose }: { media: MediaItem; x: number; y: n
         { label: 'Tirar do projeto', act: () => void removeMediaFromProject(media), testId: 'media-menu-remove', danger: true },
       ]}
     />
+  );
+}
+
+function addAsStyle(media: MediaItem) {
+  styles.show('novo');
+  void styles.addMedia(media);
+}
+
+/** Os vídeos que inspiram, guardados como estilo (enquanto analisa um, o botão diz). */
+function StylesButton() {
+  const { busy } = useStyles();
+  return (
+    <button className="btn media-sounds" title="Guarde o jeito de um vídeo que inspira você (design, cores, textos, cortes) e use nos seus" onClick={() => styles.show()} data-testid="media-styles">
+      {busy ? <i className="st-spin" /> : Icon.spark} {busy ? 'Estilos: analisando…' : 'Estilos'}
+    </button>
   );
 }
 
@@ -406,6 +425,7 @@ export function MediaList() {
       <button className="btn media-sounds" title="Grava a tela inteira ou uma janela, com o som do computador e o microfone. O vídeo entra aqui na Mídia." onClick={openScreenRecorder} data-testid="media-record">
         {Icon.rec} Gravar a tela
       </button>
+      <StylesButton />
       {(mixed || all.length > 6) && (
         <div className="media-tools">
           {mixed && (

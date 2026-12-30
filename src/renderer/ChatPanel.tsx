@@ -22,6 +22,8 @@ import { useVoice, voice } from './voice';
 import { scopedMessage, SegmentBar, StoryboardCard } from './StoryboardCard';
 import { storyboards, useStoryboards } from './storyboards';
 import { clock, outside, useOutside } from './outside';
+import { StyleBar } from './StyleBar';
+import { styles } from './stylesStudio';
 
 const STEP_LABEL: Record<string, string> = { waiting: 'na fila', draft: 'em rascunho', accepted: 'aceita', discarded: 'descartada', invalid: 'inválida' };
 
@@ -39,6 +41,9 @@ function useKept<T>(name: string, initial: T) {
   panel[name] = value;
   return [value, set] as const;
 }
+
+/** Na conversa aparece o que a pessoa escreveu e uma linha com o estilo que foi junto. */
+const withStyle = (shown: string, st: { label: string } | null) => (st ? `${shown}\n\n✓ **Estilo:** ${st.label}`.trim() : shown);
 
 function ProjectChat() {
   const s = useSession();
@@ -258,10 +263,11 @@ function ProjectChat() {
     if (toOutside) {
       // Para o Claude de fora: a mensagem fica na caixa dele (ele lê ao consultar o Diretor), e o Claude daqui não roda.
       if (images.length) return showToast('Imagens vão só para o Claude do Diretor. Para o Claude Desktop, mande a imagem pela conversa com ele.', true);
-      if (!t) return;
+      if (!t || styles.notice(t)) return;
       const sc = scoped ? scopedMessage(t) : null;
+      const st = await styles.take({ image: false });
       // Citou uma etiqueta: o pedido leva junto onde ela fica.
-      outside.tell('message', withTagNotes(session.project, sc ? sc.text : t, t), {}, sc ? sc.shown : t);
+      outside.tell('message', withTagNotes(session.project, sc ? sc.text : t, t) + (st ? `\n\n${st.text}` : ''), {}, withStyle(sc ? sc.shown : t, st));
       setText('');
       atBottom.current = true;
       return;
@@ -282,6 +288,8 @@ function ProjectChat() {
       showToast(`Instale o ${AI_APP[tab]} primeiro (botão acima).`, true);
       return;
     }
+    // "Faz no estilo tal" sem dizer quais partes: elas aparecem na caixa para escolher, e o pedido vai no próximo Enviar.
+    if (t && styles.notice(t)) return;
     // Pedido preso a um trecho marcado: é um ajuste pontual, não um vídeo novo (não passa pelo resumo).
     const sc = scoped && t ? scopedMessage(t) : null;
     // Pedido que cita uma etiqueta da linha do tempo: também é ajuste pontual, e leva junto onde ela fica.
@@ -303,9 +311,12 @@ function ProjectChat() {
     // vídeo pronto encerra as etapas; no meio delas (ex.: respondendo a uma pergunta da IA), continuam.
     if (!sc && !tagged && t && isCreationRequest(t) && (!flow || guide?.turn === 'done')) startFlow(tab, false);
     else if (flow && guide?.turn === 'done') endFlow(tab);
-    if (sc) await chat.send(tab, tagged ? `${sc.text}\n\n${tagged}` : sc.text, images, sc.shown);
-    else if (tagged) await chat.send(tab, `${t}\n\n${tagged}`, images, t);
-    else await chat.send(tab, t, images);
+    const st = await styles.take({ image: images.length < 8 });
+    const all = st?.image ? [...images, st.image] : images;
+    const plus = [tagged, st?.text].filter(Boolean).join('\n\n');
+    const asked = sc ? sc.text : t;
+    if (sc || plus) await chat.send(tab, plus ? `${asked}\n\n${plus}`.trim() : asked, all, withStyle(sc ? sc.shown : t, st));
+    else await chat.send(tab, t, all);
   };
   const sendPending = async (finalText: string) => {
     if (!pending) return;
@@ -314,7 +325,10 @@ function ProjectChat() {
     atBottom.current = true;
     // Na conversa aparece o que você escreveu e uma linha sobre o resumo (a IA recebe tudo).
     const items = (finalText.match(/^- \*\*/gm) ?? []).length;
-    await chat.send(kind, finalText, imgs, finalText === asked ? undefined : `${asked}\n\n✓ **Com o resumo do pedido** (${items} itens que você conferiu)`);
+    const shown = finalText === asked ? asked : `${asked}\n\n✓ **Com o resumo do pedido** (${items} itens que você conferiu)`;
+    const st = await styles.take({ image: imgs.length < 8 });
+    if (st) await chat.send(kind, `${finalText}\n\n${st.text}`, st.image ? [...imgs, st.image] : imgs, withStyle(shown, st));
+    else await chat.send(kind, finalText, imgs, finalText === asked ? undefined : shown);
   };
 
   // Uma linha do tempo só: a conversa e o que acontece no editor (decisões, avisos), na ordem.
@@ -526,6 +540,7 @@ function ProjectChat() {
           </button>
         )}
         <SegmentBar kind={tab} scoped={scoped} onScoped={setScoped} disabled={running && !toOutside} />
+        <StyleBar />
         {images.length > 0 && (
           <div className="attachments" data-testid="ai-attachments">
             {images.map((img, i) => (
@@ -933,7 +948,7 @@ function BriefCard({ text, ctx, onSend, onBack }: { text: string; ctx: BriefCont
         </section>
       )}
       <section className="brief-section" data-testid="brief-styles">
-        <h4>Estilos</h4>
+        <h4>Regras de estilo</h4>
         <div className="brief-options">
           {allStyles(lib).map((st) => (
             <span key={st.id} className="brief-style">
