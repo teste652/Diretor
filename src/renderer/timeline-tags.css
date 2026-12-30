@@ -42,6 +42,10 @@
   border-left: 1.5px solid var(--tag);
   transform: translateX(-0.75px);
 }
+/* No comecinho do clipe ela não cabe centrada (o bloco corta a metade): fica inteira para dentro, com o fio na beirada. */
+.timeline .clip .tag-pin.on-clip.at-edge { transform: none; margin-left: 1px; }
+.timeline .clip .tag-pin.on-clip.at-edge::after { left: 0; top: 0; }
+.clip .label.after-tag { margin-left: 12px; }
 
 /* O quadro da etiqueta escolhida (ou arrastada), por todas as faixas. */
 .tag-frame {

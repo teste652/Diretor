@@ -19,10 +19,13 @@ import {
   stalledSeconds,
   type VideoInfo,
 } from '../core/download';
+import type { MomentPart } from '../core/momentCuts';
 import type { DownloadEvent, ToolStatus } from '../main/downloader';
 import { addVideoPart, importPaths } from './MediaPanel';
+import { cutInMoments } from './momentMarks';
 import { pages } from './pages';
 import { session } from './store';
+import { showToast } from './ui';
 
 /** Quantos downloads ao mesmo tempo (os outros esperam na fila). */
 export const MAX_PARALLEL = 3;
@@ -72,6 +75,8 @@ export type DlItem = {
   addNote: string | null;
   /** Veio da tela Melhores momentos: a sobra (s) antes e depois do trecho e quanto ele dura, para entrar no projeto já cortado. */
   moment?: { key: string; pad: number; length: number };
+  /** Também de lá, mas o vídeo inteiro: os trechos em que ele é cortado quando chega (null: vem sem cortes). */
+  whole?: { videoId: string; parts: MomentPart[] | null };
 };
 
 export type Analysis = {
@@ -244,7 +249,7 @@ let idSeq = 0;
 const newId = () => `dl${Date.now().toString(36)}${(++idSeq).toString(36)}`;
 
 /** Um item novo na fila, com o andamento zerado. */
-function newItem(o: Pick<DlItem, 'url' | 'analysisId' | 'title' | 'site' | 'thumb' | 'mode' | 'res' | 'section' | 'resolutions' | 'cookies' | 'addToProject' | 'moment'>): DlItem {
+function newItem(o: Pick<DlItem, 'url' | 'analysisId' | 'title' | 'site' | 'thumb' | 'mode' | 'res' | 'section' | 'resolutions' | 'cookies' | 'addToProject' | 'moment' | 'whole'>): DlItem {
   return {
     ...o,
     id: newId(),
@@ -297,6 +302,29 @@ export function enqueueMoment(o: { key: string; url: string; analysisId: string 
   pump();
   return item.id;
 }
+
+/** Baixa o vídeo inteiro da tela Melhores momentos, já cortado nos trechos quando a pessoa quer (`parts`). */
+export function enqueueWhole(o: { url: string; videoId: string; analysisId: string | null; title: string; thumb: string | null; login: CookieBrowser | null; parts: MomentPart[] | null }): string {
+  const item = newItem({
+    url: o.url,
+    analysisId: o.analysisId,
+    title: o.title,
+    site: 'Youtube',
+    thumb: o.thumb,
+    mode: 'video',
+    res: 1080,
+    section: null,
+    resolutions: [],
+    cookies: o.login ?? state.settings.cookies,
+    addToProject: true,
+    whole: { videoId: o.videoId, parts: o.parts },
+  });
+  set({ items: [item, ...state.items] });
+  pump();
+  return item.id;
+}
+
+export const setWholeParts = (id: string, parts: MomentPart[] | null) => patchItem(id, { whole: { ...state.items.find((x) => x.id === id)!.whole!, parts } });
 
 /** Põe o vídeo analisado na fila com as opções da tela. */
 export function enqueueCurrent(): string | null {
@@ -480,6 +508,12 @@ export async function addToProject(id: string): Promise<void> {
   if (session.project.media.some((m) => m.path === it.path)) return patchItem(id, { added: true, adding: false, addNote: null });
   patchItem(id, { adding: true });
   const ok = it.moment ? await addMomentFile(it.path, it.moment) : await importPaths([it.path], { timeline: 'ifEmpty' });
+  const parts = it.whole?.parts;
+  const media = ok && parts && session.project.media.find((m) => m.path === it.path);
+  if (media) {
+    if (session.project.clips.some((c) => c.kind === 'video' && c.mediaId === media.id)) cutInMoments(media, parts);
+    else showToast('O vídeo inteiro está na Mídia. Para pôr na linha do tempo já cortado: Melhores momentos › Cortar nos trechos.');
+  }
   patchItem(id, ok ? { added: true, adding: false, addNote: null } : { adding: false, addNote: 'Não consegui pôr no projeto. Tente "Pôr no projeto" de novo.' });
 }
 
@@ -491,7 +525,7 @@ async function addMomentFile(path: string, m: NonNullable<DlItem['moment']>): Pr
   if (session.project.clips.some((c) => c.kind === 'video')) return true;
   // Quem está escolhendo trechos continua onde está: pôr na linha do tempo leva ao Editar.
   const at = pages.get();
-  const ok = addVideoPart(media, m.pad, m.pad + m.length);
+  const ok = await addVideoPart(media, m.pad, m.pad + m.length);
   pages.set(at);
   return ok;
 }

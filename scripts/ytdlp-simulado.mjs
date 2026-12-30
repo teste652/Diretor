@@ -1,7 +1,7 @@
 // yt-dlp de mentira para a tela Melhores momentos (DIRETOR_YTDLP): um vídeo de 10 min com gráfico, legenda com o tempo de
 // cada palavra, comentários e miniaturas, no mesmo formato do de verdade. O trecho sai de um servidor local
 // (DIRETOR_TESTE_VIDEO). O link com "semlegenda00" não tem legenda, gráfico nem comentários.
-import { appendFileSync, writeFileSync } from 'node:fs';
+import { appendFileSync, copyFileSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 
 const argv = process.argv.slice(2);
@@ -44,7 +44,7 @@ const base = {
   subtitles: { live_chat: [{ ext: 'json' }] },
   formats: [
     { format_id: 'sb0', format_note: 'storyboard', width: 320, height: 180, rows: 3, columns: 3, fps: 0.1, vcodec: 'none', acodec: 'none', fragments: Array.from({ length: 7 }, (_, i) => ({ url: `https://i.ytimg.com/sb/${id}/storyboard3_L3/M${i}.jpg?sigh=x` })) },
-    { format_id: '18', width: 640, height: 360, vcodec: 'avc1', acodec: 'mp4a', protocol: 'http', url: process.env.DIRETOR_TESTE_VIDEO },
+    { format_id: '18', width: 640, height: 360, vcodec: 'avc1', acodec: 'mp4a', protocol: 'http', filesize: 262_144_000, url: process.env.DIRETOR_TESTE_VIDEO },
   ],
 };
 const COMENTARIOS = [
@@ -67,6 +67,17 @@ if (argv.includes('--write-comments')) {
   // O pedaço: o endereço do arquivo e o nome do pronto, como o -o pedido.
   const nome = val('-o').replace(/%\(title\)[^ ]*B/, base.title.replace('|', '')).replace('%(id)s', id).replace('%(ext)s', 'mp4');
   console.log(JSON.stringify({ ...base.formats[1], id, duration: 600, filename: join(val('-P').replace(/^home:/, ''), nome) }));
+} else if (argv.includes('--print-to-file')) {
+  // O vídeo inteiro: anda um pouco, copia o arquivo (DIRETOR_TESTE_ARQUIVO) e diz onde ficou.
+  console.log('DIRETOR_FORMATO 18 1000000');
+  for (const k of [0.3, 0.7]) {
+    console.log(`DIRETOR_PROGRESSO downloading ${k * 1e6} 1000000 NA 500000 1 NA NA`);
+    await new Promise((r) => setTimeout(r, 500));
+  }
+  console.log('DIRETOR_PROGRESSO finished 1000000 1000000 NA NA NA NA NA');
+  const destino = join(val('-P').replace(/^home:/, ''), `${base.title.replace('|', '')} [${id}].mp4`);
+  copyFileSync(process.env.DIRETOR_TESTE_ARQUIVO, destino);
+  appendFileSync(argv[argv.indexOf('--print-to-file') + 2], `${destino}\n`);
 } else {
   console.error('ERROR: argumentos que o teste não conhece');
   process.exit(1);

@@ -4,6 +4,8 @@ import { pages } from './pages';
 import { playback, session } from './store';
 
 let selected: MediaItem | null = null;
+/** O pedaço que já abre marcado (s do arquivo). */
+let part: { in: number; out: number } | null = null;
 const listeners = new Set<() => void>();
 
 function set(next: MediaItem | null) {
@@ -14,13 +16,17 @@ function set(next: MediaItem | null) {
 
 export const sourcePreview = {
   get: () => selected,
+  part: () => part,
   subscribe(listener: () => void) {
     listeners.add(listener);
     return () => listeners.delete(listener);
   },
-  open(media: MediaItem) {
+  open(media: MediaItem, marked: { in: number; out: number } | null = null) {
     if (playback.get().playing) playback.set({ playing: false });
     pages.set('editar');
+    // O mesmo vídeo já aberto com outro pedaço: abre de novo.
+    if (marked && selected?.id === media.id) set(null);
+    part = marked;
     set(media);
   },
   close() {

@@ -25,11 +25,15 @@ import {
   closeWords,
   spread,
 } from '../core/moments';
+import type { MediaItem } from '../core/model';
+import { momentCutOps, type MomentPart } from '../core/momentCuts';
 import type { AiKind } from '../main/assistant';
 import type { MomentsEntry, MomentsFail } from '../main/moments';
 import { chat } from './chat';
 import { studio } from './coverStudio';
-import { downloads, type DlItem, enqueueMoment, initDownloads, momentSection, retry } from './downloads';
+import { addToProject, downloads, type DlItem, enqueueMoment, enqueueWhole, initDownloads, momentSection, retry, setWholeParts } from './downloads';
+import { addVideo } from './MediaPanel';
+import { cutInMoments, goToMoment } from './momentMarks';
 import { pages } from './pages';
 import { outside } from './outside';
 import { projects } from './projects';
@@ -57,10 +61,13 @@ export interface MomentsState {
   needsListening: boolean;
   maxLength: number;
   wish: string;
+  /** A caixinha "Já cortar nos trechos". */
+  cutWhole: boolean;
   recent: MomentsEntry[];
 }
 
 const LENGTH_KEY = 'diretor.momentos.tamanho';
+const CUT_KEY = 'diretor.momentos.cortar';
 const savedLength = Number(localStorage.getItem(LENGTH_KEY));
 let state: MomentsState = {
   url: '',
@@ -70,6 +77,7 @@ let state: MomentsState = {
   needsListening: false,
   maxLength: LENGTHS.some((l) => l.s === savedLength) ? savedLength : DEFAULT_LENGTH,
   wish: '',
+  cutWhole: localStorage.getItem(CUT_KEY) !== 'nao',
   recent: [],
 };
 /** O que não precisa estar na tela: a fala inteira, os comentários, as miniaturas e o que o baixador guardou. */
@@ -242,6 +250,8 @@ async function contactSheet(clips: MomentClip[]): Promise<Uint8Array> {
 /** Ouve o som em pedaços de 5 minutos com o motor de voz do Diretor. */
 const LISTEN_CHUNK = 300;
 
+const partsOf = (r: MomentsReport): MomentPart[] => r.clips.map((c, i) => ({ n: i + 1, start: c.start, end: c.end, title: c.title }));
+
 export const moments = {
   get: () => state,
   subscribe: (fn: () => void) => (listeners.add(fn), () => void listeners.delete(fn)),
@@ -278,7 +288,7 @@ export const moments = {
       alive();
       data = { words: [], comments: [], board: v.board, analysisId: v.analysisId, login: v.login, subs: v.subs };
       set({
-        report: { id: v.id, url: `https://www.youtube.com/watch?v=${v.id}`, title: v.title, channel: v.channel, duration: v.duration, thumb: v.thumb, stats: v.stats, heat: v.heat, chapters: v.chapters, speech: null, commentCount: null, clips: [], audience: null, maxLength: state.maxLength, wish: state.wish, at: Date.now() },
+        report: { id: v.id, url: `https://www.youtube.com/watch?v=${v.id}`, title: v.title, channel: v.channel, duration: v.duration, thumb: v.thumb, bytes: v.bytes, stats: v.stats, heat: v.heat, chapters: v.chapters, speech: null, commentCount: null, clips: [], audience: null, maxLength: state.maxLength, wish: state.wish, at: Date.now() },
       });
       setStep('ler', { state: 'done', note: v.heat ? undefined : 'sem o gráfico de mais revistos' });
       const speech = async () => {
@@ -408,6 +418,49 @@ export const moments = {
     return enqueueMoment({ key: moments.key(r, c), url: r.url, analysisId: data.analysisId, title: c.title, thumb: c.prints[0] ?? r.thumb, start: c.start, end: c.end, duration: r.duration, login: data.login });
   },
 
+  /** O download do vídeo inteiro, se já foi pedido (o mais novo). */
+  wholeItem: (r: MomentsReport): DlItem | null => downloads.get().items.find((i) => i.whole?.videoId === r.id) ?? null,
+  /** O vídeo inteiro na Mídia do projeto aberto (o que foi baixado pela tela Mídia e Baixar também vale). */
+  wholeOf: (r: MomentsReport): MediaItem | null => session.project.media.find((m) => m.width > 0 && m.path.includes(`[${r.id}]`) && !m.path.includes(`[${r.id}] (`)) ?? null,
+  /** Já cortar o vídeo inteiro nos trechos quando ele chega (a caixinha do Levar para o projeto; lembra a última escolha). */
+  setCutWhole(cutWhole: boolean) {
+    localStorage.setItem(CUT_KEY, cutWhole ? 'sim' : 'nao');
+    set({ cutWhole });
+  },
+  /** Baixa o vídeo inteiro para o projeto (o que já foi baixado para outro só entra neste, sem baixar de novo). */
+  bringWhole(cut = state.cutWhole): void {
+    const r = state.report;
+    if (!r || !projects.isOpen() || moments.wholeOf(r)) return;
+    const old = moments.wholeItem(r);
+    if (old && (['queued', 'starting', 'downloading', 'processing'].includes(old.status) || old.adding)) return;
+    const parts = cut ? partsOf(r) : null;
+    if (old) setWholeParts(old.id, parts);
+    if (old && (old.status === 'error' || old.status === 'cancelled')) return retry(old.id);
+    if (old?.path && !old.addNote) return void addToProject(old.id);
+    enqueueWhole({ url: r.url, videoId: r.id, analysisId: data.analysisId, title: r.title, thumb: r.thumb, login: data.login, parts });
+  },
+  /** O vídeo inteiro que está no projeto, cortado nos trechos da tela. Só na Mídia: entra antes no fim da linha do tempo. */
+  async cutWhole(): Promise<boolean> {
+    const r = state.report;
+    const media = r && moments.wholeOf(r);
+    if (!r || !media) return false;
+    const loads = session.loads;
+    const inLine = () => session.project.clips.some((c) => c.kind === 'video' && c.mediaId === media.id);
+    if (!inLine()) await addVideo(media);
+    if (session.loads !== loads || !inLine()) return false;
+    return cutInMoments(media, partsOf(r));
+  },
+  /** Cada trecho já está cortado na linha do tempo. */
+  isCut(r: MomentsReport): boolean {
+    const media = moments.wholeOf(r);
+    const c = media && momentCutOps(session.project, media.id, partsOf(r));
+    return !!c && c.found > 0 && !c.ops.length;
+  },
+  show(c: MomentClip): void {
+    const media = state.report && moments.wholeOf(state.report);
+    if (media) goToMoment(media, c);
+  },
+
   /** Leva o trecho e, quando ele chega, manda o pedido de edição ao Claude escolhido no canto do chat. */
   async edit(c: MomentClip): Promise<void> {
     const r = state.report;
@@ -415,8 +468,10 @@ export const moments = {
     const away = outside.goesOutside();
     if (!away && !chat.get().cli.claude) return showToast('Instale o Claude primeiro (no chat, à direita).', true);
     const loads = session.loads;
-    if (!moments.bring(c)) return;
-    const file = await arrived(r, c);
+    // Com o vídeo inteiro já no projeto, não baixa o trecho outra vez.
+    const whole = moments.mediaOf(r, c) ? null : moments.wholeOf(r);
+    if (!whole && !moments.bring(c)) return;
+    const file = whole ? { mediaId: whole.id, from: c.start, duration: c.end - c.start, whole: true } : await arrived(r, c);
     if (!file) return;
     if (session.loads !== loads) return showToast('Outro projeto foi aberto: o trecho está na lista de Mídia e Baixar.', true);
     const n = r.clips.findIndex((x) => x.start === c.start && x.end === c.end) + 1;

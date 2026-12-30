@@ -63,6 +63,8 @@ export type MomentsReport = {
   channel: string | null;
   duration: number;
   thumb: string | null;
+  /** Mais ou menos o tamanho do vídeo inteiro em Full HD (sem ele: o site não disse, ou a análise é antiga). */
+  bytes?: number | null;
   stats: VideoStats;
   heat: HeatPoint[] | null;
   chapters: { t: number; title: string }[];
@@ -556,11 +558,12 @@ export function reasons(c: MomentClip): { kind: 'heat' | 'cited' | 'linked'; tex
   return out;
 }
 
-/** O pedido de edição de um trecho que já está na Mídia do projeto, para o Claude escolhido no chat. */
-export function editRequest(r: Pick<MomentsReport, 'title' | 'url'>, c: MomentClip, n: number, file: { mediaId: string; from: number; duration: number }): string {
+/** O pedido de edição de um trecho que já está na Mídia do projeto, para o Claude escolhido no chat. `whole`: o arquivo é o vídeo inteiro. */
+export function editRequest(r: Pick<MomentsReport, 'title' | 'url'>, c: MomentClip, n: number, file: { mediaId: string; from: number; duration: number; whole?: boolean }): string {
   return [
     `Edite como vídeo curto em pé (9:16) o trecho ${n} da tela Melhores momentos: "${c.title}", do vídeo "${r.title}" (${r.url}), de ${clockText(c.start)} a ${clockText(c.end)}.`,
     `O arquivo já está na Mídia: mediaId ${file.mediaId}. O trecho começa em ${file.from.toFixed(2)} s do arquivo e dura ${file.duration.toFixed(2)} s: use in e duration com esses valores.`,
+    file.whole && 'Esse arquivo é o vídeo inteiro: no vídeo curto entra só o trecho. Se o vídeo inteiro estiver na linha do tempo, tire o resto dele.',
     c.why && `Por que este trecho: ${c.why}`,
     c.context && `Para quem não viu o vídeo inteiro, escreva na tela: ${c.context}`,
     c.frame && `Enquadramento: ${c.frame}`,

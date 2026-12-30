@@ -1,5 +1,6 @@
 import { youtubeId } from '../core/cover';
 import { editRequest, LENGTHS, reportForAi } from '../core/moments';
+import { downloads } from './downloads';
 import { arrived, moments } from './momentsStudio';
 import { handleBridge } from '../core/api';
 import { checkBehindPersonForChat, trackMaskEdgeForChat } from './edgeChat';
@@ -626,6 +627,23 @@ async function bringMomentForChat(params: Record<string, unknown>, signal: Abort
     if (!videoId || !(await moments.open(videoId))) return { error: 'not_found', message: 'Não achei esta análise. Veja as que existem com get_moments.' };
   }
   const r = moments.get().report!;
+  if (params.whole === true) {
+    const cut = params.cut !== false;
+    if (!moments.wholeOf(r)) moments.bringWhole(cut);
+    else if (cut && !(await moments.cutWhole())) return { error: 'not_in_timeline', message: 'O vídeo inteiro está na Mídia, mas os trechos não estão na linha do tempo.' };
+    const ready = new Promise<unknown>((done) => {
+      const look = () => {
+        const it = moments.wholeItem(r);
+        const media = moments.wholeOf(r);
+        if (media && !it?.adding) return (off(), done({ state: 'ready', mediaId: media.id, cut: moments.isCut(r), hint: 'O vídeo inteiro está na Mídia (e na linha do tempo, se o projeto não tinha vídeo). Cortado, cada trecho tem a etiqueta "Trecho n: título": veja com get_context.' }));
+        if (!media && (!it || it.status === 'error' || it.status === 'cancelled' || (it.addNote && !it.adding))) (off(), done({ error: 'download_failed', message: it?.error ?? it?.addNote ?? 'O download foi cancelado.' }));
+      };
+      const offs = [downloads.subscribe(() => look()), session.subscribe(() => look())];
+      const off = () => offs.forEach((f) => f());
+      look();
+    });
+    return upTo40(ready, () => ({ state: 'pending', retryAfterSeconds: 20, message: 'Ainda baixando o vídeo inteiro (pode demorar). Chame bring_moment de novo com whole:true: ele não baixa duas vezes.' }), signal);
+  }
   const n = Number(params.n);
   const c = r.clips[n - 1];
   if (!c) return { error: 'invalid_param', message: `n vai de 1 a ${r.clips.length}.` };

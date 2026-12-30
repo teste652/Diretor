@@ -96,5 +96,12 @@
 .mm-edit { margin-top: 11px; }
 .mm-edit h5 { margin: 0 0 3px; font-size: 12.5px; }
 .mm-actions { flex-wrap: wrap; margin-top: 13px; }
+.mm-bring { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; margin-top: 8px; padding: 10px; border-radius: 11px; background: var(--panel-3); }
+.mm-bring .btn { flex: 1 1 200px; display: grid; justify-content: start; justify-items: start; gap: 1px; height: auto; padding: 8px 12px; text-align: left; }
+.mm-bring .btn small { color: var(--muted); font-size: 12px; font-weight: 500; }
+.mm-bring label { flex-basis: 100%; display: flex; align-items: center; gap: 7px; font-size: 12.5px; cursor: pointer; }
+.mm-whole { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 8px; margin-bottom: 10px; padding: 9px 12px; border-radius: 11px; background: var(--panel-3); font-size: 13px; }
+.mm-whole small { color: var(--muted); font-size: 12.5px; }
+.mm-whole .mm-bad { color: var(--warn); }
 .mm-actions small { color: var(--muted); font-size: 12px; }
 .mm-actions .mm-bad { color: var(--warn); }
