@@ -1,4 +1,4 @@
-// Formas prontas: as áreas Formas e setas, Desenhos e Peças de aplicativo do botão Adicionar (AddPanel.tsx): formas, linhas e setas, desenhos e as peças de interface (src/core/kit.ts). Cada quadrinho é
+// Formas prontas: as áreas Formas e setas, Desenhos, Peças de aplicativo e Vidro do botão Adicionar (AddPanel.tsx): formas, linhas e setas, desenhos e as peças de interface (src/core/kit.ts). Cada quadrinho é
 // desenhado pelo mesmo renderFrame da prévia e da exportação, a partir da mesma operação addPiece que vai para o
 // projeto. Um clique põe a peça na agulha, no meio do quadro, e escolhe ela.
 
@@ -24,7 +24,8 @@ function pair(): [string, string] | null {
 /** Põe a peça na agulha e escolhe ela. */
 export function addPieceAtPlayhead(piece: string): boolean {
   const def = pieceDef(piece)!;
-  const id = newId(def.group === 'pecas' ? 'grp' : 'shp');
+  const many = def.parts({ color: '#ffffff', text: '', text2: '' }).length > 1;
+  const id = newId(def.group === 'pecas' || many ? 'grp' : 'shp');
   const between = def.link ? pair() : null;
   if (def.link && !between) return false;
   // O teclado acompanha o título escolhido, se ele é digitado (sem um escolhido, o que está sendo digitado na agulha).
@@ -56,7 +57,11 @@ function demoOf(def: PieceDef): Project | null {
         { op: 'setProperty', clipId: id, prop: 'y', value: y },
       ];
       const ops: Op[] = [
-        { op: 'addBackground', background: 'cor-preto', at: 0, duration: 60, id: 'fundo', colors: ['#2a3240'] },
+        // Atrás do vidro, um fundo cheio de linhas: é nele que se vê a borda entortar.
+        def.group === 'vidro'
+          ? { op: 'addBackground', background: 'listras', at: 0, duration: 60, id: 'fundo', colors: ['#7c3aed', '#f59e0b'] }
+          : { op: 'addBackground', background: 'cor-preto', at: 0, duration: 60, id: 'fundo', colors: ['#2a3240'] },
+        ...(def.group === 'vidro' ? [{ op: 'updateClip', clipId: 'fundo', set: { shape: { color2: '#db2777', angle: 0, pattern: { size: 300, width: 120 } } } } as Op] : []),
         ...(def.link ? [...card('a', -560, -230), ...card('b', 560, 230)] : []),
         ...(def.chat ? [{ op: 'addChat', id: 'demo', at: 0, duration: 60, sounds: false, scale: 0.95 } as Op] : [{ op: 'addPiece', piece: def.id, at: 0, duration: 60, id: 'demo', ...(def.link ? { between: ['a', 'b'] as [string, string] } : { scale, ...(def.typed ? { y: 0 } : {}) }) } as Op]),
         ...(def.link ? [{ op: 'updateClip', clipId: 'demo', set: { shape: { strokeWidth: 26 } } } as Op] : []),

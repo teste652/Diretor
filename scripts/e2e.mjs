@@ -155,7 +155,7 @@ const ev = (fn, arg) => page.evaluate(fn, arg);
 await ev(() => window.__diretor.timelineView.setMap(false));
 const shot = (name) => page.screenshot({ path: join(out, `${name}.png`) });
 const settled = () => page.evaluate(() => window.__diretor.previewSettled());
-/** Abre o painel do Adicionar (se estiver fechado) numa área: titulos, formas, desenhos, pecas, fundos ou mapas. */
+/** Abre o painel do Adicionar (se estiver fechado) numa área: titulos, formas, desenhos, pecas, vidro, fundos ou mapas. */
 const openAdd = async (area, pg = page) => {
   if (!(await pg.getByTestId('add-panel').count())) await pg.getByTestId('add-menu').click();
   await pg.getByTestId(`add-area-${area}`).click();
@@ -12069,7 +12069,7 @@ dropIfOk(pedacos, pedOk);
 
   // A galeria: cada quadradinho desenha a forma dele.
   const tiles = {};
-  for (const tab of ['formas', 'desenhos', 'pecas']) {
+  for (const tab of ['formas', 'desenhos', 'pecas', 'vidro']) {
     await openAdd(tab);
     await page.waitForTimeout(500);
     tiles[tab] = await ev(() =>
@@ -12084,8 +12084,8 @@ dropIfOk(pedacos, pedOk);
   await shot('formas-1-galeria');
   await page.keyboard.press('Escape');
   check(
-    'Adicionar: formas, desenhos e peças de aplicativo aparecem desenhados (nenhum quadradinho vazio)',
-    tiles.formas.length >= 9 && tiles.desenhos.length >= 8 && tiles.pecas.length >= 11 && Object.values(tiles).flat().every((n) => n > 1),
+    'Adicionar: formas, desenhos, peças de aplicativo e vidros aparecem desenhados (nenhum quadradinho vazio)',
+    tiles.formas.length >= 9 && tiles.desenhos.length >= 8 && tiles.pecas.length >= 11 && tiles.vidro.length >= 8 && Object.values(tiles).flat().every((n) => n > 1),
     JSON.stringify(tiles),
   );
 
@@ -12114,6 +12114,54 @@ dropIfOk(pedacos, pedOk);
     parts.length >= 2 && parts.includes('title') && parts.includes('shape') && clicked.n === beforeClick + 1 && clicked.cursor >= 3 && clicked.botao >= 3,
     JSON.stringify({ parts, beforeClick, clicked }),
   );
+
+  // Vidro (liquid glass): a peça pronta entorta o que está atrás, a luz dá a volta na borda e a placa mostra o mesmo.
+  {
+    const gl = await addPiece('vidro', 'vidro-liquido');
+    const glass = () => ev((id) => window.__diretor.session.project.clips.find((c) => c.id === id), gl);
+    const made = await glass();
+    await page.click('[data-testid=glass-spin]');
+    const spun = (await glass()).props.glassLight?.keyframes.map((k) => k.v) ?? [];
+    await page.click('[data-testid=glass-escuro]');
+    const dark = (await glass()).shape;
+    // Listras atrás dele, para haver o que entortar; e a mesma forma na vista inclinada do 3D.
+    const both = async (name) => {
+      await ev(() => window.__diretor.playback.seek(1.5));
+      await settled();
+      const b = await ev(() => window.__diretor.compareCompositors(1));
+      if (!b) return null;
+      const files = ['placa', 'canvas'].map((k) => join(out, `vidro-${name}-${k}.png`));
+      [b.gl, b.cpu].forEach((u, i) => writeFileSync(files[i], Buffer.from(u.split(',')[1], 'base64')));
+      return { cpu: files[1], db: psnr(...files) };
+    };
+    await ev((id) => {
+      const s = window.__diretor.session;
+      s.dispatch([
+        // (A sombra das peças de antes levaria o quadro para o canvas comum.)
+        ...s.project.clips.filter((c) => c.id !== 'pc_fundo' && c.id !== id && !c.parentId).map((c) => ({ op: 'removeClip', clipId: c.id })),
+        { op: 'addBackground', background: 'listras', at: 0, duration: 4, id: 'pc_listras' },
+        { op: 'updateClip', clipId: id, set: { shape: { glass: { blur: 0, bend: 100, tint: 0 } } } },
+      ]);
+    }, gl);
+    const flat = await both('plano');
+    await ev((id) => window.__diretor.session.dispatch([{ op: 'updateClip', clipId: id, set: { threeD: true } }, { op: 'setProperty', clipId: id, prop: 'rotY', value: 40 }]), gl);
+    const tilted = await both('3d');
+    await pick([gl]);
+    await page.click('[data-testid=glass-off]');
+    const off = await glass();
+    await ev((id) => window.__diretor.session.dispatch([{ op: 'removeClip', clipId: id }]), gl);
+    const none = await both('sem');
+    await ev(() => window.__diretor.session.dispatch([{ op: 'removeClip', clipId: 'pc_listras' }]));
+    check(
+      'vidro: a peça pronta, "Dar uma volta" na luz, trocar o modelo e tirar o vidro',
+      made.shape.glass?.bend === 100 && spun.length === 2 && spun[1] - spun[0] === 360 && dark.color === '#0b0f14' && dark.glass.tint === 50 && !off.shape.glass,
+      JSON.stringify({ made: made.shape, spun, dark, off: off.shape }),
+    );
+    if (flat && tilted && none) {
+      const bent = psnr(flat.cpu, none.cpu);
+      check('vidro: entorta o que está atrás, e tocando (placa de vídeo) sai igual ao quadro parado, plano e no 3D', bent < 30 && flat.db > 38 && tilted.db > 38, JSON.stringify({ bent, plano: flat.db, em3d: tilted.db }));
+    } else skip('vidro na placa de vídeo', 'sem WebGL neste sistema');
+  }
 
   // Três formas escolhidas: alinhar, mesmo vão e uma depois da outra.
   await ev(() => {

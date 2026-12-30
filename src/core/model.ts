@@ -31,6 +31,7 @@ import { type NeonStyle, normalizeNeon } from './neon';
 import { normalizeSpeed, syncSpeed } from './speed';
 import { closeSavedSeams } from './videoSeams';
 import { type KeyboardSpec, normalizeKeyboard } from './keyboard';
+import { type GlassSpec, normalizeGlass } from './glass';
 import { normalizeBox, type TextBox } from './textBox';
 import { FONT_SIZE_MAX, normalizeFit, type TextFit } from './textFit';
 import { normalizeTextFx, type TextFx } from './textFx';
@@ -546,6 +547,8 @@ export interface ShapeSpec {
   keyboard?: KeyboardSpec;
   /** Quadriculado por cima da cor: grid, pontos, xadrez, listras... (src/core/backgrounds.ts). */
   pattern?: ShapePattern;
+  /** Vidro (liquid glass): a forma entorta, desfoca e ilumina o que está atrás dela (src/core/glass.ts). A cor é a do vidro. */
+  glass?: GlassSpec;
   /** Luzes suaves de cor passeando dentro da forma (fundo aurora), na velocidade `speed` (1 = normal). */
   lights?: { colors: string[]; speed: number };
   /** Só no traçado (`path`), um dos dois: os pontos de uma linha (px, em volta do meio da forma)... */
@@ -1672,6 +1675,8 @@ export function normalizeShape(raw: unknown): ShapeSpec {
     ...(normalizePattern(r.pattern) ? { pattern: normalizePattern(r.pattern)! } : {}),
     ...(normalizeLights(r.lights) ? { lights: normalizeLights(r.lights)! } : {}),
     ...(normalizeKeyboard(r.keyboard) ? { keyboard: normalizeKeyboard(r.keyboard)! } : {}),
+    // (Uma linha não tem miolo para virar vidro.)
+    ...(normalizeGlass(r.glass) && !(r.type === 'path' && r.points) ? { glass: normalizeGlass(r.glass)! } : {}),
     ...normalizeLine(r),
   };
 }

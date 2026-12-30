@@ -4,6 +4,10 @@ Este arquivo registra mudanças para quem usa o Diretor e para continuar o traba
 
 ## Ainda não publicado
 
+- **Vidro (liquid glass):** em Adicionar › **Vidro** há painéis, gota, lupa, botão, busca e música tocando que entortam, desfocam e brilham com o que está atrás deles, com a prévia tocando e na exportação.
+  - Qualquer retângulo, círculo ou desenho fechado também vira vidro: em Propriedades, **Vidro** tem os modelos Líquido, Fosco, Escuro e Lupa.
+  - Desfoque, quanto a borda entorta, lente, luz na borda, de onde ela vem, arco-íris, cor e sombra se animam com ◆. **Dar uma volta** faz a luz correr pela borda.
+  - Funciona girado e no 3D. Pela IA: `shape.glass`.
 - **Formato 4:3 (deitado, 1440×1080).** Está no **Novo projeto**, no projeto vazio e no botão do formato ao lado do nome, com o nome **Clássico**. Exporta em 1440×1080, sem faixas, e a IA também conhece o formato ("faz um Reels em 4:3").
 - **Estilos** (botão na Mídia): guarde o jeito de um vídeo que você gosta e use nos seus. Cole o link (YouTube, Instagram e outros) ou clique com o botão direito num vídeo da Mídia › **Adicionar como estilo**.
   - A IA descreve o vídeo em sete partes: Design, Cor, Textos, Animações, Cortes e transições, Música e batida, Estrutura. O Diretor mede quadro a quadro as cores, os cortes, os clarões e a duração das animações, e o que foi medido aparece marcado.

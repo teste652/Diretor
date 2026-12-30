@@ -12,7 +12,9 @@
 import { resolveColor } from '../core/color/grade';
 import { type CaptionClip, type EffectClip, type ImageClip, type Layer3DClip, type Project, type ShapeClip, type TitleClip, type VideoClip, in3D } from '../core/model';
 import { settle } from '../core/attach';
-import { clipFxAt, clipFxBox, drawItemsAt, needsCanvasFrame, seenItems, drawText, effectAt, flatWithout3D, imageRect, layoutText, maskImage, maskImageKey, matteAt, matteImage, neonMatte, planeRect, type RenderOptions, sceneSource, sceneWithMattes, paintShape, shapeBleed, shapeRect, textMargin, type TextLayout, videoRect, withErased, withRamp } from '../core/render';
+import { glassAt, isGlass, clipFxAt, clipFxBox, drawItemsAt, needsCanvasFrame, seenItems, drawText, effectAt, flatWithout3D, imageRect, layoutText, maskImage, maskImageKey, matteAt, matteImage, neonMatte, planeRect, type RenderOptions, sceneSource, sceneWithMattes, paintShape, shapeBleed, shapeRect, textMargin, type TextLayout, videoRect, withErased, withRamp } from '../core/render';
+import type { GlassFrame } from '../core/glass';
+import { GlassRenderer } from './glassShader';
 import { flatTurn } from '../core/properties';
 import { fontsVersion } from './fonts';
 import { masksAt, softMaskScale } from '../core/mask';
@@ -165,6 +167,8 @@ export class GLCompositor {
   private matteTex: WebGLTexture | null = null;
   /** Os efeitos de vídeo (criados no primeiro efeito) e a cópia do quadro que entra neles. null: não compilou nesta placa. */
   private fx: { er: EffectRenderer; tex: WebGLTexture } | null | undefined;
+  /** O vidro das formas e a cópia do que está atrás dele (undefined: ainda não usado; null: a placa não aceita). */
+  private glass?: { r: GlassRenderer; tex: WebGLTexture; w: number; h: number } | null;
   /** Os letreiros da câmera (refeitos quando mudam: o relógio anda de segundo em segundo). */
   private osd: { tex: WebGLTexture; key: string } | null = null;
   /** Os letreiros da câmera de um efeito dentro de um clipe (na caixa do clipe). */
@@ -579,10 +583,11 @@ export class GLCompositor {
   }
 
   /** Forma plana: desenhada uma vez numa imagem (como o texto) e só movida depois. */
-  private drawShapeLayer(p: Project, c: ShapeClip, t: number, opts: RenderOptions, k: number): void {
+  private drawShapeLayer(p: Project, c: ShapeClip, t: number, opts: RenderOptions, k: number): boolean {
+    if (isGlass(c)) return this.drawGlass(glassAt(p, c, t, opts, k, this.canvas.width, this.canvas.height));
     const gl = this.gl;
     const r = shapeRect(p, c, t, opts.dragOffset);
-    if (r.opacity <= 0 || r.w <= 0 || r.h <= 0) return;
+    if (r.opacity <= 0 || r.w <= 0 || r.h <= 0) return true;
     // A imagem é da forma sem esticar; o esticado entra só no tamanho em que ela vai para a tela.
     const sc = evalScale(r.w / r.ex, c.shape.width);
     const q = spriteScale(sc * k * Math.max(1, r.ex, r.ey));
@@ -607,7 +612,7 @@ export class GLCompositor {
       const pad = 2 + Math.ceil(shapeBleed(c) * q);
       const w = Math.max(1, Math.ceil(c.shape.width * q) + pad * 2);
       const h = Math.max(1, Math.ceil(c.shape.height * q) + pad * 2);
-      if (w > 8192 || h > 8192) return;
+      if (w > 8192 || h > 8192) return true;
       const cv = this.scratch;
       cv.width = w;
       cv.height = h;
@@ -622,6 +627,40 @@ export class GLCompositor {
     gl.bindTexture(gl.TEXTURE_2D, sp.tex);
     const s = (sc * k) / q;
     this.quad(r.x * k - (sp.ox - c.shape.width / 2) * sc * k * r.ex, r.y * k - (sp.oy - c.shape.height / 2) * sc * k * r.ey, sp.w * s * r.ex, sp.h * s * r.ey, r.opacity, turnOf(r, flatTurn(c, t), k));
+    return true;
+  }
+
+  /**
+   * Um vidro: o pedaço do quadro que está atrás dele é copiado do canvas da placa e volta entortado, pelo mesmo shader do
+   * canvas comum. null: ele não aparece agora. false: a placa falhou (o quadro fica com o canvas comum).
+   */
+  private drawGlass(fr: GlassFrame | null): boolean {
+    if (!fr) return true;
+    const gl = this.gl;
+    if (this.glass === undefined) {
+      const r = new GlassRenderer(gl);
+      if (r.warm()) this.glass = { r, tex: this.newTexture(), w: 0, h: 0 };
+      else {
+        r.dispose();
+        this.glass = null;
+      }
+      gl.useProgram(this.prog);
+    }
+    const s = this.glass;
+    if (!s) return false;
+    const { width, height } = this.canvas;
+    const { x, y, w, h } = fr.from;
+    // O que está atrás é sempre o quadro, mesmo que o vidro esteja indo para um quadro à parte (com máscara).
+    gl.bindFramebuffer(gl.FRAMEBUFFER, null);
+    gl.activeTexture(gl.TEXTURE0);
+    gl.bindTexture(gl.TEXTURE_2D, s.tex);
+    // O canvas da placa não tem transparência: a cópia é RGB (e vem de ponta-cabeça, como todo quadro lido da placa).
+    if (s.w === w && s.h === h) gl.copyTexSubImage2D(gl.TEXTURE_2D, 0, 0, 0, x, height - y - h, w, h);
+    else gl.copyTexImage2D(gl.TEXTURE_2D, 0, gl.RGB, x, height - y - h, w, h, 0);
+    [s.w, s.h] = [w, h];
+    s.r.draw(fr, s.tex, true, { fb: this.target, w: width, h: height, x: 0, y: 0 });
+    gl.useProgram(this.prog);
+    return true;
   }
 
   private remember(key: string, sp: Sprite): void {
@@ -673,6 +712,11 @@ export class GLCompositor {
    */
   private drawScene(p: Project, clips: Layer3DClip[], t: number, opts: RenderOptions, k: number, width: number, height: number): boolean {
     const gl = this.gl;
+    const [one] = clips;
+    if (opts.scene3d && clips.length === 1 && isGlass(one)) {
+      // Recortado por outra camada: o canvas comum.
+      return !matteAt(p, one, t) && this.drawGlass(glassAt(p, one, t, opts, k, width, height, true));
+    }
     const img = opts.scene3d?.(sceneWithMattes(p, t, clips, opts, k), width, height, sceneSource(p, t, opts, k), k) ?? null;
     if (!img) {
       for (const c of flatWithout3D(clips, opts)) if (!this.drawFlat(p, c, t, opts, k, width, height)) return false;
@@ -706,7 +750,7 @@ export class GLCompositor {
     const plain = () =>
       this.masked(p, c, t, opts, k, width, height, () => {
         if (c.kind === 'image') this.drawImageLayer(p, c, t, opts, k);
-        else if (c.kind === 'shape') this.drawShapeLayer(p, c, t, opts, k);
+        else if (c.kind === 'shape') return this.drawShapeLayer(p, c, t, opts, k);
         else this.drawTextLayer(p, c, t, opts, k);
         return true;
       });
@@ -861,6 +905,8 @@ export class GLCompositor {
     this.trans?.dispose();
     this.fx?.er.dispose();
     if (this.fx) gl.deleteTexture(this.fx.tex);
+    this.glass?.r.dispose();
+    if (this.glass) gl.deleteTexture(this.glass.tex);
     if (this.osd) gl.deleteTexture(this.osd.tex);
     if (this.clipOsd) gl.deleteTexture(this.clipOsd.tex);
     if (this.fxCut) gl.deleteProgram(this.fxCut.prog);

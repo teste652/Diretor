@@ -1531,6 +1531,16 @@ function ShapeExtras({ clip: c, time: t, set }: { clip: Extract<Clip, { kind: 's
   const moving = !!(pt?.moveX || pt?.moveY);
   // Uma linha não tem miolo para pintar.
   if (sh.points) return null;
+  const behind = (
+    <div className="field">
+      <label title="A forma fica embaixo de tudo, até do vídeo: vira um fundo">Atrás do vídeo</label>
+      <button className={`btn small ${c.behind ? 'on' : ''}`} onClick={() => set({ behind: !c.behind }, c.behind ? 'Forma na frente do vídeo' : 'Forma atrás do vídeo')} data-testid="shape-behind">
+        {c.behind ? 'Sim' : 'Não'}
+      </button>
+    </div>
+  );
+  // O vidro mostra o que está atrás: degradê e quadriculado não aparecem nele.
+  if (sh.glass) return behind;
   return (
     <>
       <div className="field">
@@ -1611,12 +1621,7 @@ function ShapeExtras({ clip: c, time: t, set }: { clip: Extract<Clip, { kind: 's
           {pt.type === 'dots' && !is3D(c) && <DotsReact clip={c} time={t} set={set} />}
         </>
       )}
-      <div className="field">
-        <label title="A forma fica embaixo de tudo, até do vídeo: vira um fundo">Atrás do vídeo</label>
-        <button className={`btn small ${c.behind ? 'on' : ''}`} onClick={() => set({ behind: !c.behind }, c.behind ? 'Forma na frente do vídeo' : 'Forma atrás do vídeo')} data-testid="shape-behind">
-          {c.behind ? 'Sim' : 'Não'}
-        </button>
-      </div>
+      {behind}
     </>
   );
 }
