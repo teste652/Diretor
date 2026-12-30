@@ -149,17 +149,18 @@ export function registerCover(deps: Deps) {
     return (k < 1 ? img.resize({ width: Math.round(width * k), quality: 'best' }) : img).toJPEG(88);
   }
 
-  ipcMain.handle('cover:ask', async (_e, o: { id: string; kind: AiKind; instructions: string; text: string; reference?: string; /** Uma imagem já pronta (JPEG), no lugar da referência. */ jpeg?: Uint8Array; /** Um pedido grande (a fala de um vídeo inteiro) demora mais. */ long?: boolean; /** Os da lista (src/shared/aiModels.ts); o resto é ignorado. */ model?: string; effort?: Effort }): Promise<CoverResult<{ text: string; model: string | null }>> => {
+  ipcMain.handle('cover:ask', async (_e, o: { id: string; kind: AiKind; instructions: string; text: string; reference?: string; /** Uma imagem já pronta (JPEG), no lugar da referência. */ jpeg?: Uint8Array; /** Várias, na ordem (os quadros de um vídeo). */ jpegs?: Uint8Array[]; /** Um pedido grande (a fala de um vídeo inteiro) demora mais. */ long?: boolean; /** Os da lista (src/shared/aiModels.ts); o resto é ignorado. */ model?: string; effort?: Effort }): Promise<CoverResult<{ text: string; model: string | null }>> => {
     if (o.kind !== 'claude' && o.kind !== 'codex') return { error: 'Assistente desconhecido.' };
     const jpeg = o.jpeg instanceof Uint8Array ? Buffer.from(o.jpeg) : o.reference ? referenceJpeg(String(o.reference)) : null;
+    const images = Array.isArray(o.jpegs) ? o.jpegs.filter((j) => j instanceof Uint8Array).slice(0, 8).map((j) => Buffer.from(j)) : jpeg ? [jpeg] : [];
     const files: string[] = [];
     const pref = { model: o.model, effort: o.effort };
     try {
       const r = await once(String(o.id), o.kind, (o.long ? LONG_ASK_MS : ASK_MS) * patience(pref), (dir, runtime) => {
-        if (o.kind === 'claude') return { args: claudeAskArgs(String(o.instructions), pref), input: claudeInput(String(o.text), jpeg ? [{ mime: 'image/jpeg', data: jpeg.toString('base64') }] : []) };
-        if (jpeg) {
+        if (o.kind === 'claude') return { args: claudeAskArgs(String(o.instructions), pref), input: claudeInput(String(o.text), images.map((j) => ({ mime: 'image/jpeg', data: j.toString('base64') }))) };
+        for (const j of images) {
           const f = join(dir, `referencia-${randomBytes(4).toString('hex')}.jpg`);
-          writeFileSync(f, jpeg);
+          writeFileSync(f, j);
           files.push(f);
         }
         const configuredModel = codexConfiguredModel();

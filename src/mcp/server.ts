@@ -551,6 +551,34 @@ export function createServer(call: typeof callEditor = callEditor): McpServer {
     async (args, extra) => text(await call('bring_moment', args, extra.signal)),
   );
 
+  server.tool(
+    'get_styles',
+    'Os Estilos do usuário (Mídia › Estilos): o jeito de vídeos que inspiram ele, já analisado (Design, Cor, Textos, Animações, Cortes e transições, Música e batida, Estrutura). Use quando ele pedir "no estilo tal", "com as cores do estilo tal" ou "parecido com aquele vídeo que eu guardei". Sem style, a lista; com style, a análise pronta para seguir e uma folha com os quadros. Se ele quiser só uma parte, passe blocks e siga SÓ essas partes. Copie a aparência e o jeito de montar, nunca o conteúdo (frases, nomes, marcas, imagens, música).',
+    {
+      style: z.string().min(1).max(80).optional().describe('Nome ou id do estilo.'),
+      blocks: z.array(z.enum(['design', 'cor', 'textos', 'animacoes', 'cortes', 'musica', 'estrutura'])).max(7).optional().describe('Só estas partes (sem isto, todas).'),
+    },
+    async (args, extra) => {
+      const r = (await call('get_styles', args, extra.signal)) as { jpeg?: unknown } | null;
+      if (typeof r?.jpeg !== 'string') return text(r);
+      const { jpeg, ...rest } = r as { jpeg: string } & Record<string, unknown>;
+      return { content: [...text(rest).content, { type: 'image' as const, mimeType: 'image/jpeg', data: jpeg }] };
+    },
+  );
+
+  server.tool(
+    'add_style',
+    'Analisa um vídeo curto (até 3 minutos) e guarda o jeito dele em Estilos: design, cores, textos, animações, cortes, batida e estrutura. O vídeo baixado é apagado no fim; fica só a análise. Aceita o link (YouTube, Instagram, TikTok...) ou um vídeo da Mídia. Leva de 1 a 4 minutos: com state "pending", chame de novo com os mesmos dados. state "needs_piece": o vídeo é longo, passe from e to. Olhe antes em get_styles se ele já não está guardado.',
+    {
+      url: z.string().max(2000).optional().describe('O link do vídeo.'),
+      media: z.string().max(512).optional().describe('No lugar do link: o nome ou o id de um vídeo da Mídia.'),
+      name: z.string().max(60).optional().describe('Nome do estilo (sem ele, a IA dá um).'),
+      from: z.number().min(0).optional().describe('Começo do pedaço, em segundos.'),
+      to: z.number().min(0).optional().describe('Fim do pedaço, em segundos.'),
+    },
+    async (args, extra) => text(await call('add_style', args, extra.signal)),
+  );
+
   server.tool('editor_status', 'Confere se o editor está aberto; mostra revisão, presets e propriedades animáveis.', {}, async (_args, extra) =>
     text(await call('status', {}, extra.signal)),
   );
