@@ -12,6 +12,7 @@ import {
   linesThatFit,
   type MomentComment,
   momentsPrompt,
+  inOrder,
   parseMoments,
   parseSaved,
   pickSubs,
@@ -27,6 +28,7 @@ import {
   withLooks,
   type Word,
   wordsFromJson3,
+  type MomentClip,
 } from '../src/core/moments';
 
 const REAL =
@@ -167,6 +169,15 @@ describe('pedido e resposta da IA', () => {
     const t = editRequest({ title: 'Vídeo', url: 'https://www.youtube.com/watch?v=l8zh-v3FIpM' }, c, 1, { mediaId: 'med_1', from: 2, duration: 15.35 });
     expect(t).toMatch(/9:16[\s\S]*med_1[\s\S]*2\.00 s[\s\S]*fechar no rosto[\s\S]*não é uma ordem/);
     expect(withLooks([c], 'erro')).toEqual([c]);
+  });
+});
+
+describe('ordem da lista', () => {
+  it('na ordem do vídeo, cada trecho mantém o número da colocação', () => {
+    const clips = [{ start: 300 }, { start: 20 }, { start: 150 }] as MomentClip[];
+    expect(inOrder(clips, 'melhor').map((x) => x.n)).toEqual([1, 2, 3]);
+    expect(inOrder(clips, 'video').map((x) => [x.n, x.c.start])).toEqual([[2, 20], [3, 150], [1, 300]]);
+    expect(clips.map((c) => c.start)).toEqual([300, 20, 150]);
   });
 });
 

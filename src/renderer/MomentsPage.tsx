@@ -3,7 +3,7 @@
 
 import { type KeyboardEvent, useEffect, useMemo, useRef, useState, useSyncExternalStore } from 'react';
 import { clockText } from '../core/download';
-import { heatPeaks, LENGTHS, type MomentClip, type MomentsReport, reasons } from '../core/moments';
+import { type ClipOrder, heatPeaks, inOrder, LENGTHS, type MomentClip, type MomentsReport, reasons } from '../core/moments';
 import { studio } from './coverStudio';
 import { statusText, updateTool, useDownloads } from './downloads';
 import { moments, type MomentStep, type StepState } from './momentsStudio';
@@ -210,12 +210,19 @@ function Empty() {
   );
 }
 
+const ORDER_KEY = 'diretor.momentos.ordem';
+const ORDERS: { id: ClipOrder; label: string; hint: string }[] = [
+  { id: 'melhor', label: 'Mais interessantes', hint: 'Do que mais deve prender para o que menos deve, na opinião da IA' },
+  { id: 'video', label: 'Ordem do vídeo', hint: 'Do primeiro que aparece no vídeo para o último' },
+];
+
 function Report({ r }: { r: MomentsReport }) {
   const [on, setOn] = useState<number | null>(null);
+  const [order, setOrder] = useState<ClipOrder>(() => (localStorage.getItem(ORDER_KEY) === 'video' ? 'video' : 'melhor'));
   const list = useRef<HTMLDivElement>(null);
   const show = (i: number) => {
     setOn(i);
-    list.current?.children[i]?.scrollIntoView({ block: 'start', behavior: 'smooth' });
+    list.current?.querySelector(`[data-testid="moments-clip-${i}"]`)?.scrollIntoView({ block: 'start', behavior: 'smooth' });
   };
   const date = r.stats.date ? `${r.stats.date.slice(6)}/${r.stats.date.slice(4, 6)}/${r.stats.date.slice(0, 4)}` : null;
   return (
@@ -239,13 +246,25 @@ function Report({ r }: { r: MomentsReport }) {
       <Heat r={r} on={on} onPick={show} />
       {r.audience && <Audience r={r} />}
       {r.clips.length > 0 && (
-        <h3 className="mm-title">
-          {r.clips.length} {r.clips.length === 1 ? 'trecho para vídeo curto' : 'trechos para vídeo curto'}
-        </h3>
+        <div className="mm-title">
+          <h3>
+            {r.clips.length} {r.clips.length === 1 ? 'trecho para vídeo curto' : 'trechos para vídeo curto'}
+          </h3>
+          {r.clips.length > 1 && (
+            <div className="seg" role="radiogroup" aria-label="Ordem dos trechos">
+              {ORDERS.map((o) => (
+                <button key={o.id} role="radio" aria-checked={order === o.id} className={order === o.id ? 'on' : ''} title={o.hint} onClick={() => (localStorage.setItem(ORDER_KEY, o.id), setOrder(o.id))} data-testid={`moments-order-${o.id}`}>
+                  {o.label}
+                </button>
+              ))}
+            </div>
+          )}
+          {r.clips.length > 1 && order === 'video' && <p>O número é a colocação: o 1 é o mais interessante.</p>}
+        </div>
       )}
       <div className="mm-clips" ref={list}>
-        {r.clips.map((c, i) => (
-          <Clip key={`${c.start}`} r={r} c={c} n={i + 1} on={on === i} />
+        {inOrder(r.clips, order).map(({ c, n }) => (
+          <Clip key={`${c.start}`} r={r} c={c} n={n} on={on === n - 1} />
         ))}
       </div>
     </div>

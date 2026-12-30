@@ -502,6 +502,13 @@ export function parseMoments(reply: string, o: PromptInput): MomentsAnswer | nul
   return { clips, audience: audience && (audience.liked.length || audience.who.length || audience.wants.length) ? audience : null };
 }
 
+/** A ordem da lista na tela. O número do trecho é sempre a colocação dele: a IA responde do melhor para o pior. */
+export type ClipOrder = 'melhor' | 'video';
+export function inOrder(clips: MomentClip[], order: ClipOrder): { c: MomentClip; n: number }[] {
+  const list = clips.map((c, i) => ({ c, n: i + 1 }));
+  return order === 'video' ? list.sort((a, b) => a.c.start - b.c.start) : list;
+}
+
 // ---------- os prints ----------
 
 /** Os instantes dos prints de um trecho: logo depois do começo, no meio e perto do fim. */

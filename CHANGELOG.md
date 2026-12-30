@@ -8,6 +8,7 @@ Este arquivo registra mudanças para quem usa o Diretor e para continuar o traba
   - Ele junta o que foi falado, o gráfico de partes mais revistas, os comentários e os prints. Cada trecho diz de onde veio o motivo: o pico do gráfico, quem citou aquele minuto ou a escolha da IA. O corte cai no começo e no fim das frases.
   - O gráfico mostra onde voltaram para ver de novo. **Não é a retenção**, que o YouTube só mostra ao dono do canal. Quando o vídeo não tem o gráfico, a tela avisa.
   - **Editar com o Claude** baixa só o trecho, põe no projeto e pede a edição ao Claude escolhido no chat. **Levar para o projeto** só traz o trecho, com 2 segundos de sobra de cada lado.
+  - A lista vem do trecho mais interessante para o menos, ou na **Ordem do vídeo**. O número de cada um é sempre a colocação.
   - Sem legenda no YouTube, o Diretor oferece ouvir o som no computador. As análises ficam guardadas, e trocar o tamanho escolhe de novo sem reler o vídeo.
   - Pelo Claude de fora: `find_moments`, `get_moments` e `bring_moment`. Ele fica sabendo do que foi analisado na tela, e o que ele analisa aparece nela.
 - **Exportar com a janela minimizada não fica mais parado em 0%.** A exportação esperava, sem limite, o Chromium decodificar cada imagem, e com a janela minimizada ou escondida ele podia não responder. Agora basta a imagem ter carregado.

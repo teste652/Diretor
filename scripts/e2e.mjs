@@ -15514,13 +15514,22 @@ await app.close();
   check('Melhores momentos: só aceita link do YouTube', /YouTube/.test(recusa), recusa);
   check(
     'Melhores momentos: o corte cai na primeira e na última palavra da frase, com o gráfico, o minuto citado e o comentário ligado pela IA separados',
-    r?.clips.length === 2 && Math.abs(a.start - 119.8) < 0.1 && a.end > 131 && a.end < 134 && a.peak && a.cited === 1 && a.comments[0].link === 'minuto' && !b.cited && b.comments[0]?.link === 'ia' && r.commentCount === 5 && r.speech === 'youtube',
+    r?.clips.length === 3 && Math.abs(a.start - 119.8) < 0.1 && a.end > 131 && a.end < 134 && a.peak && a.cited === 1 && a.comments[0].link === 'minuto' && !b.cited && b.comments[0]?.link === 'ia' && r.commentCount === 5 && r.speech === 'youtube',
     JSON.stringify(r?.clips.map((c) => ({ ...c, prints: c.prints.length }))),
   );
   check('Melhores momentos: os prints de cada trecho e o enquadramento que a IA viu neles', a?.prints.length >= 2 && /rosto/.test(a.frame) && a.edit.length === 3, JSON.stringify([a?.prints.length, a?.frame]));
   const pedidos = readFileSync(join(pasta, 'ia.jsonl'), 'utf8').trim().split('\n').map((l) => JSON.parse(l));
   const nomes = readFileSync(join(pasta, 'perfil', 'momentos', 'simulado001.json'), 'utf8') + JSON.stringify(pedidos);
   check('Melhores momentos: a IA responde sem o conector, recebe a folha dos prints, e o nome de quem comentou não é guardado nem mandado', pedidos.length === 2 && pedidos[1].images === 1 && !/Fulana/.test(nomes), JSON.stringify(pedidos.map((p) => p.images)));
+  const ordem = () => pageY.evaluate(() => [...document.querySelectorAll('.mm-clip .mm-n')].map((e) => e.textContent).join(' '));
+  const antes = await ordem();
+  await pageY.getByTestId('moments-order-video').click();
+  const noVideo = await ordem();
+  await foto('3-ordem-do-video');
+  await pageY.getByTestId('moments-band-1').click();
+  const aceso = await pageY.locator('.mm-clip.on .mm-n').textContent();
+  await pageY.getByTestId('moments-order-melhor').click();
+  check('Melhores momentos: do mais interessante para o menos ou na ordem do vídeo, com o número da colocação nas duas', antes === '1 2 3' && noVideo === '3 1 2' && aceso === '2' && (await ordem()) === '1 2 3', JSON.stringify({ antes, noVideo, aceso }));
   await pageY.getByTestId('moments-band-1').click();
   await pageY.waitForTimeout(700);
   await foto('4-trecho-2');
@@ -15531,7 +15540,7 @@ await app.close();
   const toolY = async (name, args = {}) => JSON.parse((await cliY.callTool({ name, arguments: args })).content[0].text);
   const avisos = await toolY('get_user_messages');
   const visto = await toolY('get_moments');
-  check('Claude de fora: fica sabendo do vídeo que a pessoa analisou na tela e lê os trechos', /simulado001/.test(JSON.stringify(avisos)) && visto.state === 'ready' && visto.clips.length === 2 && visto.peaks.length >= 2 && visto.video.views === 2006542, JSON.stringify(avisos).slice(0, 300));
+  check('Claude de fora: fica sabendo do vídeo que a pessoa analisou na tela e lê os trechos', /simulado001/.test(JSON.stringify(avisos)) && visto.state === 'ready' && visto.clips.length === 3 && visto.peaks.length >= 2 && visto.video.views === 2006542, JSON.stringify(avisos).slice(0, 300));
   const pronto = await toolY('find_moments', { url: 'https://www.youtube.com/watch?v=simulado001' });
   const lidos = readFileSync(logY, 'utf8').split('\n').filter((l) => l.includes('--write-comments')).length;
   check('Claude de fora: pedir de novo o vídeo já pronto não lê tudo outra vez', pronto.state === 'ready' && lidos === 1, String(lidos));
