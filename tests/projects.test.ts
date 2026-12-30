@@ -35,6 +35,7 @@ describe('textos da tela Projetos', () => {
     expect(formatLabel(1280, 720)).toBe('16:9');
     expect(formatLabel(1080, 1080)).toBe('1:1');
     expect(formatLabel(1080, 1350)).toBe('4:5');
+    expect(formatLabel(1440, 1080)).toBe('4:3');
     expect(formatLabel(1366, 768)).toBe('16:9');
     expect(formatLabel(1000, 777)).toBe('1000×777');
     expect(formatLabel(0, 0)).toBe('');

@@ -4,6 +4,7 @@ Este arquivo registra mudanças para quem usa o Diretor e para continuar o traba
 
 ## Ainda não publicado
 
+- **Formato 4:3 (deitado, 1440×1080).** Está no **Novo projeto**, no projeto vazio e no botão do formato ao lado do nome, com o nome **Clássico**. Exporta em 1440×1080, sem faixas, e a IA também conhece o formato ("faz um Reels em 4:3").
 - **Escolher o modelo em Melhores momentos e em Título e thumb.** Cada tela tem o seu modelo e o seu raciocínio, separados dos do chat, e lembra a escolha.
   - O resultado diz quem respondeu (por exemplo, "Escolhidos pelo Opus 5.5 · raciocínio Profundo"). Antes, as duas telas usavam sempre o padrão da conta, sem avisar.
   - Dá para trocar o modelo e clicar em **Escolher de novo**, sem reler o vídeo. Com raciocínio Profundo ou Máximo, a IA tem mais tempo para responder antes de ser parada.

@@ -90,6 +90,9 @@ describe('formatos da exportação', () => {
     expect(presetFor(proj(1280, 720))).toBe('youtube');
     expect(presetFor(proj(3840, 2160))).toBe('youtube4k');
     expect(presetFor(proj(1080, 1080))).toBe('custom');
+    // O 4:3 sai no tamanho do projeto, sem faixas.
+    expect(presetFor(proj(1440, 1080))).toBe('custom');
+    expect(outputFormat(proj(1440, 1080, 60), settings({ preset: 'custom' }))).toEqual({ width: 1440, height: 1080, fps: 60 });
   });
 
   it('rascunho rápido: lado menor em 720 (nunca aumenta), e metade dos quadros por segundo acima de 30', () => {

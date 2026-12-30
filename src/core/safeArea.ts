@@ -76,7 +76,7 @@ export interface SafeMove {
   scale: number;
 }
 
-/** O quadro todo, sem interface por cima (16:9, 1:1, 4:5): só para o título que ficou maior que o quadro novo. */
+/** O quadro todo, sem interface por cima (16:9, 4:3, 1:1, 4:5): só para o título que ficou maior que o quadro novo. */
 export const FRAME_ZONE: SafeZone = { top: 0, bottom: 0, left: 0, right: 0, rail: { x0: 1, y0: 0, x1: 1, y1: 0 } };
 
 const hasKeys = (c: Clip, prop: string) => !!c.props[prop]?.keyframes.length;

@@ -51,6 +51,11 @@ describe('o pedido do Bruno', () => {
     expect(item('conferir')?.value).toContain('Video-Editor-Showreel.mp4');
     expect(item('formato')?.value).toMatch(/9:16/);
   });
+  it('4:3 escrito vale mais que o nome da rede, mas não que outra proporção escrita', () => {
+    const fmt = (t: string) => analyzeRequest(t, ctx()).items.find((i) => i.id === 'formato')?.value;
+    expect(fmt('Cria um vídeo para o Reels em 4:3 com 15 segundos')).toMatch(/4:3 deitado, 1440×1080/);
+    expect(fmt('Cria um vídeo em 9:16 a partir desse 4:3')).toMatch(/9:16/);
+  });
   it('"imagens cinematográficas" com "só use vídeo" vira pergunta', () => {
     const q = question('midia');
     expect(q).toBeDefined();

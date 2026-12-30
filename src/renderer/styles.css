@@ -550,7 +550,7 @@ dialog:modal { top: var(--titlebar); }
 .kfg-tip { fill: rgba(255, 255, 255, 0.3); font-size: 11px; pointer-events: none; }
 
 /* ---------- formatos prontos (novo projeto) ---------- */
-.fmt-modal { width: min(640px, 94vw); }
+.fmt-modal { width: min(740px, 94vw); }
 .fmt-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(108px, 1fr)); gap: 10px; }
 .fmt-card { display: flex; flex-direction: column; align-items: center; gap: 4px; padding: 14px 8px 10px; border-radius: 12px; border: 1px solid var(--line); background: var(--panel-2); color: var(--text); cursor: pointer; font: inherit; }
 .fmt-card:hover { border-color: var(--accent); background: var(--panel-3); }
