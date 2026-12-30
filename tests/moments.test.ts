@@ -173,10 +173,10 @@ describe('pedido e resposta da IA', () => {
 });
 
 describe('ordem da lista', () => {
-  it('na ordem do vídeo, cada trecho mantém o número da colocação', () => {
+  it('na ordem do vídeo os números vão de 1 em diante, e a colocação fica à parte', () => {
     const clips = [{ start: 300 }, { start: 20 }, { start: 150 }] as MomentClip[];
     expect(inOrder(clips, 'melhor').map((x) => x.n)).toEqual([1, 2, 3]);
-    expect(inOrder(clips, 'video').map((x) => [x.n, x.c.start])).toEqual([[2, 20], [3, 150], [1, 300]]);
+    expect(inOrder(clips, 'video').map((x) => [x.n, x.rank, x.c.start])).toEqual([[1, 2, 20], [2, 3, 150], [3, 1, 300]]);
     expect(clips.map((c) => c.start)).toEqual([300, 20, 150]);
   });
 });

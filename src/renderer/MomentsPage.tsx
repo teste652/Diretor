@@ -4,6 +4,8 @@
 import { type KeyboardEvent, useEffect, useMemo, useRef, useState, useSyncExternalStore } from 'react';
 import { clockText, humanSize } from '../core/download';
 import { type ClipOrder, heatPeaks, inOrder, LENGTHS, type MomentClip, type MomentsReport, reasons } from '../core/moments';
+import { answeredByText } from '../shared/aiModels';
+import { AskModel } from './AskModel';
 import { studio } from './coverStudio';
 import { type DlItem, statusText, updateTool, useDownloads } from './downloads';
 import { moments, type MomentStep, type StepState } from './momentsStudio';
@@ -92,6 +94,7 @@ function Ask() {
           </select>
         </>
       )}
+      {(cli?.claude || cli?.codex) && <AskModel screen="momentos" disabled={!!s.busy} />}
       {same && s.report && !s.needsListening && !s.busy ? (
         <button className="btn primary mm-go" onClick={() => void moments.again().then((ok) => ok || moments.get().error || showToast('Cole o link de novo para ler este vídeo.', true))} title="Usa o que já foi lido deste vídeo, com o tamanho e o pedido de agora" data-testid="moments-again">
           {Icon.spark} Escolher de novo
@@ -239,19 +242,20 @@ function Whole({ r }: { r: MomentsReport }) {
   );
 }
 
-const ORDER_KEY = 'diretor.momentos.ordem';
 const ORDERS: { id: ClipOrder; label: string; hint: string }[] = [
   { id: 'melhor', label: 'Mais interessantes', hint: 'Do que mais deve prender para o que menos deve, na opinião da IA' },
-  { id: 'video', label: 'Ordem do vídeo', hint: 'Do primeiro que aparece no vídeo para o último' },
+  { id: 'video', label: 'Ordem do vídeo', hint: 'Do primeiro que aparece no vídeo para o último, numerados nessa ordem' },
 ];
 
 function Report({ r }: { r: MomentsReport }) {
   const [on, setOn] = useState<number | null>(null);
-  const [order, setOrder] = useState<ClipOrder>(() => (localStorage.getItem(ORDER_KEY) === 'video' ? 'video' : 'melhor'));
+  const { order } = useMoments();
+  const sorted = inOrder(r.clips, order);
   const list = useRef<HTMLDivElement>(null);
-  const show = (i: number) => {
-    setOn(i);
-    list.current?.querySelector(`[data-testid="moments-clip-${i}"]`)?.scrollIntoView({ block: 'start', behavior: 'smooth' });
+  /** O trecho aceso é guardado pelo começo dele: trocar a ordem muda o número, não o trecho. */
+  const show = (start: number) => {
+    setOn(start);
+    list.current?.querySelector(`[data-start="${start}"]`)?.scrollIntoView({ block: 'start', behavior: 'smooth' });
   };
   const date = r.stats.date ? `${r.stats.date.slice(6)}/${r.stats.date.slice(4, 6)}/${r.stats.date.slice(0, 4)}` : null;
   return (
@@ -272,7 +276,7 @@ function Report({ r }: { r: MomentsReport }) {
           </p>
         </div>
       </header>
-      <Heat r={r} on={on} onPick={show} />
+      <Heat r={r} list={sorted} on={on} onPick={show} />
       {r.audience && <Audience r={r} />}
       {r.clips.length > 0 && (
         <div className="mm-title">
@@ -282,19 +286,23 @@ function Report({ r }: { r: MomentsReport }) {
           {r.clips.length > 1 && (
             <div className="seg" role="radiogroup" aria-label="Ordem dos trechos">
               {ORDERS.map((o) => (
-                <button key={o.id} role="radio" aria-checked={order === o.id} className={order === o.id ? 'on' : ''} title={o.hint} onClick={() => (localStorage.setItem(ORDER_KEY, o.id), setOrder(o.id))} data-testid={`moments-order-${o.id}`}>
+                <button key={o.id} role="radio" aria-checked={order === o.id} className={order === o.id ? 'on' : ''} title={o.hint} onClick={() => moments.setOrder(o.id)} data-testid={`moments-order-${o.id}`}>
                   {o.label}
                 </button>
               ))}
             </div>
           )}
-          {r.clips.length > 1 && order === 'video' && <p>O número é a colocação: o 1 é o mais interessante.</p>}
+          {r.by && (
+            <p data-testid="moments-by">
+              Escolhidos pelo {answeredByText(r.by)}
+            </p>
+          )}
         </div>
       )}
       <Whole r={r} />
       <div className="mm-clips" ref={list}>
-        {inOrder(r.clips, order).map(({ c, n }) => (
-          <Clip key={`${c.start}`} r={r} c={c} n={n} on={on === n - 1} />
+        {sorted.map(({ c, n, rank }) => (
+          <Clip key={`${c.start}`} r={r} c={c} n={n} rank={order === 'video' && sorted.length > 1 ? rank : null} on={on === c.start} />
         ))}
       </div>
     </div>
@@ -305,7 +313,7 @@ function Report({ r }: { r: MomentsReport }) {
 const W = 1000;
 const H = 110;
 
-function Heat({ r, on, onPick }: { r: MomentsReport; on: number | null; onPick: (i: number) => void }) {
+function Heat({ r, list, on, onPick }: { r: MomentsReport; list: ReturnType<typeof inOrder>; on: number | null; onPick: (start: number) => void }) {
   const [hover, setHover] = useState<number | null>(null);
   const heat = r.heat;
   const peaks = useMemo(() => (heat ? heatPeaks(heat, 5) : []), [heat]);
@@ -313,7 +321,7 @@ function Heat({ r, on, onPick }: { r: MomentsReport; on: number | null; onPick: 
   const y = (v: number) => H - v * (H - 6);
   const line = heat ? heat.map((p, i) => `${i ? 'L' : 'M'}${x((p.t + p.end) / 2).toFixed(1)} ${y(p.v).toFixed(1)}`).join('') : '';
   const point = hover !== null && heat ? heat.find((p) => hover >= p.t && hover < p.end) ?? heat[heat.length - 1] : null;
-  const inClip = hover === null ? -1 : r.clips.findIndex((c) => hover >= c.start && hover <= c.end);
+  const inClip = hover === null ? undefined : list.find(({ c }) => hover >= c.start && hover <= c.end);
   return (
     <div className="mm-heat" data-testid="moments-heat">
       <div className="mm-heat-head">
@@ -329,8 +337,8 @@ function Heat({ r, on, onPick }: { r: MomentsReport; on: number | null; onPick: 
           setHover(Math.min(r.duration - 0.01, Math.max(0, ((e.clientX - b.left) / b.width) * r.duration)));
         }}
         onPointerLeave={() => setHover(null)}
-        onClick={() => inClip >= 0 && onPick(inClip)}
-        style={{ height: heat ? H : 26, cursor: inClip >= 0 ? 'pointer' : 'default' }}
+        onClick={() => inClip && onPick(inClip.c.start)}
+        style={{ height: heat ? H : 26, cursor: inClip ? 'pointer' : 'default' }}
       >
         <svg viewBox={`0 0 ${W} ${heat ? H : 26}`} preserveAspectRatio="none" role="img" aria-label={heat ? `Partes mais revistas: ${peaks.map((p) => at(p.at)).join(', ') || 'nenhum pico claro'}` : 'Posição dos trechos no vídeo'}>
           {heat && (
@@ -340,9 +348,9 @@ function Heat({ r, on, onPick }: { r: MomentsReport; on: number | null; onPick: 
             </>
           )}
         </svg>
-        {r.clips.map((c, i) => (
-          <button key={c.start} className={`mm-band${on === i ? ' on' : ''}`} style={{ left: `${(c.start / r.duration) * 100}%`, width: `${((c.end - c.start) / r.duration) * 100}%` }} aria-label={`Trecho ${i + 1}, em ${at(c.start)}`} onClick={(e) => (e.stopPropagation(), onPick(i))} data-testid={`moments-band-${i}`}>
-            <b>{i + 1}</b>
+        {list.map(({ c, n }) => (
+          <button key={c.start} className={`mm-band${on === c.start ? ' on' : ''}`} style={{ left: `${(c.start / r.duration) * 100}%`, width: `${((c.end - c.start) / r.duration) * 100}%` }} aria-label={`Trecho ${n}, em ${at(c.start)}`} onClick={(e) => (e.stopPropagation(), onPick(c.start))} data-testid={`moments-band-${n - 1}`}>
+            <b>{n}</b>
           </button>
         ))}
         {hover !== null && (
@@ -351,7 +359,7 @@ function Heat({ r, on, onPick }: { r: MomentsReport; on: number | null; onPick: 
             <div className={`mm-tip${hover > r.duration * 0.75 ? ' left' : ''}`} style={{ left: `${(hover / r.duration) * 100}%` }}>
               <b>{at(hover)}</b>
               {point && <span>{Math.round(point.v * 100)}% da parte mais revista</span>}
-              {inClip >= 0 && <span>Trecho {inClip + 1}</span>}
+              {inClip && <span>Trecho {inClip.n}</span>}
             </div>
           </>
         )}
@@ -405,7 +413,7 @@ const REASON_ICON = { heat: '▲', cited: '◷', linked: '❝' };
 
 const going = (d: DlItem | null) => !!d && (d.adding || ['queued', 'starting', 'downloading', 'processing'].includes(d.status));
 
-function Clip({ r, c, n, on }: { r: MomentsReport; c: MomentClip; n: number; on: boolean }) {
+function Clip({ r, c, n, rank, on }: { r: MomentsReport; c: MomentClip; n: number; /** A colocação, quando o número é o da ordem do vídeo. */ rank: number | null; on: boolean }) {
   useDownloads();
   useSession();
   const [all, setAll] = useState(false);
@@ -420,13 +428,14 @@ function Clip({ r, c, n, on }: { r: MomentsReport; c: MomentClip; n: number; on:
   const [asking, setAsking] = useState(false);
   const failed = it && !here && (it.status === 'error' || it.addNote);
   return (
-    <article className={`mm-clip${on ? ' on' : ''}`} data-testid={`moments-clip-${n - 1}`}>
+    <article className={`mm-clip${on ? ' on' : ''}`} data-start={c.start} data-testid={`moments-clip-${n - 1}`}>
       <div className="mm-clip-head">
         <b className="mm-n">{n}</b>
         <div>
           <h4>{c.title}</h4>
           <p>
             {at(c.start)} a {at(c.end)} · {lengthOf(c)}
+            {rank !== null && ` · ${rank === 1 ? 'o' : `${rank}º`} mais interessante`}
           </p>
         </div>
         <button className="btn small" onClick={() => watch(r, c.start)} title="Abre o YouTube neste minuto">

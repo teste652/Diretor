@@ -15329,6 +15329,8 @@ await app.close();
   const semTema = await pageK.getByTestId('cover-titles').isDisabled();
   await pageK.getByTestId('cover-theme').fill('vou comprar todos os salgados de uma padaria e ver quanto custa');
   await pageK.getByTestId('cover-theme').press('Enter');
+  await pageK.getByTestId('capa-model').selectOption('haiku');
+  await pageK.getByTestId('capa-effort').selectOption('low');
   await foto('1-tema');
   await pageK.getByTestId('cover-titles').click();
   await pageK.getByTestId('cover-title-4').waitFor({ timeout: 20_000 });
@@ -15336,6 +15338,8 @@ await app.close();
   await pageK.getByTestId('cover-title-0').click();
   const t = await capa();
   check('tema vira 5 títulos (com a base e a curiosidade), e a thumb só começa com o título escolhido', semTema && semTitulo && t.titles?.length === 5 && !!t.titles[0].base && t.title === t.titles[0].text, JSON.stringify(t.title));
+  const quemK = await pageK.getByTestId('cover-by').innerText();
+  check('Título e thumb: tem o próprio modelo e raciocínio e diz quem escreveu', /Haiku 5\.5 · raciocínio Rápido/.test(quemK), quemK);
   await foto('2-titulos');
 
   await pageK.getByTestId('cover-ideas').click();
@@ -15497,6 +15501,13 @@ await app.close();
   await pageY.evaluate((dest) => window.__diretor.downloadsActions.updateSettings({ dest }), pasta);
   await pageY.keyboard.press('Shift+Digit8');
   await pageY.getByTestId('moments-link').waitFor({ timeout: 10_000 });
+  // O modelo e o raciocínio desta tela, separados dos do chat. O Fable pergunta antes.
+  await pageY.getByTestId('momentos-model').selectOption('fable');
+  await pageY.getByTestId('momentos-credits').waitFor({ timeout: 5000 });
+  await foto('1-creditos');
+  const esperou = await pageY.getByTestId('momentos-model').inputValue();
+  await pageY.getByTestId('momentos-model').selectOption('sonnet');
+  await pageY.getByTestId('momentos-effort').selectOption('high');
   await foto('1-vazia');
   await pageY.getByTestId('moments-link').fill('https://vimeo.com/123');
   await pageY.getByTestId('moments-go').click();
@@ -15519,17 +15530,32 @@ await app.close();
   );
   check('Melhores momentos: os prints de cada trecho e o enquadramento que a IA viu neles', a?.prints.length >= 2 && /rosto/.test(a.frame) && a.edit.length === 3, JSON.stringify([a?.prints.length, a?.frame]));
   const pedidos = readFileSync(join(pasta, 'ia.jsonl'), 'utf8').trim().split('\n').map((l) => JSON.parse(l));
+  const comModelo = pedidos.every((p) => p.args[p.args.indexOf('--model') + 1] === 'sonnet' && p.args[p.args.indexOf('--effort') + 1] === 'high');
+  const quem = await pageY.getByTestId('moments-by').innerText();
+  const doChat = await pageY.getByTestId('ai-model-btn').innerText();
+  check('Melhores momentos: usa o modelo e o raciocínio escolhidos na tela, diz quem escolheu, não mexe nos do chat, e o Fable pergunta antes', comModelo && /Sonnet 5\.5 · raciocínio Profundo/.test(quem) && /Normal/.test(doChat) && esperou === 'default', JSON.stringify({ quem, doChat, esperou }));
   const nomes = readFileSync(join(pasta, 'perfil', 'momentos', 'simulado001.json'), 'utf8') + JSON.stringify(pedidos);
   check('Melhores momentos: a IA responde sem o conector, recebe a folha dos prints, e o nome de quem comentou não é guardado nem mandado', pedidos.length === 2 && pedidos[1].images === 1 && !/Fulana/.test(nomes), JSON.stringify(pedidos.map((p) => p.images)));
-  const ordem = () => pageY.evaluate(() => [...document.querySelectorAll('.mm-clip .mm-n')].map((e) => e.textContent).join(' '));
+  /** Os números e os títulos dos cartões, e os números do gráfico da esquerda para a direita. */
+  const ordem = () =>
+    pageY.evaluate(() => ({
+      cartoes: [...document.querySelectorAll('.mm-clip')].map((e) => `${e.querySelector('.mm-n').textContent} ${e.querySelector('h4').textContent}`).join(' | '),
+      grafico: [...document.querySelectorAll('.mm-band')].sort((x, y) => x.getBoundingClientRect().left - y.getBoundingClientRect().left).map((e) => e.textContent).join(' '),
+    }));
   const antes = await ordem();
   await pageY.getByTestId('moments-order-video').click();
   const noVideo = await ordem();
   await foto('3-ordem-do-video');
   await pageY.getByTestId('moments-band-1').click();
-  const aceso = await pageY.locator('.mm-clip.on .mm-n').textContent();
+  const aceso = await pageY.locator('.mm-clip.on').innerText();
+  const paraIa = await pageY.evaluate(() => window.__diretor.moments.get().order);
   await pageY.getByTestId('moments-order-melhor').click();
-  check('Melhores momentos: do mais interessante para o menos ou na ordem do vídeo, com o número da colocação nas duas', antes === '1 2 3' && noVideo === '3 1 2' && aceso === '2' && (await ordem()) === '1 2 3', JSON.stringify({ antes, noVideo, aceso }));
+  const depois = await ordem();
+  check(
+    'Melhores momentos: na ordem do vídeo os números vão de 1 em diante no gráfico e nos cartões (que dizem a colocação); nos mais interessantes, seguem a colocação',
+    antes.grafico === '3 1 2' && noVideo.grafico === '1 2 3' && noVideo.cartoes === '1 A abertura do episódio | 2 Perdi tudo em um dia | 3 O que o primeiro cliente compra' && /^2\s+Perdi tudo[\s\S]*o mais interessante/.test(aceso) && paraIa === 'video' && JSON.stringify(depois) === JSON.stringify(antes),
+    JSON.stringify({ antes, noVideo, aceso: aceso.slice(0, 80) }),
+  );
   await pageY.getByTestId('moments-band-1').click();
   await pageY.waitForTimeout(700);
   await foto('4-trecho-2');
@@ -15544,7 +15570,11 @@ await app.close();
   const pronto = await toolY('find_moments', { url: 'https://www.youtube.com/watch?v=simulado001' });
   const lidos = readFileSync(logY, 'utf8').split('\n').filter((l) => l.includes('--write-comments')).length;
   check('Claude de fora: pedir de novo o vídeo já pronto não lê tudo outra vez', pronto.state === 'ready' && lidos === 1, String(lidos));
-  let trazido = await toolY('bring_moment', { n: 1 });
+  await pageY.getByTestId('moments-order-video').click();
+  const naOrdem = await toolY('get_moments');
+  await pageY.getByTestId('moments-order-melhor').click();
+  check('Claude de fora: os números dos trechos são os que estão na tela', naOrdem.clips.map((c) => `${c.n}${c.rank}`).join() === '13,21,32' && visto.clips[0].title === 'Perdi tudo em um dia', JSON.stringify(naOrdem.clips?.map((c) => [c.n, c.rank, c.title])));
+  let trazido = await toolY('bring_moment', { n: 2, start: r.clips[0].start });
   for (let i = 0; i < 5 && trazido.state === 'pending'; i++) trazido = await toolY('bring_moment', { n: 1 });
   const noProjeto = await pageY.evaluate(() => {
     const p = window.__diretor.session.project;

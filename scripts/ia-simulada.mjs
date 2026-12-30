@@ -36,6 +36,9 @@ let input = '';
 process.stdin.setEncoding('utf8');
 for await (const chunk of process.stdin) input += chunk;
 
+// Como o Claude Code de verdade: o apelido do --model vira o nome completo do modelo, informado no início e em cada resposta.
+const MODELOS = { default: 'claude-opus-5-5', opus: 'claude-opus-5-5', fable: 'claude-fable-5-2', sonnet: 'claude-sonnet-5-5', haiku: 'claude-haiku-5-5' };
+
 // Tela Título e thumb: uma pergunta só, sem o conector do Diretor. Títulos e ideias saem em JSON (com uma frase em volta,
 // como a IA de verdade às vezes faz); "$imagegen" grava a imagem onde o Codex grava, sem dizer o caminho.
 if (codex ? !argv.some((a) => a.startsWith('mcp_servers.')) : !valueOf('--mcp-config')) {
@@ -44,7 +47,7 @@ if (codex ? !argv.some((a) => a.startsWith('mcp_servers.')) : !valueOf('--mcp-co
   const anexos = codex ? argv.filter((_, i) => argv[i - 1] === '-i').length : JSON.parse(input.trim().split('\n')[0]).message.content.filter((c) => c.type === 'image').length;
   if (process.env.DIRETOR_IA_LOG) appendFileSync(process.env.DIRETOR_IA_LOG, JSON.stringify({ codex, capa: true, text: ask, images: anexos, args: argv }) + '\n');
   if (codex) out({ type: 'thread.started', thread_id: session });
-  else out({ type: 'system', subtype: 'init', session_id: session, tools: [], mcp_servers: [] });
+  else out({ type: 'system', subtype: 'init', session_id: session, model: MODELOS[valueOf('--model') ?? 'default'], tools: [], mcp_servers: [] });
   const end = (t, error) => {
     if (codex) {
       if (t) out({ type: 'item.completed', item: { id: randomUUID(), type: 'agent_message', text: t } });
@@ -131,8 +134,6 @@ const contextMatch = text.match(/^\[Contexto do chat do Diretor[\s\S]*?\[Fim do 
 const context = contextMatch ? contextMatch[0] : null;
 if (contextMatch) text = text.slice(contextMatch[0].length);
 const session = resume ?? `sim-${randomUUID()}`;
-// Como o Claude Code de verdade: o apelido do --model vira o nome completo do modelo, informado no início e em cada resposta.
-const MODELOS = { default: 'claude-opus-5-5', opus: 'claude-opus-5-5', fable: 'claude-fable-5-2', sonnet: 'claude-sonnet-5-5', haiku: 'claude-haiku-5-5' };
 const model = codex ? undefined : (MODELOS[valueOf('--model') ?? 'default'] ?? valueOf('--model'));
 if (process.env.DIRETOR_IA_LOG) appendFileSync(process.env.DIRETOR_IA_LOG, JSON.stringify({ codex, text, context, images, resume, args: argv, server }) + '\n');
 

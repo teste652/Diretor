@@ -337,6 +337,13 @@ export const chat = {
     convo.desktopSeenAt = Math.max(t, convo.desktopSeenAt ?? 0);
     save();
   },
+  /** Outra tela perguntou no "Padrão" e o programa disse qual modelo ele é. */
+  defaultSeen(kind: AiKind, id: string): void {
+    if (state.defaultIs[kind] === id) return;
+    state.defaultIs[kind] = id;
+    savePrefs();
+    changed();
+  },
   /** Troca o modelo ou o raciocínio. Vale a partir da próxima mensagem (a que está em andamento continua como começou). */
   setPref(kind: AiKind, patch: Partial<ModelPref>): void {
     state.prefs[kind] = cleanPref(kind, { ...state.prefs[kind], ...patch }, kind === 'codex' ? codexOptions(state.codexModels) : undefined);

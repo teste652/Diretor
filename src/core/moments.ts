@@ -2,6 +2,7 @@
 // gráfico dos momentos mais revistos, a fala com o tempo de cada palavra e os comentários), monta o pedido para a IA
 // escolher os trechos e confere a resposta. O que é medido (gráfico, minuto citado) é calculado aqui, nunca pela IA:
 // a tela mostra de onde veio cada motivo.
+import { type AnsweredBy, answeredByText } from '../shared/aiModels';
 import { clockText } from './download';
 
 /** Um ponto do gráfico "mais revistos" do YouTube: v vai de 0 a 1, onde 1 é a parte mais revista do vídeo. */
@@ -73,6 +74,8 @@ export type MomentsReport = {
   commentCount: number | null;
   clips: MomentClip[];
   audience: Audience | null;
+  /** O modelo que escolheu os trechos (análises antigas não dizem). */
+  by?: AnsweredBy;
   /** O tamanho pedido e o que a pessoa procurava. */
   maxLength: number;
   wish: string;
@@ -504,11 +507,15 @@ export function parseMoments(reply: string, o: PromptInput): MomentsAnswer | nul
   return { clips, audience: audience && (audience.liked.length || audience.who.length || audience.wants.length) ? audience : null };
 }
 
-/** A ordem da lista na tela. O número do trecho é sempre a colocação dele: a IA responde do melhor para o pior. */
+/**
+ * A ordem dos trechos. `n` é o número que a pessoa vê (no gráfico, no cartão, na etiqueta e no que ela diz à IA) e segue a
+ * ordem escolhida; `rank` é a colocação: a IA responde do melhor para o pior.
+ */
 export type ClipOrder = 'melhor' | 'video';
-export function inOrder(clips: MomentClip[], order: ClipOrder): { c: MomentClip; n: number }[] {
-  const list = clips.map((c, i) => ({ c, n: i + 1 }));
-  return order === 'video' ? list.sort((a, b) => a.c.start - b.c.start) : list;
+export function inOrder(clips: MomentClip[], order: ClipOrder): { c: MomentClip; n: number; rank: number }[] {
+  const list = clips.map((c, i) => ({ c, rank: i + 1 }));
+  if (order === 'video') list.sort((a, b) => a.c.start - b.c.start);
+  return list.map((x, i) => ({ ...x, n: i + 1 }));
 }
 
 // ---------- os prints ----------
@@ -575,16 +582,19 @@ export function editRequest(r: Pick<MomentsReport, 'title' | 'url'>, c: MomentCl
 }
 
 /** O que a IA de fora recebe de uma análise. */
-export function reportForAi(r: MomentsReport): Record<string, unknown> {
+export function reportForAi(r: MomentsReport, order: ClipOrder = 'melhor'): Record<string, unknown> {
   return {
     video: { url: r.url, title: r.title, channel: r.channel, duration: Math.round(r.duration), ...r.stats },
     ...(r.heat ? { peaks: heatPeaks(r.heat).map((p) => ({ start: Math.round(p.start), end: Math.round(p.end), value: pct(p.v) })) } : { peaks: null, peaksNote: 'O YouTube não mostra o gráfico de mais revistos deste vídeo.' }),
     commentsRead: r.commentCount,
     speechFrom: r.speech,
+    ...(r.by ? { chosenBy: answeredByText(r.by) } : {}),
     maxLength: r.maxLength,
     ...(r.wish ? { wish: r.wish } : {}),
-    clips: r.clips.map((c, i) => ({
-      n: i + 1,
+    numbering: order === 'video' ? 'n segue a ordem do vídeo, como na tela agora; rank é a colocação (1 = o mais interessante).' : 'n é a colocação (1 = o mais interessante), como na tela agora.',
+    clips: inOrder(r.clips, order).map(({ c, n, rank }) => ({
+      n,
+      ...(order === 'video' ? { rank } : {}),
       start: c.start,
       end: c.end,
       at: `${clockText(c.start)} a ${clockText(c.end)}`,

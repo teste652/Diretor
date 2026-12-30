@@ -162,7 +162,7 @@ const api = {
     return () => ipcRenderer.removeListener('ai:event', h);
   },
   // Título e thumb: uma pergunta só à IA, a imagem pelo Codex, o recorte da pessoa e os arquivos (Documentos/Diretor/Thumbs).
-  coverAsk: (o: { id: string; kind: AiKind; instructions: string; text: string; reference?: string; jpeg?: Uint8Array; long?: boolean }): Promise<CoverResult<{ text: string }>> => ipcRenderer.invoke('cover:ask', o),
+  coverAsk: (o: { id: string; kind: AiKind; instructions: string; text: string; reference?: string; jpeg?: Uint8Array; long?: boolean; model?: string; effort?: Effort }): Promise<CoverResult<{ text: string; model: string | null }>> => ipcRenderer.invoke('cover:ask', o),
   coverImage: (o: { id: string; prompt: string; name: string }): Promise<CoverResult<{ path: string }>> => ipcRenderer.invoke('cover:image', o),
   coverCutout: (path: string): Promise<CoverResult<{ path: string }>> => ipcRenderer.invoke('cover:cutout', path),
   coverStop: (id: string): Promise<void> => ipcRenderer.invoke('cover:stop', id),
