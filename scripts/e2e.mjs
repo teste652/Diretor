@@ -11392,6 +11392,23 @@ dropIfOk(pedacos, pedOk);
       return { ...p.settings, scale: p.clips.find((c) => c.kind === 'video').props.scale?.value ?? 1, legY: p.clips.find((c) => c.id === 'fmt_leg').props.y?.value ?? 0 };
     });
     check('Ctrl+Z volta o formato e o enquadramento de antes', back.width === 1280 && back.height === 720 && back.scale === 1 && back.legY === 0, JSON.stringify(back));
+    // 4:3: o projeto troca para 1440×1080 e o vídeo cobre o quadro.
+    await page.click('[data-testid=format-btn]');
+    await page.waitForSelector('[data-testid=format-pick-4x3]');
+    await page.click('[data-testid=format-pick-4x3]');
+    await page.waitForSelector('[data-testid=format-apply]');
+    await shot('formato-3-escolher-4x3');
+    await page.click('[data-testid=format-apply]');
+    await page.waitForFunction(() => window.__diretor.session.project.settings.width === 1440, null, { timeout: 10_000 });
+    const classic = await ev(() => {
+      const p = window.__diretor.session.project;
+      return { ...p.settings, scale: p.clips.find((c) => c.kind === 'video').props.scale?.value ?? 1, btn: document.querySelector('[data-testid=format-btn]').innerText };
+    });
+    await shot('formato-4-depois-4x3');
+    check('Trocar para 4:3: o projeto fica em 1440×1080 e o vídeo deitado cobre o quadro', classic.width === 1440 && classic.height === 1080 && Math.abs(classic.scale - 4 / 3) < 0.01 && /4:3/.test(classic.btn), JSON.stringify(classic));
+    await ev(() => document.activeElement?.blur());
+    await page.keyboard.press('Control+z');
+    await page.waitForFunction(() => window.__diretor.session.project.settings.width === 1280, null, { timeout: 10_000 });
     // Cópia em 1:1: este projeto fica como está e a cópia abre; as duas ficam na tela Projetos.
     const orig = await ev(() => ({ path: window.__diretor.session.filePath, name: window.__diretor.session.project.name }));
     await page.click('[data-testid=format-btn]');

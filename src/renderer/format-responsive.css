@@ -1,7 +1,7 @@
 /* O seletor da prévia cabe dentro do quadro. O modal fica acima do editor e
  * mantém o botão de fechar à vista enquanto os cartões rolam. */
 .fmt-modal {
-  width: min(640px, calc(100vw - 24px));
+  width: min(740px, calc(100vw - 24px));
   max-height: calc(100vh - var(--titlebar) - 16px);
   padding: 0;
   overflow: hidden;
@@ -72,13 +72,13 @@
 .fmt-pop .fmt-box { width: 30px; height: 30px; }
 .fmt-pick-btn .fmt-box i { border-width: 1.5px; border-radius: 2px; }
 .fmt-pop {
-  position: absolute; top: calc(100% + 6px); left: 0; z-index: 60; width: 380px; max-width: calc(100vw - 24px);
+  position: absolute; top: calc(100% + 6px); left: 0; z-index: 60; width: 440px; max-width: calc(100vw - 24px);
   display: flex; flex-direction: column; gap: 10px; padding: 12px;
   border-radius: 14px; border: 1px solid var(--line); background: var(--panel); box-shadow: 0 10px 30px rgba(0, 0, 0, 0.45);
   -webkit-app-region: no-drag;
 }
 .fmt-pop-title { font-size: 13.5px; }
-.fmt-pop-grid { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 6px; }
+.fmt-pop-grid { display: grid; grid-template-columns: repeat(5, minmax(0, 1fr)); gap: 6px; }
 .fmt-pop .fmt-card { gap: 2px; padding: 8px 4px 6px; }
 .fmt-pop .fmt-card strong { font-size: 12px; }
 .fmt-pop .fmt-card .hint { font-size: 11px; }
