@@ -6,7 +6,7 @@
 // Tudo o que recebeu vai para DIRETOR_IA_LOG (uma linha JSON por mensagem).
 import { Client } from '@modelcontextprotocol/sdk/client/index.js';
 import { StdioClientTransport } from '@modelcontextprotocol/sdk/client/stdio.js';
-import { appendFileSync, copyFileSync, mkdirSync, readFileSync } from 'node:fs';
+import { appendFileSync, copyFileSync, existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { randomUUID } from 'node:crypto';
 
@@ -66,6 +66,28 @@ if (codex ? !argv.some((a) => a.startsWith('mcp_servers.')) : !valueOf('--mcp-co
     mkdirSync(dir, { recursive: true });
     copyFileSync(from, join(dir, 'exec-1.png'));
     end('pronto');
+  }
+  // Estilos: descreve o vídeo medido, com uma cor lida "no olho" (perto da medida) e uma fonte que não existe na lista.
+  if (/Vídeo analisado: /.test(ask)) {
+    if (process.env.DIRETOR_IA_ESTILO_FALHA && !existsSync(process.env.DIRETOR_IA_ESTILO_FALHA)) (writeFileSync(process.env.DIRETOR_IA_ESTILO_FALHA, '1'), end('Não consegui responder agora.'));
+    const p = (summary, ...points) => ({ summary, points });
+    end(
+      'Aqui está:\n```json\n' +
+        JSON.stringify({
+          name: 'Blocos grandes e limpos',
+          summary: 'Fundo de uma cor só, um bloco branco grande por vez e um detalhe amarelo que chama o olho.',
+          design: p('Um elemento por vez, com muito espaço vazio em volta.', 'Bloco branco no centro, com cerca de 65% da largura do quadro', 'Um detalhe pequeno amarelo logo abaixo do bloco', 'Sem sombra, sem contorno e com os cantos retos', 'Margens largas: nada chega perto das bordas'),
+          cor: p('Fundo escuro na primeira parte e laranja forte na segunda.', 'O branco fica só no elemento principal', 'O amarelo aparece em um detalhe pequeno de cada vez'),
+          textos: p('Letra grossa e grande, uma ideia por tela.', 'Título no meio, com até 3 palavras'),
+          animacoes: p('Tudo entra de baixo, rápido, e para no lugar.', 'O bloco sobe de fora do quadro e desacelera no fim', 'O detalhe amarelo só aparece depois que o bloco parou'),
+          cortes: p('Um corte seco, com troca da cor do fundo.', 'O corte vem logo depois de a última animação terminar'),
+          musica: p('Som contínuo, sem batida marcada.'),
+          estrutura: p('Um gancho visual e uma virada de cor no meio.', 'No gancho o quadro começa vazio e o bloco entra: provavelmente ajuda porque a pessoa espera o que vem', 'Na metade o fundo muda de cor e renova a atenção'),
+          colors: [{ hex: '#111b3d', role: 'fundo da primeira parte' }, { hex: '#fe6b3c', role: 'fundo da segunda parte' }, { hex: '#ffffff', role: 'bloco principal' }, { hex: '#ffd428', role: 'detalhe' }],
+          fonts: [{ role: 'título', looks: 'sem serifa, muito grossa', use: 'Anton' }, { role: 'texto de apoio', looks: 'sem serifa, fina', use: 'Fonte Que Não Existe' }],
+        }) +
+        '\n```',
+    );
   }
   // Melhores momentos: escolhe pela fala do yt-dlp de mentira (com o tempo errado por uns segundos, como a IA de verdade);
   // na segunda pergunta, diz o que viu na folha de prints.

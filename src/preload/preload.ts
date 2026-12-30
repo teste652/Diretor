@@ -1,5 +1,7 @@
 import { contextBridge, ipcRenderer, webUtils } from 'electron';
 import type { CoverResult } from '../main/cover';
+import type { StylePiece, StyleTimes } from '../main/styles';
+import type { StyleEntry, VideoStyle } from '../core/videoStyle';
 import type { MomentsEntry, MomentsFail, MomentsRead } from '../main/moments';
 import type { MomentComment, MomentsSaved, Word } from '../core/moments';
 import type { SeparateEvent, SeparateReply } from '../main/separate';
@@ -162,7 +164,7 @@ const api = {
     return () => ipcRenderer.removeListener('ai:event', h);
   },
   // Título e thumb: uma pergunta só à IA, a imagem pelo Codex, o recorte da pessoa e os arquivos (Documentos/Diretor/Thumbs).
-  coverAsk: (o: { id: string; kind: AiKind; instructions: string; text: string; reference?: string; jpeg?: Uint8Array; long?: boolean; model?: string; effort?: Effort }): Promise<CoverResult<{ text: string; model: string | null }>> => ipcRenderer.invoke('cover:ask', o),
+  coverAsk: (o: { id: string; kind: AiKind; instructions: string; text: string; reference?: string; jpeg?: Uint8Array; jpegs?: Uint8Array[]; long?: boolean; model?: string; effort?: Effort }): Promise<CoverResult<{ text: string; model: string | null }>> => ipcRenderer.invoke('cover:ask', o),
   coverImage: (o: { id: string; prompt: string; name: string }): Promise<CoverResult<{ path: string }>> => ipcRenderer.invoke('cover:image', o),
   coverCutout: (path: string): Promise<CoverResult<{ path: string }>> => ipcRenderer.invoke('cover:cutout', path),
   coverStop: (id: string): Promise<void> => ipcRenderer.invoke('cover:stop', id),
@@ -180,6 +182,18 @@ const api = {
   momentsLoad: (id: string): Promise<MomentsSaved | null> => ipcRenderer.invoke('moments:load', id),
   momentsList: (): Promise<MomentsEntry[]> => ipcRenderer.invoke('moments:list'),
   momentsDelete: (id: string): Promise<void> => ipcRenderer.invoke('moments:delete', id),
+
+  // ---------- Estilos (src/main/styles.ts) ----------
+  /** Uma pasta temporária para o vídeo baixado só para analisar; stylesDrop apaga. */
+  stylesTemp: (): Promise<string> => ipcRenderer.invoke('styles:temp'),
+  stylesDrop: (dir: string): Promise<void> => ipcRenderer.invoke('styles:drop', dir),
+  stylesStills: (p: StylePiece, times: number[], side: number): Promise<(Uint8Array | null)[]> => ipcRenderer.invoke('styles:stills', p, times, side),
+  stylesStrip: (p: StylePiece, from: number, span: number, count: number, side: number): Promise<Uint8Array | null> => ipcRenderer.invoke('styles:strip', p, from, span, count, side),
+  stylesMeasure: (p: StylePiece, hasAudio: boolean, soft: number[]): Promise<StyleTimes | { error: string }> => ipcRenderer.invoke('styles:measure', p, hasAudio, soft),
+  stylesList: (): Promise<StyleEntry[]> => ipcRenderer.invoke('styles:list'),
+  stylesLoad: (id: string): Promise<VideoStyle | null> => ipcRenderer.invoke('styles:load', id),
+  stylesSave: (s: VideoStyle): Promise<{ ok: true } | { error: string }> => ipcRenderer.invoke('styles:save', s),
+  stylesDelete: (id: string): Promise<{ ok: true } | { error: string }> => ipcRenderer.invoke('styles:delete', id),
   /** Baixa a thumb de um vídeo do YouTube pelo link. */
   coverFromLink: (link: string): Promise<CoverResult<{ path: string }>> => ipcRenderer.invoke('cover:fromLink', link),
   // ---------- Separar do fundo (src/main/separate.ts) ----------
@@ -193,7 +207,7 @@ const api = {
   },
   voiceDictate: (): Promise<{ ok?: boolean; error?: string }> => ipcRenderer.invoke('voice:dictate'),
   // Voz dentro do Diretor (Parakeet no whisper.cpp, local): configuração, descarga do modelo (uma vez) e andamento.
-  voiceConfig: (): Promise<{ model: string; simulated: string | null }> => ipcRenderer.invoke('voice:config'),
+  voiceConfig: (): Promise<{ model: string; simulated: string | null; /** O modelo já está no computador. */ ready: boolean }> => ipcRenderer.invoke('voice:config'),
   voiceEnsureModel: (): Promise<{ ok: true } | { ok: false; error: string }> => ipcRenderer.invoke('voice:ensure'),
   /** Confere o motor de voz e deixa o modelo na memória do sistema: pronto antes de a pessoa parar de falar. */
   voiceStart: (): Promise<{ ok: true; device: string } | { ok: false; error: string }> => ipcRenderer.invoke('voice:start'),

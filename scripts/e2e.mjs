@@ -15716,6 +15716,208 @@ await app.close();
   writeFileSync(join(out, 'resultado.json'), JSON.stringify(results, null, 2));
 }
 
+// ---------- Estilos (Mídia): analisar um vídeo pelo link e pela Mídia, editar, juntar, usar no chat, excluir e o Claude de fora ----------
+{
+  const pasta = join(out, 'estilos');
+  mkdirSync(pasta, { recursive: true });
+  const curto = join(pasta, 'curto.mp4');
+  // Vertical, 8 s: um bloco branco sobe em 0,4 s, um detalhe amarelo aparece, e no meio o fundo muda de cor.
+  const cena = (cor, sai) =>
+    ['-f', 'lavfi', '-i', `color=${cor}:size=360x640:rate=30:duration=4`, '-f', 'lavfi', '-i', 'color=white:size=236x150:rate=30:duration=4', '-f', 'lavfi', '-i', 'color=0xffd628:size=90x40:rate=30:duration=4', '-filter_complex', `[0][1]overlay=x=62:y='if(lt(t,1),640,max(220,640-(t-1)*1050))'[a];[a][2]overlay=x=135:y=410:enable='gte(t,2.4)',format=yuv420p`, '-c:v', 'libx264', '-preset', 'ultrafast', '-y', '-loglevel', 'error', sai];
+  execFileSync(FFMPEG, cena('0x101a3a', join(pasta, 'a.mp4')));
+  execFileSync(FFMPEG, cena('0xff6a3d', join(pasta, 'b.mp4')));
+  writeFileSync(join(pasta, 'lista.txt'), "file 'a.mp4'\nfile 'b.mp4'\n");
+  execFileSync(FFMPEG, ['-y', '-loglevel', 'error', '-f', 'concat', '-i', join(pasta, 'lista.txt'), '-f', 'lavfi', '-i', 'sine=frequency=220:duration=8', '-c:v', 'copy', '-c:a', 'aac', '-shortest', curto]);
+  const meu = join(pasta, 'meu vídeo.mp4');
+  copyFileSync(process.env.DIRETOR_TESTE_CURTO ?? curto, meu);
+  const ponteS = join(pasta, 'ponte.json');
+  const logS = join(pasta, 'ia.jsonl');
+  const temp = join(pasta, 'temp');
+  mkdirSync(temp);
+  const appS = await _electron.launch({
+    executablePath: installed ?? electronPath,
+    args: [...(installed ? [] : ['dist/main/main.cjs']), ...(process.platform === 'linux' ? ['--no-sandbox'] : []), '--disable-gpu', '--enable-unsafe-swiftshader', ...(process.env.DIRETOR_TESTE_FOTOS ? ['--force-device-scale-factor=2'] : [])],
+    env: { ...appEnv, DIRETOR_BRIDGE_FILE: ponteS, DIRETOR_USER_DATA: join(pasta, 'perfil'), DIRETOR_PROJECTS_DIR: join(pasta, 'projetos'), DIRETOR_IA_LOG: logS, DIRETOR_IA_ESTILO_FALHA: join(pasta, 'ja-falhou'), DIRETOR_YTDLP: resolve('scripts', 'ytdlp-simulado.mjs'), DIRETOR_YTDLP_LOG: join(pasta, 'ytdlp.jsonl'), DIRETOR_TESTE_ARQUIVO: meu, DIRETOR_TESTE_CURTO: meu, DIRETOR_TESTE_VIDEO: 'http://127.0.0.1:9/v.mp4', TMPDIR: temp, TEMP: temp, TMP: temp },
+  });
+  const pageS = await appS.firstWindow();
+  await appS.evaluate(({ BrowserWindow }) => BrowserWindow.getAllWindows()[0].setContentSize(1536, 820));
+  await pageS.waitForFunction(() => !!window.__diretor);
+  const T = (id) => pageS.getByTestId(id);
+  const foto = (n) => pageS.screenshot({ path: join(out, `estilos-${n}.png`) });
+  const st = () => pageS.evaluate(() => window.__diretor.styles.get());
+  const pronto = () => pageS.waitForFunction(() => !window.__diretor.styles.get().busy, null, { timeout: 90_000 });
+  const pedidos = () => readFileSync(logS, 'utf8').trim().split('\n').map((l) => JSON.parse(l));
+  /** O próximo pedido do chat chegou à IA de mentira e ela terminou. */
+  const doChat = () => pedidos().filter((p) => !p.capa);
+  const chegou = async (n) => {
+    await untilMs(async () => doChat().length > n, 60_000);
+    await pageS.waitForFunction(() => document.querySelector('[data-testid=chat-panel]').dataset.ai === 'ready', null, { timeout: 60_000 });
+    return doChat().at(-1);
+  };
+  const sobras = () => readdirSync(temp).filter((f) => f.startsWith('diretor-estilo-'));
+  await T('projects-new').click();
+  await T('new-project').getByTestId('format-9x16').click();
+  await pageS.waitForFunction(() => window.__diretor.projects.isOpen());
+  await pageS.evaluate((p) => window.__diretor.importPaths([p], { timeline: 'never' }), meu);
+  await T('media-styles').click();
+  await T('styles-link').waitFor({ timeout: 10_000 });
+  await foto('1-novo');
+  await T('styles-link').fill('isto não é um link');
+  await T('styles-go').click();
+  await T('styles-error').waitFor({ timeout: 5000 });
+  const recusa = (await st()).error.message;
+
+  // Vídeo longo: pergunta o pedaço, e não aceita mais de 3 minutos.
+  await T('styles-link').fill('https://exemplo.com/longo');
+  await T('styles-go').click();
+  await T('styles-piece').waitFor({ timeout: 10_000 });
+  await T('styles-to').fill('0:09:00');
+  await T('styles-piece-go').click();
+  const limite = await T('styles-piece-error').textContent();
+  await foto('2-pedaco');
+  check('Estilos: recusa o que não é link, e o vídeo longo pede um pedaço de até 3 minutos', /link/.test(recusa) && /até 3 minutos/.test(limite ?? ''), JSON.stringify({ recusa, limite }));
+  await pageS.getByRole('button', { name: 'Voltar', exact: true }).click();
+
+  // Pelo link: a IA falha na primeira vez, e o Tentar de novo não baixa outra vez.
+  await T('styles-link').fill('https://exemplo.com/curto');
+  await T('styles-go').click();
+  await T('styles-busy').waitFor({ timeout: 10_000 });
+  await foto('3-analisando');
+  await pronto();
+  const falhou = (await st()).error;
+  await foto('4-falhou');
+  await T('styles-again').click();
+  await pronto();
+  const s = (await st()).current;
+  await T('styles-detail').waitFor({ timeout: 5000 });
+  await foto('5-estilo');
+  const baixou = readFileSync(join(pasta, 'ytdlp.jsonl'), 'utf8').trim().split('\n').filter((l) => l.includes('--print-to-file')).length;
+  check('Estilos: a IA falhou, o Tentar de novo usa o que já foi lido (baixou uma vez só), e o vídeo baixado foi apagado', falhou?.again === true && baixou === 1 && sobras().length === 0, JSON.stringify({ falhou, baixou, sobras: sobras() }));
+  const medido = s?.measure;
+  check(
+    'Estilos: mede a cena, as entradas com a duração, e acerta as cores ditas pela IA pelas do vídeo',
+    s?.name === 'Blocos grandes e limpos' && medido.shots === 2 && medido.events.count >= 3 && medido.events.count <= 6 && medido.events.longest < 0.8 && ['#101a3a', '#ff6a3d', '#ffd628'].every((c) => s.colors.some((x) => [1, 3, 5].every((k) => Math.abs(parseInt(c.slice(k, k + 2), 16) - parseInt(x.hex.slice(k, k + 2), 16)) <= 6))),
+    JSON.stringify({ medido, colors: s?.colors, fonts: s?.fonts }),
+  );
+  const foi = pedidos().filter((p) => /Vídeo analisado/.test(p.text));
+  const arquivos = readdirSync(join(pasta, 'perfil', 'estilos'));
+  const peso = arquivos.reduce((n, f) => n + readFileSync(join(pasta, 'perfil', 'estilos', f)).length, 0);
+  check('Estilos: a IA recebe as folhas de quadros, e fica guardada só a análise, em um arquivo pequeno', foi.length === 2 && foi[1].images >= 3 && arquivos.length === 1 && arquivos[0].endsWith('.json') && peso < 900_000 && s.prints.length >= 4 && s.strips.length >= 2 && s.cuts.length === 1, JSON.stringify({ imagens: foi.map((p) => p.images), arquivos, peso, prints: s?.prints.length, strips: s?.strips.length }));
+
+  // Editar: o nome, tirar uma linha, desfazer, trocar a fonte.
+  await T('styles-name').fill('Blocos');
+  await T('styles-name').press('Enter');
+  await pageS.waitForFunction(() => window.__diretor.styles.get().entries[0]?.name === 'Blocos');
+  const antes = (await st()).current.blocks.design.points.length;
+  await T('styles-block-design').locator('li').last().hover();
+  await T('styles-block-design').locator('.st-x').last().click();
+  await pageS.waitForFunction((n) => window.__diretor.styles.get().current.blocks.design.points.length === n - 1, antes);
+  await T('styles-undo').click();
+  await pageS.waitForFunction((n) => window.__diretor.styles.get().current.blocks.design.points.length === n, antes);
+  await T('styles-add-design').click();
+  await pageS.keyboard.type('Sempre uma moldura fina');
+  await pageS.keyboard.press('Enter');
+  await pageS.waitForFunction(() => window.__diretor.styles.get().current.blocks.design.points.at(-1).text === 'Sempre uma moldura fina');
+  const gravado = JSON.parse(readFileSync(join(pasta, 'perfil', 'estilos', arquivos[0]), 'utf8'));
+  check('Estilos: muda o nome, tira e escreve uma linha (com Desfazer), e tudo fica gravado', gravado.name === 'Blocos' && gravado.blocks.design.points.at(-1).text === 'Sempre uma moldura fina' && gravado.blocks.design.points.length === antes + 1);
+  await pageS.keyboard.press('Escape');
+  await T('styles-dialog').waitFor({ state: 'detached', timeout: 5000 });
+
+  // Botão direito no vídeo da Mídia: o vídeo é da pessoa, e continua no lugar.
+  await pageS.locator('[data-media-id]').first().click({ button: 'right' });
+  await foto('6-botao-direito');
+  await T('media-menu-style').click();
+  await pageS.waitForFunction(() => window.__diretor.styles.get().entries.length === 2 && !window.__diretor.styles.get().busy, null, { timeout: 90_000 });
+  const segundo = (await st()).current;
+  check('Estilos: pelo botão direito no vídeo da Mídia, sem apagar o vídeo da pessoa', segundo.source.kind === 'midia' && segundo.name === 'Blocos grandes e limpos' && existsSync(meu), JSON.stringify(segundo.source));
+
+  // Juntar: o design de um com os cortes do outro, guardado como estilo novo.
+  await T('styles-check-cortes').check();
+  await pageS.locator(`[data-style-id="${s.id}"] .st-open`).click();
+  await pageS.waitForFunction((id) => window.__diretor.styles.get().current.id === id, s.id);
+  await T('styles-check-design').check();
+  await T('styles-check-cor').check();
+  await foto('7-juntar');
+  await T('styles-mix').click();
+  await pageS.waitForFunction(() => window.__diretor.styles.get().entries.length === 3);
+  const misto = (await st()).current;
+  check('Estilos: junta o design e a cor de um com os cortes do outro em um estilo novo', misto.source.kind === 'mistura' && Object.keys(misto.blocks).sort().join() === 'cor,cortes,design' && misto.fonts.length === 0 && misto.colors.length === 4, JSON.stringify([misto.name, Object.keys(misto.blocks)]));
+  await T('styles-name').fill('Mistura');
+  await T('styles-name').press('Enter');
+  await pageS.waitForFunction(() => window.__diretor.styles.get().entries.some((e) => e.name === 'Mistura'));
+
+  // No chat: o que ficou marcado vai junto do pedido, com os quadros, e vale para um pedido só.
+  await T('styles-use').click();
+  await T('style-bar').waitFor({ timeout: 5000 });
+  await foto('8-chat');
+  await T('ai-input').fill('muda o título para OI');
+  await T('ai-input').press('Enter');
+  const comEstilo = await chegou(0);
+  const saiu = (await T('style-bar').count()) === 0;
+  check('Estilos no chat: as partes marcadas vão junto do pedido, com a folha dos quadros, e saem da caixa', /muda o título para OI/.test(comEstilo.text) && /Mistura/.test(comEstilo.text) && /moldura fina/.test(comEstilo.text) && !/Letra grossa/.test(comEstilo.text) && comEstilo.images === 1 && saiu, JSON.stringify({ texto: comEstilo.text.length, imagens: comEstilo.images }));
+  // Citou o estilo sem dizer as partes: elas aparecem na caixa antes de mandar.
+  const n0 = pedidos().length;
+  await T('ai-input').fill('muda o título no estilo Blocos');
+  await T('ai-input').press('Enter');
+  await pageS.locator('[data-testid=style-bar][data-asking]').waitFor({ timeout: 5000 });
+  await foto('9-partes');
+  const segurou = pedidos().length === n0;
+  for (const b of ['animacoes', 'cortes', 'musica', 'estrutura', 'textos', 'cor']) if (await T(`style-bar-${b}`).count()) await T(`style-bar-${b}`).uncheck();
+  await T('ai-input').press('Enter');
+  const soDesign = (await chegou(1)).text;
+  check('Estilos no chat: "no estilo tal" sem dizer as partes mostra as caixinhas, e vai só o que ficou marcado', segurou && /espaço vazio/.test(soDesign) && !/corte seco/i.test(soDesign), soDesign.slice(0, 200));
+  // Disse as partes: vai direto.
+  await T('ai-input').fill('muda o título com as cores do estilo Blocos');
+  await T('ai-input').press('Enter');
+  const soCor = (await chegou(2)).text;
+  check('Estilos no chat: "com as cores do estilo tal" vai direto, só com as cores', /cores do estilo Blocos/.test(soCor) && /fundo da primeira parte/.test(soCor) && !/espaço vazio/.test(soCor));
+
+  // O Claude de fora: lê a lista, um estilo só com uma parte (com a folha) e cria outro pelo link.
+  const cliS = new Client({ name: 'e2e-estilos', version: '1' });
+  await cliS.connect(new StdioClientTransport({ command: process.execPath, args: [resolve('dist/mcp/server.cjs')], env: { ...process.env, DIRETOR_BRIDGE_FILE: ponteS } }));
+  const toolS = async (name, args = {}) => (await cliS.callTool({ name, arguments: args })).content;
+  const lista = JSON.parse((await toolS('get_styles'))[0].text);
+  const um = await toolS('get_styles', { style: 'blocos', blocks: ['cortes'] });
+  const umTexto = JSON.parse(um[0].text);
+  const falta = JSON.parse((await toolS('add_style', { url: 'https://exemplo.com/longo' }))[0].text);
+  const novo = JSON.parse((await toolS('add_style', { url: 'https://exemplo.com/curto', name: 'Pelo Claude' }))[0].text);
+  check(
+    'Estilos pelo Claude de fora: a lista, só a parte pedida com a imagem, e o vídeo longo pede o pedaço antes de analisar',
+    lista.styles.length === 3 && /corte seco/i.test(umTexto.request) && !/espaço vazio/.test(umTexto.request) && um[1]?.mimeType === 'image/jpeg' && falta.state === 'needs_piece' && novo.state === 'ready' && novo.name === 'Pelo Claude' && sobras().length === 0,
+    JSON.stringify({ n: lista.styles.length, falta, novo: novo.name ?? novo, sobras: sobras() }),
+  );
+  await cliS.close();
+
+  // Excluir: a confirmação mostra o nome e as imagens; Cancelar não muda nada.
+  await T('media-styles').click();
+  const item = pageS.locator('[data-testid=styles-item]', { hasText: 'Mistura' });
+  await item.getByTestId('styles-more').click();
+  await T('styles-menu-delete').click();
+  await T('styles-delete').waitFor({ timeout: 5000 });
+  await pageS.waitForFunction(() => document.querySelectorAll('.st-del-prints img').length > 1);
+  await foto('10-excluir');
+  const titulo = await T('styles-delete').locator('.ph-confirm-title').textContent();
+  await T('styles-delete-cancel').click();
+  const ficou = (await st()).entries.length;
+  await item.click({ button: 'right' });
+  await T('styles-menu-delete').click();
+  await appS.evaluate(({ shell }) => (shell.trashItem = async (f) => void (globalThis.__lixeira = f)));
+  await T('styles-delete-ok').click();
+  const lixo = await untilMs(() => appS.evaluate(() => globalThis.__lixeira), 5000).then(() => appS.evaluate(() => globalThis.__lixeira));
+  check('Estilos: excluir pergunta com o nome e as imagens, Cancelar mantém, e o estilo vai para a Lixeira', /Mistura/.test(titulo ?? '') && ficou === 4 && String(lixo).endsWith(`${misto.id}.json`), JSON.stringify({ titulo, ficou, lixo }));
+  await appS.evaluate(({ BrowserWindow }) => BrowserWindow.getAllWindows()[0].setContentSize(960, 700));
+  await pageS.waitForTimeout(400);
+  await foto('11-estreita');
+  const cabe = await pageS.evaluate(() => {
+    const r = document.querySelector('.st-card').getBoundingClientRect();
+    return r.top >= 52 && r.bottom <= innerHeight && r.right <= innerWidth && [...document.querySelectorAll('.st-card .scroll')].every((e) => e.scrollWidth - e.clientWidth <= 1);
+  });
+  check('Estilos em janela pequena: cabe inteiro, abaixo dos botões da janela', cabe);
+  await pageS.evaluate(() => window.__diretor.flushProjects());
+  await appS.close();
+  writeFileSync(join(out, 'resultado.json'), JSON.stringify(results, null, 2));
+}
+
 // ---------- Mapa: os jeitos prontos, os lugares marcados, a barra fechada na linha do tempo e o arquivo transparente ----------
 {
   const pasta = join(out, 'mapa');
