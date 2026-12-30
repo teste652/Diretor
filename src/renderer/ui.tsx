@@ -258,6 +258,7 @@ export const Icon = {
   paste: I(<><rect x="5" y="4" width="14" height="17" rx="2" /><path d="M9 4V3h6v1M9 10h6M9 14h4" /></>),
   // Chat: "é a sua vez" (seta para o cartão) e editar um item do resumo (lápis).
   next: I(<path d="M5 12h13M13 6l6 6-6 6" />),
+  glass: I(<><rect x="3" y="6" width="18" height="12" rx="6" /><path d="M7 9.5h5M15.5 14.5h1" /></>),
   phone: I(<><rect x="7" y="3" width="10" height="18" rx="2.5" /><path d="M11 18h2" /></>),
   /** A setinha de um botão que abre um menu. */
   down: (

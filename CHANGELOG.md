@@ -4,6 +4,10 @@ Este arquivo registra mudanças para quem usa o Diretor e para continuar o traba
 
 ## Ainda não publicado
 
+- **Vidro (liquid glass):** em Adicionar › **Vidro** há painéis, gota, lupa, botão, busca e música tocando que entortam, desfocam e brilham com o que está atrás deles, com a prévia tocando e na exportação.
+  - Qualquer retângulo, círculo ou desenho fechado também vira vidro: em Propriedades, **Vidro** tem os modelos Líquido, Fosco, Escuro e Lupa.
+  - Desfoque, quanto a borda entorta, lente, luz na borda, de onde ela vem, arco-íris, cor e sombra se animam com ◆. **Dar uma volta** faz a luz correr pela borda.
+  - Funciona girado e no 3D. Pela IA: `shape.glass`.
 - **Escolher o modelo em Melhores momentos e em Título e thumb.** Cada tela tem o seu modelo e o seu raciocínio, separados dos do chat, e lembra a escolha.
   - O resultado diz quem respondeu (por exemplo, "Escolhidos pelo Opus 5.5 · raciocínio Profundo"). Antes, as duas telas usavam sempre o padrão da conta, sem avisar.
   - Dá para trocar o modelo e clicar em **Escolher de novo**, sem reler o vídeo. Com raciocínio Profundo ou Máximo, a IA tem mais tempo para responder antes de ser parada.

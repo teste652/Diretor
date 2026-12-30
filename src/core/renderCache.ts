@@ -247,6 +247,7 @@ export function costOf(p: Project, clips: Clip[], decode: DecodeSize): { cost: n
       }
       // Fundo que se mexe: a imagem da forma é refeita a cada quadro (do tamanho do quadro).
       if (c.kind === 'shape' && shapeMoves(c.shape)) cost += 0.15;
+      if (c.kind === 'shape' && c.shape.glass) cost += 0.25;
       if (animated(c)) cost += 0.05;
     }
     // Máscara: a camada passa por um quadro à parte (e a imagem da máscara é refeita a cada quadro quando anda).

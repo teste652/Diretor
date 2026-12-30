@@ -4,6 +4,7 @@
 import { type CSSProperties, useState } from 'react';
 import { isGroup as isGroupClip } from '../core/attach';
 import { DEFAULT_REPEAT, DEFAULT_SHADOW, LEVEL_MAX, type LayerRepeat, REPEAT_LIMITS, SHADOW_KEYS, canHaveExtras, canHaveLevel, canRepeat } from '../core/layerExtras';
+import { GLASS_KEYS, GLASS_PRESETS, type GlassPreset, glassFor } from '../core/glass';
 import { hasLook, lookNow, lookPatch, stillLook } from '../core/look';
 import { type Clip, type Layer3DClip, type LineTip, type LinkSide, type Project, type ShapeClip, clipLabel, isLayer3DKind } from '../core/model';
 import type { Op, ShapeChanges } from '../core/operations';
@@ -84,6 +85,67 @@ export function LookRow({ clip: c, prop, time: t, label, help, testId }: { clip:
 
 const SIDE_LABEL: Record<LinkSide, string> = { auto: 'o lado mais perto', center: 'o meio', left: 'a esquerda', right: 'a direita', top: 'em cima', bottom: 'embaixo' };
 
+/** Vidro (liquid glass): um clique escolhe o modelo; Não volta à forma comum. */
+function GlassPick({ clip: c }: { clip: ShapeClip }) {
+  const sh = c.shape;
+  const of = (m: GlassPreset) => glassFor(m, sh.width, sh.height, sh.glass?.light);
+  // (Com folga: a peça no tamanho do projeto arredonda as medidas.)
+  const is = (m: GlassPreset) => !!sh.glass && GLASS_KEYS.every((k) => Math.abs(sh.glass![k] - of(m)[k]) <= 0.3);
+  const set = (shape: ShapeChanges, label: string) => run([{ op: 'updateClip', clipId: c.id, set: { shape } }], label);
+  return (
+    <div className="field">
+      <label title="A forma vira vidro: entorta, desfoca e brilha com o que está atrás dela">Vidro</label>
+      <div className="row wrap">
+        <button className={`btn small ${sh.glass ? '' : 'on'}`} onClick={() => sh.glass && set({ glass: null }, 'Tirar o vidro')} data-testid="glass-off">
+          Não
+        </button>
+        {GLASS_PRESETS.map((m) => (
+          <button key={m.id} className={`btn small ${is(m) ? 'on' : ''}`} title={m.hint} onClick={() => set({ glass: of(m), color: m.color }, `Vidro: ${m.label}`)} data-testid={`glass-${m.id}`}>
+            {m.label}
+          </button>
+        ))}
+      </div>
+    </div>
+  );
+}
+
+/** Os ajustes do vidro, cada um com o ◆. */
+function GlassRows({ clip: c, time: t }: { clip: ShapeClip; time: number }) {
+  const row = (prop: string, help: string, label?: string) => <LookRow clip={c} prop={prop} time={t} label={label} help={help} testId={`look-${prop}`} />;
+  const spin = () => {
+    const from = c.shape.glass!.light;
+    return run(
+      [
+        { op: 'setKeyframe', clipId: c.id, prop: 'glassLight', t: 0, v: from, ease: 'linear' },
+        { op: 'setKeyframe', clipId: c.id, prop: 'glassLight', t: round(c.duration), v: from + 360, ease: 'linear' },
+      ],
+      'Luz correndo pela borda',
+    );
+  };
+  return (
+    <>
+      {row('glassBlur', 'Quanto o que está atrás fica desfocado (px). 0: nítido.', 'Desfoque')}
+      {row('glassBend', 'Quanto a borda entorta o que está atrás. Negativo entorta para fora.', 'Entortar (%)')}
+      {row('glassEdge', 'A largura da borda arredondada, a parte que entorta (px).', 'Largura da borda')}
+      {row('glassZoom', '100: tamanho normal. 200: o que está atrás aparece com o dobro do tamanho.', 'Lente (%)')}
+      {row('glassShine', 'A força da luz na borda.', 'Luz na borda (%)')}
+      {row('glassLight', '0: a luz vem de cima. 90: da direita. Com ◆, o reflexo corre pela borda.', 'De onde vem (°)')}
+      {!(c.props.glassLight?.keyframes.length ?? 0) && (
+        <div className="field">
+          <label title="Põe 2 pontos de animação na luz: ela dá uma volta na borda do começo ao fim da camada">Luz correndo</label>
+          <button className="btn small" onClick={spin} data-testid="glass-spin">
+            Dar uma volta
+          </button>
+        </div>
+      )}
+      {row('glassRainbow', 'As cores se separando na borda, como num prisma.', 'Arco-íris (%)')}
+      {row('shapeColor', 'A cor que entra no vidro, na medida de Cor no vidro.', 'Cor do vidro')}
+      {row('glassTint', '0: transparente. 100: só a cor.', 'Cor no vidro (%)')}
+      {row('glassShadow', 'A sombra macia embaixo do vidro.', 'Sombra (%)')}
+    </>
+  );
+}
+
 /** A forma: o tipo dela, as medidas, a cor, o contorno e, na linha, os pontos e as ligações. */
 export function ShapeSection({ clip: c, time: t, project: p }: { clip: ShapeClip; time: number; project: Project }) {
   const sh = c.shape;
@@ -153,21 +215,25 @@ export function ShapeSection({ clip: c, time: t, project: p }: { clip: ShapeClip
           ))}
         </div>
       </div>
+      {!line && <GlassPick clip={c} />}
       {!line && (
         <>
           <LookRow clip={c} prop="shapeWidth" time={t} testId="look-shapeWidth" />
           <LookRow clip={c} prop="shapeHeight" time={t} testId="look-shapeHeight" />
           {sh.type === 'rect' && <LookRow clip={c} prop="shapeRadius" time={t} testId="look-shapeRadius" />}
-          {!sh.hollow && <LookRow clip={c} prop="shapeColor" time={t} testId="look-shapeColor" />}
-          <div className="field">
-            <label title="Sem preenchimento: só o contorno aparece">Preenchida</label>
-            <button className={`btn small ${sh.hollow ? '' : 'on'}`} aria-pressed={!sh.hollow} onClick={() => set(sh.hollow ? { hollow: false } : { hollow: true, ...(sh.stroke ? {} : { stroke: toHex(sh.color), strokeWidth: 8 }) }, sh.hollow ? 'Forma preenchida' : 'Só o contorno')} data-testid="shape-fill">
-              {sh.hollow ? 'Só o contorno' : 'Sim'}
-            </button>
-          </div>
+          {sh.glass && <GlassRows clip={c} time={t} />}
+          {!sh.hollow && !sh.glass && <LookRow clip={c} prop="shapeColor" time={t} testId="look-shapeColor" />}
+          {!sh.glass && (
+            <div className="field">
+              <label title="Sem preenchimento: só o contorno aparece">Preenchida</label>
+              <button className={`btn small ${sh.hollow ? '' : 'on'}`} aria-pressed={!sh.hollow} onClick={() => set(sh.hollow ? { hollow: false } : { hollow: true, ...(sh.stroke ? {} : { stroke: toHex(sh.color), strokeWidth: 8 }) }, sh.hollow ? 'Forma preenchida' : 'Só o contorno')} data-testid="shape-fill">
+                {sh.hollow ? 'Só o contorno' : 'Sim'}
+              </button>
+            </div>
+          )}
         </>
       )}
-      {!line && (
+      {!line && !sh.glass && (
         <div className="field">
           <label>Contorno</label>
           <button className={`btn small ${sh.stroke ? 'on' : ''}`} aria-pressed={!!sh.stroke} onClick={() => set(sh.stroke ? { stroke: '', ...(sh.hollow ? { hollow: false } : {}) } : { stroke: '#ffffff', strokeWidth: 8 }, sh.stroke ? 'Tirar o contorno' : 'Contorno')} data-testid="shape-stroke">
@@ -175,9 +241,9 @@ export function ShapeSection({ clip: c, time: t, project: p }: { clip: ShapeClip
           </button>
         </div>
       )}
-      <LookRow clip={c} prop="strokeColor" time={t} label={line ? 'Cor' : 'Cor do contorno'} testId="look-strokeColor" />
-      <LookRow clip={c} prop="shapeStroke" time={t} label="Espessura" testId="look-shapeStroke" />
-      {sh.stroke && (
+      {!sh.glass && <LookRow clip={c} prop="strokeColor" time={t} label={line ? 'Cor' : 'Cor do contorno'} testId="look-strokeColor" />}
+      {!sh.glass && <LookRow clip={c} prop="shapeStroke" time={t} label="Espessura" testId="look-shapeStroke" />}
+      {sh.stroke && !sh.glass && (
         <>
           <LookRow clip={c} prop="drawTo" time={t} help="Quanto do contorno já apareceu. Com um ◆ em 0 e outro em 100, a linha se desenha sozinha." testId="look-drawTo" />
           <LookRow clip={c} prop="drawFrom" time={t} help="De onde o contorno começa. Com um ◆ em 0 e outro em 100, a linha se apaga." testId="look-drawFrom" />

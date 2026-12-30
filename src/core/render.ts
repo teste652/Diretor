@@ -8,7 +8,7 @@ import { fxActiveAt, fxSpan } from './clipFx';
 import { evalClipProp, flatTurn, stretchOf } from './properties';
 import { hasColor } from './color/grade';
 import { heldSourceTime, type Layer, layersAt, rampAt, type TransitionSpan, transitionSpans, videosAt } from './transitions';
-import { apply, cameraAt, insideQuad, type Mat4, paintOrder, planeMatrix, projectedQuad, type Scene3D, sceneAt, type ShownTime, type Vec3, worldMatrix } from './scene3d';
+import { apply, cameraAt, insideQuad, invert, type Mat4, multiply, paintOrder, planeMatrix, projectedQuad, type Scene3D, sceneAt, type ShownTime, type Vec3, worldMatrix } from './scene3d';
 import {
   canHavePerson,
   type ClipMatte,
@@ -36,6 +36,7 @@ import {
 import { paintAt, paintOn } from './cutoutPaint';
 import type { TuneColor } from './cutoutTune';
 import { type MatteEdge, matteEdgeCpu, matteEdgeIdle } from './matteEdge';
+import { type GlassField, type GlassFrame, glassFrame, type GlassSpec, halveField, type Mat3, packField, signedDistance } from './glass';
 import { groupMembers, groupOf, isGroup, rootProject, settle } from './attach';
 import { hasWaves, isWave, type WaveClip, type WaveCut, waveProgress, waveState } from './waves';
 import { blurSamples, type LayerShadow, originalId, shadowsOf } from './layerExtras';
@@ -139,7 +140,11 @@ export interface RenderOptions {
   neonPass?: NeonPass;
   matte?: MatteImage;
   /** O quadro que está sendo montado (posto pelo `renderFrame`): o que é igual para várias camadas do mesmo quadro é feito uma vez. */
-  frame?: { behind?: OffscreenCanvas | null };
+  frame?: {
+    behind?: OffscreenCanvas | null;
+    /** Para o vidro: os canvas em que o quadro está sendo montado, do de baixo para o de cima (o quadro e, dentro de um grupo, o dele). */
+    under?: { cv: CanvasImageSource; x: number; y: number }[];
+  };
 }
 
 /** O id do Ver máscara do Selecionar por cor do clipe (o do brilho é o id do próprio clipe). */
@@ -293,7 +298,7 @@ export function needsCanvasFrame(p: Project, t: number, items: DrawItem[] = draw
       if (effectAt(p, l.clip, t)?.shine) return true;
     } else if (l.kind === 'group') return true;
     else if (l.kind === 'scene') {
-      if (l.soft || motionSamples(p, l.clips, t, 1, { trail })) return true;
+      if ((l.soft && !(isGlass(l.clips[0]) && !apartIn3D(l.clips[0]))) || motionSamples(p, l.clips, t, 1, { trail })) return true;
     } else if (l.kind === 'clip') {
       if (clipFxAt(p, l.clip, t)?.shine) return true;
       // Modo de mistura e Selecionar por cor: desenhados aqui como na exportação.
@@ -334,6 +339,9 @@ export type GroupItem = {
 const softClip = (c: Clip): boolean => ('blur' in c && !!c.blur) || ('sceneLight' in c && !!c.sceneLight) || shadowsOf(c).length > 0 || !!(c as Fogged).fog;
 /** Numa cena 3D, a camada com mistura, sombra, luz da cena ou desfoque também entra sozinha. */
 const apartIn3D = (c: Clip): boolean => softClip(c) || !!blendOp(c);
+type GlassClip = ShapeClip & { shape: { glass: GlassSpec } };
+/** A forma é de vidro: ela mostra (entortado) o que já está no quadro. */
+export const isGlass = (c: Clip): c is GlassClip => c.kind === 'shape' && !!c.shape.glass && !c.shape.points && !isWave(c);
 
 /**
  * As camadas do instante `t` com as 3D seguidas (na ordem de desenho) juntas numa cena só: dentro dela, quem está
@@ -700,7 +708,8 @@ function itemsOf(p: Project, t: number, layers: Layer[], lens: Lens | null): Dra
   const out: DrawItem[] = [];
   const put = (c: Layer3DClip) => {
     const last = out.at(-1);
-    if (apartIn3D(c)) out.push({ kind: 'scene', clips: [c], soft: true });
+    // (O vidro também: ele precisa do que está atrás já desenhado.)
+    if (apartIn3D(c) || isGlass(c)) out.push({ kind: 'scene', clips: [c], soft: true });
     else if (last?.kind === 'scene' && !last.soft) last.clips.push(c);
     else out.push({ kind: 'scene', clips: [c] });
   };
@@ -1007,6 +1016,13 @@ export function paintShape(ctx: Ctx2D, c: ShapeClip, x: number, y: number, w: nu
 function drawShape(ctx: Ctx2D, p: Project, c: ShapeClip, t: number, opts: RenderOptions): void {
   // A Onda em círculo não tem forma: o desenho dela é o anel.
   if (isWave(c)) return drawWaveRing(ctx, p, c, t, opts, opts.scale ?? 1);
+  if (isGlass(c)) {
+    if (drawGlass(ctx, p, c, t, opts)) return;
+    // Sem placa de vídeo: uma folha meio transparente com a borda clara, no lugar do vidro.
+    const [r, g, b] = cssRgba(c.shape.color).map((v) => Math.round(v * 255));
+    const flat = withoutGlass(c);
+    c = { ...flat, shape: { ...flat.shape, hollow: false, color: `rgba(${r},${g},${b},${0.12 + c.shape.glass.tint / 130})`, stroke: 'rgba(255,255,255,0.7)', strokeWidth: 2 } };
+  }
   const r = shapeRect(p, c, t, opts.dragOffset);
   if (r.opacity <= 0 || r.w <= 0 || r.h <= 0) return;
   ctx.save();
@@ -1041,6 +1057,155 @@ function drawImageClip(ctx: Ctx2D, p: Project, c: ImageClip, t: number, opts: Re
   ctx.globalAlpha = Math.min(1, r.opacity);
   ctx.drawImage(f.image, r.x, r.y, r.w, r.h);
   ctx.restore();
+}
+
+// ---------- vidro (src/core/glass.ts) ----------
+
+/**
+ * Desenha o vidro na placa de vídeo (src/renderer/glassPass.ts). `back` pinta num canvas o pedaço do quadro que está
+ * atrás dele. Devolve a imagem com o vidro no canto de cima, ou null (sem placa).
+ */
+export type GlassPass = (fr: GlassFrame, back: (g: OffscreenCanvasRenderingContext2D) => void) => CanvasImageSource | null;
+let glassPass: GlassPass | null = null;
+export function setGlassPass(fn: GlassPass | null): void {
+  glassPass = fn;
+}
+
+/** A forma sem o vidro, cheia: o formato dela (como molde de outra camada). */
+const withoutGlass = (c: ShapeClip): ShapeClip => {
+  const { glass: _g, ...shape } = c.shape;
+  return { ...c, shape };
+};
+
+/** Desenha `draw` com o canvas `cv` valendo como o que já está no quadro, por cima do que há embaixo (dentro de um grupo). */
+function inside(opts: RenderOptions, cv: OffscreenCanvas, draw: () => void): void {
+  const under = opts.frame?.under;
+  under?.push({ cv, x: 0, y: 0 });
+  try {
+    draw();
+  } finally {
+    under?.pop();
+  }
+}
+
+/** O lado maior da imagem com a distância até a borda de um desenho. */
+const FIELD_SIDE = 320;
+const glassFields = new Map<string, GlassField | null>();
+/** A distância até a borda de uma forma desenhada (coração, estrela, SVG). null: sem miolo para virar vidro. */
+function glassField(c: ShapeClip): GlassField | undefined {
+  const sh = c.shape;
+  const px = Math.max(sh.width, sh.height) / FIELD_SIDE;
+  // A imagem depende só do desenho e da proporção: crescer inteiro não refaz a conta.
+  const key = JSON.stringify([sh.d, sh.evenodd, Math.round((sh.width / sh.height) * 200)]);
+  let f = glassFields.get(key);
+  if (f === undefined) {
+    const pad = 12;
+    const [w, h] = [Math.ceil(sh.width / px) + pad * 2, Math.ceil(sh.height / px) + pad * 2];
+    // Medida no dobro do tamanho: a luz na borda sai lisa.
+    const [bw, bh] = [w * 2, h * 2];
+    const g = new OffscreenCanvas(bw, bh).getContext('2d', { willReadFrequently: true });
+    if (g) {
+      const [sw, sh2] = [(sh.width / px) * 2, (sh.height / px) * 2];
+      shapePath(g, c, (bw - sw) / 2, (bh - sh2) / 2, sw, sh2);
+      g.fill(sh.evenodd ? 'evenodd' : 'nonzero');
+      const rgba = g.getImageData(0, 0, bw, bh).data;
+      const alpha = new Uint8Array(bw * bh);
+      let any = false;
+      for (let i = 0; i < alpha.length; i++) any = (alpha[i] = rgba[i * 4 + 3]) > 127 || any;
+      f = any ? packField(key, halveField(signedDistance(alpha, bw, bh), bw, bh), w, h, 1) : null;
+    } else f = null;
+    if (glassFields.size > 40) glassFields.clear();
+    glassFields.set(key, f);
+  }
+  return f ? { ...f, range: f.range * px, spanW: f.spanW * px, spanH: f.spanH * px } : undefined;
+}
+
+/** Uma cor do CSS em quatro números de 0 a 1. */
+const cssColors = new Map<string, [number, number, number, number]>();
+function cssRgba(color: string): [number, number, number, number] {
+  let v = cssColors.get(color);
+  if (!v) {
+    const g = measureCtx();
+    let s = color.trim();
+    if (g) {
+      g.fillStyle = '#ffffff';
+      g.fillStyle = s;
+      s = String(g.fillStyle);
+    }
+    const hex = /^#([0-9a-f]{6})([0-9a-f]{2})?$/i.exec(s);
+    const n = hex ? [1, 3, 5].map((i) => parseInt(s.slice(i, i + 2), 16)) : (s.match(/[\d.]+/g) ?? []).map(Number);
+    const a = hex ? (hex[2] ? parseInt(hex[2], 16) / 255 : 1) : (n[3] ?? 1);
+    v = n.length >= 3 ? [n[0] / 255, n[1] / 255, n[2] / 255, a] : [1, 1, 1, 1];
+    if (cssColors.size > 500) cssColors.clear();
+    cssColors.set(color, v);
+  }
+  return v;
+}
+
+/**
+ * O vidro da camada no instante `t`, num canvas de `cw`×`ch` com `k` pixels por px do projeto: plana, no lugar dela; no
+ * 3D (`space`), como a câmera a vê, já com a máscara dela. null: não aparece.
+ */
+export function glassAt(p: Project, c: ShapeClip, t: number, opts: Pick<RenderOptions, 'dragOffset' | 'shownTime'>, k: number, cw: number, ch: number, space = false): GlassFrame | null {
+  const sh = c.shape;
+  const field = sh.type === 'path' ? glassField(c) : undefined;
+  if (sh.type === 'path' && !field) return null;
+  let m: Mat3;
+  let opacity: number;
+  if (space) {
+    const { width: W, height: H } = p.settings;
+    const { camera: cam, nodes } = sceneAt(p, t, [c], undefined, opts.dragOffset, opts.shownTime);
+    // Da forma (y para baixo) para o espaço da câmera, e dela para a tela: x' = W/2 + f·x/−z.
+    const v = multiply(invert(cam.world), nodes[0].world);
+    const row = (x: number, y: number, z: number, one: number): [number, number, number] => [k * ((W / 2) * -z + cam.focal * x), k * ((H / 2) * -z - cam.focal * y), one];
+    m = [...row(v[0], v[1], v[2], -v[2]), ...row(-v[4], -v[5], -v[6], v[6]), ...row(v[12], v[13], v[14], -v[14])];
+    opacity = nodes[0].opacity;
+  } else {
+    const r = shapeRect(p, c, t, opts.dragOffset);
+    const a = flatTurn(c, t) * DEG;
+    const [sx, sy] = [(r.w / sh.width) * k * (c.flipX ? -1 : 1), (r.h / sh.height) * k * (c.flipY ? -1 : 1)];
+    m = [Math.cos(a) * sx, Math.sin(a) * sx, 0, -Math.sin(a) * sy, Math.cos(a) * sy, 0, (r.x + r.w / 2) * k, (r.y + r.h / 2) * k, 1];
+    opacity = r.opacity;
+  }
+  const fr = glassFrame(sh.glass!, { type: sh.type, width: sh.width, height: sh.height, radius: sh.radius, color: cssRgba(sh.color), field }, { m, opacity, cw, ch });
+  const set = fr && space ? masksAt(c, t) : null;
+  const mask = set && maskImage(set, sh.width, sh.height, softMaskScale(set, sh.width, sh.height, k));
+  return mask ? { ...fr!, mask: { image: mask.image, key: `${c.id}|${mask.key}`, cut: !!set!.cut } } : fr;
+}
+
+/** O vidro em `ctx` (na escala do projeto). false: sem placa, ou fora da montagem de um quadro (sai a forma comum). */
+function drawGlass(ctx: Ctx2D, p: Project, c: ShapeClip, t: number, opts: RenderOptions, space = false): boolean {
+  const under = opts.frame?.under;
+  if (!glassPass || !under || !hasOffscreen()) return false;
+  const k = opts.scale ?? 1;
+  const cw = Math.max(1, Math.round(p.settings.width * k));
+  const ch = Math.max(1, Math.round(p.settings.height * k));
+  const fr = glassAt(p, c, t, opts, k, cw, ch, space);
+  if (!fr) return true;
+  const { from: f, box: b } = fr;
+  const img = glassPass(fr, (g) => {
+    for (const u of under) g.drawImage(u.cv, f.x + u.x, f.y + u.y, f.w, f.h, 0, 0, f.w, f.h);
+  });
+  if (!img) return false;
+  ctx.drawImage(img, 0, 0, b.w, b.h, b.x / k, b.y / k, b.w / k, b.h / k);
+  return true;
+}
+
+/** Uma camada de vidro no espaço 3D: com rastro, sombra, mistura ou recorte por outra camada, num canvas à parte. */
+function drawGlassScene(ctx: Ctx2D, p: Project, c: ShapeClip & Layer3DClip, t: number, opts: RenderOptions, k: number): void {
+  const shots = motionSamples(p, [c], t, k, opts);
+  const matte = matteAt(p, c, t) ? matteImage(p, c, t, opts, k) : null;
+  if (!shots && !matte && !apartIn3D(c)) return void drawGlass(ctx, p, c, t, opts, true);
+  drawApart(ctx, p, c, t, k, blendOp(c) ?? 'source-over', shots, (lc, s) => {
+    drawGlass(lc, s?.p ?? p, (s?.clips[0] as ShapeClip | undefined) ?? c, s?.t ?? t, opts, true);
+    if (!matte) return;
+    lc.save();
+    lc.setTransform(1, 0, 0, 1, 0, 0);
+    lc.globalCompositeOperation = matte.invert ? 'destination-out' : 'destination-in';
+    if (matte.invert && matte.strength !== undefined) lc.globalAlpha = Math.max(0, Math.min(1, matte.strength));
+    lc.drawImage(matte.image, 0, 0, matte.image.width, matte.image.height);
+    lc.restore();
+  });
 }
 
 /** O modo de mistura da camada para o canvas (null: normal). */
@@ -1255,6 +1420,8 @@ function shadowMemoKey(c: VisualClip, t: number, opts: RenderOptions): string | 
 function lightShadow(c: VisualClip, k: number, t: number): boolean {
   if (c.kind !== 'shape' && c.kind !== 'image' && c.kind !== 'title') return false;
   const x = c as Layer3DClip & { mask?: unknown; matte?: unknown; blur?: number; sceneLight?: unknown; videoFx?: unknown; colorKey?: unknown };
+  // O vidro olha o quadro antes de a sombra dele entrar.
+  if (isGlass(c)) return false;
   if (x.mask || x.matte || x.blur || x.sceneLight || x.videoFx || x.colorKey || (c as Fogged).fog) return false;
   if (c.kind === 'title' && (c.style.neon || c.textFx)) return false;
   const list = shadowsOf(c);
@@ -2162,7 +2329,7 @@ function matteImageOf(p: Project, c: Clip, t: number, opts: RenderOptions, k: nu
   const auto = found && span('molde: retoques do recorte da pessoa', () => retouchedCutout(p, clip as VideoClip, t, src, found, opts));
   const shape = !person ? clip : auto ? ({ ...clip, mask: undefined, videoFx: undefined, colorKey: undefined } as VisualClip) : personMatteClone(clip, t);
   // Só o formato da pessoa importa: um vídeo quase transparente (ou uma cópia escondida, só de molde) recorta igual.
-  const drawn = person && shape?.props.opacity ? ({ ...shape, props: { ...shape.props, opacity: { value: 1, keyframes: [] } } } as VisualClip) : shape;
+  const drawn = shape && isGlass(shape) ? withoutGlass(shape) : person && shape?.props.opacity ? ({ ...shape, props: { ...shape.props, opacity: { value: 1, keyframes: [] } } } as VisualClip) : shape;
   if (!drawn) return null;
   const o = person ? { ...opts, colorize: undefined, ...(auto ? { getVideoFrame: () => auto } : {}) } : opts;
   if (frame) {
@@ -2519,6 +2686,8 @@ function drawScene(ctx: Ctx2D, p: Project, clips: Layer3DClip[], t: number, opts
   const { width: W, height: H } = p.settings;
   const cw = Math.max(1, Math.round(W * k));
   const ch = Math.max(1, Math.round(H * k));
+  // Vidro no 3D: ele mesmo, no lugar em que a câmera o vê, por cima do que já está no quadro.
+  if (opts.scene3d && clips.length === 1 && isGlass(clips[0]) && glassPass && hasOffscreen()) return drawGlassScene(ctx, p, clips[0], t, opts, k);
   const shoot = (s?: Shot) => {
     const at = s ? { p: s.p, t: s.t, clips: s.clips as Layer3DClip[] } : { p, t, clips };
     return opts.scene3d?.(sceneWithMattes(at.p, at.t, at.clips, opts, k), cw, ch, sceneSource(p, t, opts, k), k) ?? null;
@@ -3022,7 +3191,7 @@ export function withRamp(p: Project, t: number, opts: RenderOptions): RenderOpti
 
 export function renderFrame(ctx: Ctx2D, p: Project, t: number, opts: RenderOptions): void {
   checkCanvases();
-  opts = { ...withErased(p, t, withRamp(p, t, opts)), frame: {} };
+  opts = { ...withErased(p, t, withRamp(p, t, opts)), frame: { under: [{ cv: ctx.canvas as CanvasImageSource, x: opts.offset?.x ?? 0, y: opts.offset?.y ?? 0 }] } };
   p = settle(p, t, opts.shownTime, opts.dragOffset);
   const { width: W, height: H } = p.settings;
   const k = opts.scale ?? 1;
@@ -3137,7 +3306,7 @@ function drawGroup(to: Ctx2D, p: Project, item: GroupItem, t: number, opts: Rend
   if (!w) {
     const all = clean(cw, ch, `${item.cuts ? 'wave' : 'group'}${level}`);
     all.g.setTransform(k, 0, 0, k, 0, 0);
-    drawItems(all.g, p, item.items, t, opts, k, level);
+    inside(opts, all.cv, () => drawItems(all.g, p, item.items, t, opts, k, level));
     if (item.cuts) cutCanvas(all.g, p, item.cuts, t, opts, k);
     to.save();
     to.globalAlpha = item.opacity;
@@ -3182,8 +3351,8 @@ function drawGroup(to: Ctx2D, p: Project, item: GroupItem, t: number, opts: Rend
       const then = s && fadesOf(s.p.clips.find((c) => c.id === leaves[0].id) ?? leaves[0]).find((f) => f.id === item.id)?.wrap;
       if (s && !then) return;
       const [q, at, wr, list] = s && then ? [s.p, s.t, then, groupItemsAt(s.p, s.t, originalId(g.id), item.id)] : [p, t, w, item.items];
-      drawItems(lc, q, list, at, inner, k, level);
       const cv = lc.canvas as OffscreenCanvas;
+      inside(opts, cv, () => drawItems(lc, q, list, at, inner, k, level));
       lc.save();
       lc.globalAlpha = 1;
       lc.filter = 'none';
@@ -3270,7 +3439,7 @@ function chatScreen(p: Project, g: ShapeClip, t: number): Path2D | null {
 
 /** A forma `c` como um molde cheio: branca, sem contorno, sem sombra e sem transparência (só o formato dela conta). */
 function silhouette(c: ShapeClip): ShapeClip {
-  const { color2: _2, color3: _3, stroke: _s, strokeWidth: _w, pattern: _p, lights: _l, ...shape } = c.shape;
+  const { color2: _2, color3: _3, stroke: _s, strokeWidth: _w, pattern: _p, lights: _l, glass: _g, ...shape } = c.shape;
   const out = { ...c, id: `${c.id}~forma`, shape: { ...shape, color: '#ffffff', hollow: false, blur: 0 }, props: { ...c.props, opacity: { value: 1, keyframes: [] } } } as ShapeClip & { fades?: unknown; lifted?: unknown };
   for (const key of ['shadow', 'shadow2', 'shadow3', 'blend', 'matte', 'videoFx', 'sceneLight', 'motionBlur', 'solid', 'fades', 'lifted'] as const) delete (out as unknown as Record<string, unknown>)[key];
   return out;

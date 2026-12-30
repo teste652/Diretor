@@ -9,13 +9,14 @@ import { usePop } from './pop';
 import { Icon } from './ui';
 import './toolbar.css';
 
-export type AddArea = 'titulos' | 'formas' | 'desenhos' | 'pecas' | 'fundos' | 'mapas';
+export type AddArea = 'titulos' | 'formas' | 'desenhos' | 'pecas' | 'vidro' | 'fundos' | 'mapas';
 
 const AREAS: { id: AddArea; label: string; icon: ReactNode; title: string }[] = [
   { id: 'titulos', label: 'Títulos', icon: Icon.text, title: 'Títulos prontos (T)' },
   { id: 'formas', label: 'Formas e setas', icon: Icon.shapes, title: 'Formas, linhas e setas' },
   { id: 'desenhos', label: 'Desenhos', icon: Icon.pencil, title: 'Desenhos prontos, ou o seu em .svg' },
   { id: 'pecas', label: 'Peças de aplicativo', icon: Icon.phone, title: 'Cursor, botão, janela, celular... Cada peça é um grupo: dois cliques nela mexem num pedaço' },
+  { id: 'vidro', label: 'Vidro', icon: Icon.glass, title: 'Vidro (liquid glass): entorta, desfoca e brilha com o que está atrás dele' },
   { id: 'fundos', label: 'Fundos', icon: Icon.grid, title: 'Cores, degradês, grids e fundos que se mexem. Entram na agulha, atrás de tudo' },
   { id: 'mapas', label: 'Mapas', icon: Icon.world, title: 'País, estado ou cidade: contorno, destaques com número, scanner, rotas e globo' },
 ];
@@ -48,7 +49,7 @@ export function AddPanel(props: Props) {
 
 /** A altura do painel (px), a mesma em todas as áreas: a lista não anda ao trocar de área. */
 const TALL = 452;
-/** Onde cabe, ele não cobre as telas do alto; com pouco espaço, fica pelo menos com esta altura (as seis áreas à vista). */
+/** Onde cabe, ele não cobre as telas do alto; com pouco espaço, fica pelo menos com esta altura (as sete áreas à vista). */
 const LOW = 340;
 const TOP_BAR = 46;
 

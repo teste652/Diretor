@@ -57,7 +57,7 @@ describe('formas e peças prontas', () => {
       // Na conversa, cada mensagem entra na hora dela.
       if (d.id === 'conversa') continue;
       expect(made.every((c) => c.start === 1 && c.duration === 4), d.id).toBe(true);
-      if (d.group === 'pecas' && !['balao', 'teclado'].includes(d.id)) {
+      if ((d.group === 'pecas' && !['balao', 'teclado'].includes(d.id)) || ['vidro-botao', 'vidro-busca', 'vidro-musica'].includes(d.id)) {
         expect((findClip(p, 'k') as ShapeClip).group, d.id).toBeTruthy();
         expect(made.slice(1).every((c) => (c as ShapeClip).parentId === 'k'), d.id).toBe(true);
       } else expect(made).toHaveLength(1);

@@ -7,6 +7,7 @@ import { evalClipProp, colorToNum } from './properties';
 import { isGroup, settled } from './attach';
 import { type Clip, type Easing, type Layer3DClip, type Layer3DFields, type Project, type ShapeSpec, type TextStyle, type TitleClip, findClip, isLayer3DKind, newId, projectDuration } from './model';
 import type { NewClipSpec, Op } from './operations';
+import { glassFor, glassPreset, scaleGlass } from './glass';
 import { DEFAULT_KEYBOARD, keyboardHeight } from './keyboard';
 import { scaleBox } from './textBox';
 import { typedAt } from './textFx';
@@ -14,11 +15,12 @@ import { letterCount } from './typing';
 import { frontLevelAt } from './stack';
 import { round } from './time';
 
-export type PieceGroup = 'formas' | 'desenhos' | 'pecas';
+export type PieceGroup = 'formas' | 'desenhos' | 'pecas' | 'vidro';
 export const PIECE_GROUPS: { id: PieceGroup; label: string }[] = [
   { id: 'formas', label: 'Formas e linhas' },
   { id: 'desenhos', label: 'Desenhos' },
   { id: 'pecas', label: 'Peças de aplicativo' },
+  { id: 'vidro', label: 'Vidro' },
 ];
 
 const ACCENT = '#3b82f6';
@@ -82,6 +84,14 @@ const sketch = (id: string, label: string, d: string, w: number, h: number, colo
   color,
   parts: (g) => [{ key: '', name: label, shape: { type: 'path', d, width: w, height: h, stroke: g.color, strokeWidth: 26, hollow: true }, keys: { drawTo: [[0, 0, 'easeOut'], [0.6, 100]] } }],
 });
+
+/** Uma forma de vidro, num dos modelos de src/core/glass.ts. */
+const glassy = (preset: string, sh: Partial<ShapeSpec> & { width: number; height: number }, color?: string): Partial<ShapeSpec> => {
+  const m = glassPreset(preset)!;
+  return { ...sh, color: color ?? m.color, glass: glassFor(m, sh.width, sh.height) };
+};
+const pane = (id: string, label: string, preset: string, sh: Partial<ShapeSpec> & { width: number; height: number }): PieceDef => one(id, label, 'vidro', glassy(preset, sh), glassPreset(preset)!.color);
+const LENS = 'M17 10 A7 7 0 1 1 3 10 A7 7 0 1 1 17 10 M15 15 L21 21';
 
 /** A setinha do cursor: a ponta é o canto de cima à esquerda. */
 const CURSOR = 'M0 0 L0 17.2 L4.1 13.4 L6.8 19.6 L9.6 18.4 L6.9 12.3 L12.4 12.3 Z';
@@ -202,7 +212,7 @@ export const PIECES: PieceDef[] = [
     color: '#ffffff',
     parts: (g) => [
       { key: 'fundo', name: 'Fundo', shape: { type: 'rect', width: 820, height: 120, radius: 60, color: g.color }, shadow: card },
-      { key: 'lupa', name: 'Lupa', x: -346, shape: { type: 'path', d: 'M17 10 A7 7 0 1 1 3 10 A7 7 0 1 1 17 10 M15 15 L21 21', width: 46, height: 46, stroke: SOFT, strokeWidth: 7, hollow: true } },
+      { key: 'lupa', name: 'Lupa', x: -346, shape: { type: 'path', d: LENS, width: 46, height: 46, stroke: SOFT, strokeWidth: 7, hollow: true } },
       { key: 'texto', name: 'Texto digitado', x: -296, text: g.text, size: 42, left: true, style: { color: INK, fontWeight: 500 }, extra: { textFx: { in: { effect: 'typewriter' } } } },
     ],
   },
@@ -250,6 +260,51 @@ export const PIECES: PieceDef[] = [
       { key: 'topo', name: 'Topo colorido', y: -84, shape: { type: 'path', d: 'M0 212 L0 40 A40 40 0 0 1 40 0 L580 0 A40 40 0 0 1 620 40 L620 212 Z', width: 620, height: 212, color: g.color } },
       { key: 'texto', name: 'Título', x: -270, y: 70, text: g.text, size: 44, left: true, style: { color: INK, fontWeight: 700 } },
       ...(g.text2 ? [{ key: 'texto2', name: 'Frase', x: -270, y: 128, text: g.text2, size: 32, left: true, style: { color: SOFT, fontWeight: 500 } }] : []),
+    ],
+  },
+
+  pane('vidro-painel', 'Painel fosco', 'fosco', { type: 'rect', width: 640, height: 400, radius: 64 }),
+  pane('vidro-liquido', 'Painel líquido', 'liquido', { type: 'rect', width: 640, height: 400, radius: 90 }),
+  pane('vidro-escuro', 'Painel escuro', 'escuro', { type: 'rect', width: 640, height: 400, radius: 64 }),
+  pane('vidro-gota', 'Gota redonda', 'liquido', { type: 'ellipse', width: 380, height: 380 }),
+  pane('vidro-lupa', 'Lupa', 'lupa', { type: 'ellipse', width: 380, height: 380 }),
+  {
+    id: 'vidro-botao',
+    label: 'Botão de vidro',
+    group: 'vidro',
+    text: 'Começar agora',
+    color: '#ffffff',
+    parts: (g) => [
+      { key: 'fundo', name: 'Vidro', shape: glassy('liquido', { type: 'rect', width: Math.max(260, g.text.length * 29 + 150), height: 136, radius: 68 }, g.color) },
+      { key: 'texto', name: 'Texto', text: g.text, size: 48, style: { fontWeight: 700 } },
+    ],
+  },
+  {
+    id: 'vidro-busca',
+    label: 'Busca de vidro',
+    group: 'vidro',
+    text: 'o que você procura?',
+    color: '#ffffff',
+    parts: (g) => [
+      // A luz passeia pela borda enquanto o texto é digitado.
+      { key: 'fundo', name: 'Vidro', shape: glassy('fosco', { type: 'rect', width: 860, height: 128, radius: 64 }, g.color), keys: { glassLight: [[0, -75, 'easeInOut'], [2.5, 75]] } },
+      { key: 'lupa', name: 'Lupa', x: -362, shape: { type: 'path', d: LENS, width: 48, height: 48, stroke: '#ffffff', strokeWidth: 6, hollow: true } },
+      { key: 'texto', name: 'Texto digitado', x: -308, text: g.text, size: 46, left: true, style: { fontWeight: 500 }, extra: { textFx: { in: { effect: 'typewriter' } } } },
+    ],
+  },
+  {
+    id: 'vidro-musica',
+    label: 'Música tocando',
+    group: 'vidro',
+    text: 'Nome da música',
+    text2: 'Artista',
+    color: '#0b0f14',
+    parts: (g) => [
+      { key: 'fundo', name: 'Vidro', shape: glassy('escuro', { type: 'rect', width: 560, height: 144, radius: 72 }, g.color) },
+      { key: 'disco', name: 'Bolinha', x: -208, shape: { type: 'ellipse', width: 92, height: 92, color: '#ffffff' } },
+      { key: 'nota', name: 'Nota', x: -210, shape: { type: 'path', d: 'M9 17.5 A3 2.6 0 1 1 7.4 15.2 L7.4 4 L19 2 L19 15 A3 2.6 0 1 1 17.4 12.8 L17.4 6.4 L9 7.9 Z', width: 46, height: 52, color: INK } },
+      { key: 'texto', name: 'Música', x: -140, y: g.text2 ? -24 : 0, text: g.text, size: 42, left: true, style: { fontWeight: 700 } },
+      ...(g.text2 ? [{ key: 'texto2', name: 'Artista', x: -140, y: 28, text: g.text2, size: 32, left: true, style: { color: '#ffffffb3', fontWeight: 500 } }] : []),
     ],
   },
 ];
@@ -315,7 +370,7 @@ export function pieceOps(p: Project, s: AddPieceSpec): Op[] {
   const [x, y] = [s.x ?? 0, s.y ?? (kb ? px((H - kb.height! * k) / 2) : 0)];
   if (kb && typed) kb.keyboard = { ...kb.keyboard!, from: typed.id };
   // Uma camada só (as formas, o balão): entra sem grupo.
-  const alone = def.group !== 'pecas' || (parts.length === 1 && !parts[0].key);
+  const alone = parts.length === 1 && !parts[0].key;
   const id = s.id ?? newId(!alone ? 'grp' : parts[0].shape ? 'shp' : 'ttl');
   const level = frontLevelAt(p, at, at + duration);
   const name = freshName(p, def.label);
@@ -360,6 +415,7 @@ function sized(sh: Partial<ShapeSpec>, k: number, pair: Clip[]): Partial<ShapeSp
   const out: Partial<ShapeSpec> = { ...sh };
   for (const f of ['width', 'height', 'strokeWidth', 'radius', 'blur', 'dash', 'gap', 'dashMove'] as const) if (sh[f] !== undefined) out[f] = px(sh[f]! * k);
   if (sh.points) out.points = sh.points.map(([a, b]) => [px(a * k), px(b * k)]);
+  if (sh.glass) out.glass = scaleGlass(sh.glass, k);
   if (pair.length) Object.assign(out, { linkA: { clipId: pair[0].id, side: 'auto' }, linkB: { clipId: pair[1].id, side: 'auto' } });
   return out;
 }

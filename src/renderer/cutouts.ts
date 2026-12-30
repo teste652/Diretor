@@ -14,6 +14,7 @@ import type { PrepPoint } from '../core/prepWatch';
 import { FRAME_SLACK } from '../core/time';
 import './matteEdgePass';
 import './lumaPass';
+import './glassPass';
 import { session } from './store';
 
 export type CutoutState =

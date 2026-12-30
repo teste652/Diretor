@@ -29,6 +29,8 @@ export function hasLook(c: Clip, prop: string): boolean {
   if (!d?.look || !d.kinds.includes(c.kind)) return false;
   if (d.look.length > 1 && !get(c, d.look.slice(0, -1))) return false;
   if (prop === 'shapeStroke' || prop === 'drawFrom' || prop === 'drawTo') return c.kind === 'shape' && !!c.shape.stroke;
+  // O vidro não tem o desfoque da forma: o dele é o glassBlur.
+  if (prop === 'shapeBlur') return c.kind === 'shape' && !c.shape.glass;
   if (prop === 'lineBend') return c.kind === 'shape' && c.shape.points?.length === 2;
   if (prop === 'shapeAngle') return c.kind === 'shape' && !!c.shape.color2;
   if (prop === 'shapeRadialX' || prop === 'shapeRadialY' || prop === 'shapeRadialReach') return c.kind === 'shape' && !!c.shape.color2 && !!c.shape.radial;
@@ -53,6 +55,7 @@ export function lookNow(c: Clip, prop: string, t: number): number | undefined {
 export function lookHint(prop: string): string {
   if (prop.startsWith('shadow')) return `{"${/^shadow[23]/.exec(prop)?.[0] ?? 'shadow'}":{}}`;
   if (prop.startsWith('dots')) return '{"shape":{"pattern":{"type":"dots","react":{"to":<id da onda>}}}}';
+  if (prop.startsWith('glass')) return '{"shape":{"glass":{}}}';
   if (prop.startsWith('wave')) return 'uma Onda em círculo: addClip kind "shape" com "wave":{"out":<id>,"in":<id>}';
   if (prop.startsWith('neon')) return '{"style":{"neon":{}}}';
   if (prop === 'textStroke') return '{"style":{"stroke":"#000000"}}';
