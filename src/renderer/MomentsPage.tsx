@@ -2,10 +2,10 @@
 // curto, com o motivo de cada um e de onde ele veio (gráfico, comentário com minuto, comentário ligado pela IA).
 
 import { type KeyboardEvent, useEffect, useMemo, useRef, useState, useSyncExternalStore } from 'react';
-import { clockText } from '../core/download';
-import { heatPeaks, LENGTHS, type MomentClip, type MomentsReport, reasons } from '../core/moments';
+import { clockText, humanSize } from '../core/download';
+import { type ClipOrder, heatPeaks, inOrder, LENGTHS, type MomentClip, type MomentsReport, reasons } from '../core/moments';
 import { studio } from './coverStudio';
-import { statusText, updateTool, useDownloads } from './downloads';
+import { type DlItem, statusText, updateTool, useDownloads } from './downloads';
 import { moments, type MomentStep, type StepState } from './momentsStudio';
 import { useSession } from './store';
 import { Icon, showToast } from './ui';
@@ -210,12 +210,48 @@ function Empty() {
   );
 }
 
+/** O vídeo inteiro deste link: o andamento do download e, no projeto, o botão de cortar nos trechos. */
+function Whole({ r }: { r: MomentsReport }) {
+  useDownloads();
+  useSession();
+  const [busy, setBusy] = useState(false);
+  const full = moments.wholeItem(r);
+  const here = !!moments.wholeOf(r);
+  const bad = full && !here && !going(full) && (full.error ?? full.addNote);
+  if (!r.clips.length || (!here && !going(full) && !bad)) return null;
+  const cut = here && moments.isCut(r);
+  return (
+    <div className="mm-whole" data-testid="moments-whole">
+      <span>
+        <b>Vídeo inteiro</b> <small className={bad ? 'mm-bad' : ''}>{bad || (here ? (cut ? 'no projeto, já cortado nestes trechos' : 'no projeto') : statusText(full!))}</small>
+      </span>
+      {bad && (
+        <button className="btn small" onClick={() => moments.bringWhole()}>
+          Tentar de novo
+        </button>
+      )}
+      {here && !cut && (
+        <button className="btn small" disabled={busy} title="Divide o vídeo no começo e no fim de cada trecho e põe uma etiqueta em cada um. Nada é apagado, e o Ctrl+Z desfaz." onClick={() => (setBusy(true), void moments.cutWhole().then((ok) => ok && moments.show(inOrder(r.clips, 'video')[0].c)).finally(() => setBusy(false)))} data-testid="moments-cut">
+          {Icon.scissors} Cortar nos trechos
+        </button>
+      )}
+    </div>
+  );
+}
+
+const ORDER_KEY = 'diretor.momentos.ordem';
+const ORDERS: { id: ClipOrder; label: string; hint: string }[] = [
+  { id: 'melhor', label: 'Mais interessantes', hint: 'Do que mais deve prender para o que menos deve, na opinião da IA' },
+  { id: 'video', label: 'Ordem do vídeo', hint: 'Do primeiro que aparece no vídeo para o último' },
+];
+
 function Report({ r }: { r: MomentsReport }) {
   const [on, setOn] = useState<number | null>(null);
+  const [order, setOrder] = useState<ClipOrder>(() => (localStorage.getItem(ORDER_KEY) === 'video' ? 'video' : 'melhor'));
   const list = useRef<HTMLDivElement>(null);
   const show = (i: number) => {
     setOn(i);
-    list.current?.children[i]?.scrollIntoView({ block: 'start', behavior: 'smooth' });
+    list.current?.querySelector(`[data-testid="moments-clip-${i}"]`)?.scrollIntoView({ block: 'start', behavior: 'smooth' });
   };
   const date = r.stats.date ? `${r.stats.date.slice(6)}/${r.stats.date.slice(4, 6)}/${r.stats.date.slice(0, 4)}` : null;
   return (
@@ -239,13 +275,26 @@ function Report({ r }: { r: MomentsReport }) {
       <Heat r={r} on={on} onPick={show} />
       {r.audience && <Audience r={r} />}
       {r.clips.length > 0 && (
-        <h3 className="mm-title">
-          {r.clips.length} {r.clips.length === 1 ? 'trecho para vídeo curto' : 'trechos para vídeo curto'}
-        </h3>
+        <div className="mm-title">
+          <h3>
+            {r.clips.length} {r.clips.length === 1 ? 'trecho para vídeo curto' : 'trechos para vídeo curto'}
+          </h3>
+          {r.clips.length > 1 && (
+            <div className="seg" role="radiogroup" aria-label="Ordem dos trechos">
+              {ORDERS.map((o) => (
+                <button key={o.id} role="radio" aria-checked={order === o.id} className={order === o.id ? 'on' : ''} title={o.hint} onClick={() => (localStorage.setItem(ORDER_KEY, o.id), setOrder(o.id))} data-testid={`moments-order-${o.id}`}>
+                  {o.label}
+                </button>
+              ))}
+            </div>
+          )}
+          {r.clips.length > 1 && order === 'video' && <p>O número é a colocação: o 1 é o mais interessante.</p>}
+        </div>
       )}
+      <Whole r={r} />
       <div className="mm-clips" ref={list}>
-        {r.clips.map((c, i) => (
-          <Clip key={`${c.start}`} r={r} c={c} n={i + 1} on={on === i} />
+        {inOrder(r.clips, order).map(({ c, n }) => (
+          <Clip key={`${c.start}`} r={r} c={c} n={n} on={on === n - 1} />
         ))}
       </div>
     </div>
@@ -354,13 +403,20 @@ function Audience({ r }: { r: MomentsReport }) {
 // ---------- um trecho ----------
 const REASON_ICON = { heat: '▲', cited: '◷', linked: '❝' };
 
+const going = (d: DlItem | null) => !!d && (d.adding || ['queued', 'starting', 'downloading', 'processing'].includes(d.status));
+
 function Clip({ r, c, n, on }: { r: MomentsReport; c: MomentClip; n: number; on: boolean }) {
   useDownloads();
   useSession();
   const [all, setAll] = useState(false);
   const it = moments.itemOf(r, c);
   const here = moments.mediaOf(r, c);
-  const moving = !!it && (it.adding || ['queued', 'starting', 'downloading', 'processing'].includes(it.status));
+  const moving = going(it);
+  const full = moments.wholeItem(r);
+  const fullHere = !!moments.wholeOf(r);
+  const fullMoving = !fullHere && going(full);
+  const { cutWhole } = useMoments();
+  const [bringing, setBringing] = useState(false);
   const [asking, setAsking] = useState(false);
   const failed = it && !here && (it.status === 'error' || it.addNote);
   return (
@@ -437,12 +493,35 @@ function Clip({ r, c, n, on }: { r: MomentsReport; c: MomentClip; n: number; on:
         <button className="btn primary" disabled={asking} title="Baixa só este trecho, põe no projeto e pede a edição ao Claude escolhido no chat" onClick={() => (setAsking(true), void moments.edit(c).finally(() => setAsking(false)))} data-testid={`moments-edit-${n - 1}`}>
           {Icon.spark} Editar com o Claude
         </button>
-        <button className="btn" disabled={moving || !!here} title="Baixa só este trecho (com 2 s de sobra de cada lado) e põe na Mídia" onClick={() => moments.bring(c)} data-testid={`moments-bring-${n - 1}`}>
-          {Icon.download} {here ? 'Já está no projeto' : moving ? 'Trazendo…' : 'Levar para o projeto'}
+        <button className={`btn${bringing ? ' on' : ''}`} aria-expanded={bringing} title="Só este trecho ou o vídeo inteiro" onClick={() => setBringing(!bringing)} data-testid={`moments-bring-${n - 1}`}>
+          {Icon.download} Levar para o projeto
         </button>
+        {fullHere && (
+          <button className="btn" title="Abre o Editar no começo deste trecho" onClick={() => moments.show(c)} data-testid={`moments-show-${n - 1}`}>
+            {Icon.scissors} Ver no vídeo inteiro
+          </button>
+        )}
         {it && moving && <small data-testid={`moments-status-${n - 1}`}>{statusText(it)}</small>}
         {failed && <small className="mm-bad">{it.error ?? it.addNote}</small>}
       </div>
+      {bringing && (
+        <div className="mm-bring" data-testid={`moments-choice-${n - 1}`}>
+          <button className="btn" disabled={moving || !!here} title="Baixa só este trecho, com 2 s de sobra de cada lado" onClick={() => (moments.bring(c), setBringing(false))} data-testid={`moments-part-${n - 1}`}>
+            <b>Só o trecho</b>
+            <small>{here ? 'Já está no projeto' : moving ? 'Trazendo…' : `${lengthOf(c)} · mais rápido`}</small>
+          </button>
+          <button className="btn" disabled={fullMoving || fullHere} title="Baixa o vídeo inteiro em até Full HD" onClick={() => (moments.bringWhole(), setBringing(false))} data-testid={`moments-whole-${n - 1}`}>
+            <b>Vídeo inteiro</b>
+            <small>{fullHere ? 'Já está no projeto' : fullMoving ? 'Trazendo…' : [at(r.duration), r.bytes && `cerca de ${humanSize(r.bytes)}`].filter(Boolean).join(' · ')}</small>
+          </button>
+          {!fullHere && !fullMoving && (
+            <label title="O vídeo entra dividido no começo e no fim de cada trecho, com uma etiqueta em cada um. Nada é apagado.">
+              <input type="checkbox" checked={cutWhole} onChange={(e) => moments.setCutWhole(e.target.checked)} data-testid={`moments-cut-${n - 1}`} />
+              Já cortar o vídeo inteiro nos trechos
+            </label>
+          )}
+        </div>
+      )}
     </article>
   );
 }

@@ -1656,7 +1656,9 @@ const ClipBlock = memo(function ClipBlock(props: {
       }
     }
   }
-  const label = clipLabel(c);
+  // Etiqueta com nome bem no começo do clipe (os trechos dos Melhores momentos): o bloco mostra esse nome, e não o do arquivo.
+  const head = props.tags?.find((t) => t.name && t.at < 0.05);
+  const label = head?.name ?? clipLabel(c);
   const inset = props.width > 12 ? 2 : 0;
   return (
     <>
@@ -1694,7 +1696,7 @@ const ClipBlock = memo(function ClipBlock(props: {
         )}
         {props.covered && <CoveredZones clip={c} covered={props.covered} pps={props.pps} />}
         <div className="handle l" onPointerDown={(e) => props.onDown(c.id, 'trimL', e)} />
-        <span className="label">
+        <span className={`label${head ? ' after-tag' : ''}`}>
           {props.isNewDraft ? 'Rascunho da IA · ' : ''}
           {props.gone && <i className="d3 gone" data-testid="clip-gone">arquivo apagado</i>}
           {in3D(c) && <i className="d3">3D</i>}

@@ -34,8 +34,8 @@ function TagPin(props: {
   const t = props.tag;
   return (
     <div
-      className={`tag-pin on-${props.where}${props.selected ? ' sel' : ''}${props.dragging ? ' dragging' : ''}`}
-      style={{ ...tagStyle(t), left: props.x }}
+      className={`tag-pin on-${props.where}${props.where === 'clip' && props.x < 9 ? ' at-edge' : ''}${props.selected ? ' sel' : ''}${props.dragging ? ' dragging' : ''}`}
+      style={{ ...tagStyle(t), left: props.where === 'clip' ? Math.max(0, props.x) : props.x }}
       title={`${tagLabel(t)} (${t.color}) em ${fmtTime(props.time)}${props.where === 'clip' ? ', presa neste clipe' : ''}. Clique: vai até ela. Arraste para mudar o quadro. Botão direito: nome, cor e mais.`}
       onPointerDown={(e) => props.onDown(t.id, e)}
       onContextMenu={openMenu(t)}

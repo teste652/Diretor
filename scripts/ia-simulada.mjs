@@ -75,7 +75,7 @@ if (codex ? !argv.some((a) => a.startsWith('mcp_servers.')) : !valueOf('--mcp-co
         JSON.stringify({
           clips: [
             { start: 124, end: 129, first: 'eu perdi tudo em um', last: 'coragem de começar de novo', title: 'Perdi tudo em um dia', why: 'Abre com uma perda enorme e vira a história em uma frase: quem nunca viu o vídeo quer saber como.', context: 'Ele faliu em 2019', comments: [], score: 9, edit: ['Destacar PERDI TUDO na legenda', 'Silêncio de meio segundo antes de “coragem”'] },
-            ...(curto ? [] : [{ start: 360, end: 371, first: 'ninguém te conta isso mas', last: 'e isso muda tudo', title: 'O que o primeiro cliente compra', why: 'Promete um segredo e entrega em 10 segundos.', context: '', comments: [id('o primeiro cliente')].filter(Boolean), score: 8, edit: ['Destacar CERTEZA'] }]),
+            ...(curto ? [] : [{ start: 360, end: 371, first: 'ninguém te conta isso mas', last: 'e isso muda tudo', title: 'O que o primeiro cliente compra', why: 'Promete um segredo e entrega em 10 segundos.', context: '', comments: [id('o primeiro cliente')].filter(Boolean), score: 8, edit: ['Destacar CERTEZA'] }, { start: 2, end: 8, first: 'oi gente sejam muito bem', last: 'episódio do nosso podcast', title: 'A abertura do episódio', why: 'Apresenta o assunto, mas prende menos.', context: '', comments: [], score: 4, edit: ['Entrar direto na frase'] }]),
           ],
           audience: { liked: ['A virada depois de perder tudo'], who: ['Gente que começou a vender por conta própria'], wants: ['Um episódio sobre achar o primeiro cliente'] },
         }) +

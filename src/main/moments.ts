@@ -6,7 +6,7 @@ import { mkdirSync, mkdtempSync, readdirSync, readFileSync, renameSync, rmSync, 
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { youtubeId } from '../core/cover';
-import { commentArgs, type CookieBrowser, friendlyError, speechAudioArgs, subtitleArgs } from '../core/download';
+import { commentArgs, type CookieBrowser, friendlyError, speechAudioArgs, subtitleArgs, wholeBytes } from '../core/download';
 import {
   chaptersOf,
   COMMENTS_MAX,
@@ -35,6 +35,7 @@ export type MomentsRead = {
   channel: string | null;
   duration: number;
   thumb: string | null;
+  bytes: number | null;
   /** O que o baixador guardou deste vídeo: a fala, o som e o download do trecho partem daqui, sem ler o link de novo. */
   analysisId: string | null;
   login: CookieBrowser | null;
@@ -100,6 +101,7 @@ export function registerMoments(reader: VideoReader) {
       channel: r.info.uploader,
       duration: r.info.duration,
       thumb: await reader.thumb(r.info.thumbnail),
+      bytes: wholeBytes(r.entry, 1080),
       analysisId: r.analysisId,
       login: r.login,
       heat: heatOf(r.entry),

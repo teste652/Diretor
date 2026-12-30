@@ -72,7 +72,7 @@ export function SourceVideoPreview({ media, fullscreen, enterFullscreen, onPlayb
   const [failed, setFailed] = useState(false);
   const [clockNow, setClockNow] = useState({ time: 0, duration: media.duration });
   // Início e fim de um pedaço do arquivo (o I e o O do Premiere): só esse pedaço vai para a linha do tempo.
-  const [mark, setMark] = useState<{ in: number | null; out: number | null }>({ in: null, out: null });
+  const [mark, setMark] = useState<{ in: number | null; out: number | null }>(() => sourcePreview.part() ?? { in: null, out: null });
   const now = () => sourceVideo?.currentTime ?? 0;
   const markIn = () => setMark((m) => ({ in: now(), out: m.out !== null && m.out > now() ? m.out : null }));
   const markOut = () => setMark((m) => ({ in: m.in !== null && m.in < now() ? m.in : null, out: now() }));

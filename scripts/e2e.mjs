@@ -15484,7 +15484,7 @@ await app.close();
   const appY = await _electron.launch({
     executablePath: installed ?? electronPath,
     args: [...(installed ? [] : ['dist/main/main.cjs']), ...(process.platform === 'linux' ? ['--no-sandbox'] : []), '--disable-gpu', '--enable-unsafe-swiftshader', ...(process.env.DIRETOR_TESTE_FOTOS ? ['--force-device-scale-factor=2'] : [])],
-    env: { ...appEnv, DIRETOR_BRIDGE_FILE: ponteY, DIRETOR_USER_DATA: join(pasta, 'perfil'), DIRETOR_PROJECTS_DIR: join(pasta, 'projetos'), DIRETOR_IA_LOG: join(pasta, 'ia.jsonl'), DIRETOR_YTDLP: resolve('scripts', 'ytdlp-simulado.mjs'), DIRETOR_YTDLP_LOG: logY, DIRETOR_TESTE_FOLHAS: folha, DIRETOR_TESTE_VIDEO: `http://127.0.0.1:${site.address().port}/v.mp4` },
+    env: { ...appEnv, DIRETOR_BRIDGE_FILE: ponteY, DIRETOR_USER_DATA: join(pasta, 'perfil'), DIRETOR_PROJECTS_DIR: join(pasta, 'projetos'), DIRETOR_IA_LOG: join(pasta, 'ia.jsonl'), DIRETOR_YTDLP: resolve('scripts', 'ytdlp-simulado.mjs'), DIRETOR_YTDLP_LOG: logY, DIRETOR_TESTE_FOLHAS: folha, DIRETOR_TESTE_ARQUIVO: longo, DIRETOR_TESTE_VIDEO: `http://127.0.0.1:${site.address().port}/v.mp4` },
   });
   const pageY = await appY.firstWindow();
   await appY.evaluate(({ BrowserWindow }) => BrowserWindow.getAllWindows()[0].setContentSize(1536, 820));
@@ -15514,13 +15514,22 @@ await app.close();
   check('Melhores momentos: só aceita link do YouTube', /YouTube/.test(recusa), recusa);
   check(
     'Melhores momentos: o corte cai na primeira e na última palavra da frase, com o gráfico, o minuto citado e o comentário ligado pela IA separados',
-    r?.clips.length === 2 && Math.abs(a.start - 119.8) < 0.1 && a.end > 131 && a.end < 134 && a.peak && a.cited === 1 && a.comments[0].link === 'minuto' && !b.cited && b.comments[0]?.link === 'ia' && r.commentCount === 5 && r.speech === 'youtube',
+    r?.clips.length === 3 && Math.abs(a.start - 119.8) < 0.1 && a.end > 131 && a.end < 134 && a.peak && a.cited === 1 && a.comments[0].link === 'minuto' && !b.cited && b.comments[0]?.link === 'ia' && r.commentCount === 5 && r.speech === 'youtube',
     JSON.stringify(r?.clips.map((c) => ({ ...c, prints: c.prints.length }))),
   );
   check('Melhores momentos: os prints de cada trecho e o enquadramento que a IA viu neles', a?.prints.length >= 2 && /rosto/.test(a.frame) && a.edit.length === 3, JSON.stringify([a?.prints.length, a?.frame]));
   const pedidos = readFileSync(join(pasta, 'ia.jsonl'), 'utf8').trim().split('\n').map((l) => JSON.parse(l));
   const nomes = readFileSync(join(pasta, 'perfil', 'momentos', 'simulado001.json'), 'utf8') + JSON.stringify(pedidos);
   check('Melhores momentos: a IA responde sem o conector, recebe a folha dos prints, e o nome de quem comentou não é guardado nem mandado', pedidos.length === 2 && pedidos[1].images === 1 && !/Fulana/.test(nomes), JSON.stringify(pedidos.map((p) => p.images)));
+  const ordem = () => pageY.evaluate(() => [...document.querySelectorAll('.mm-clip .mm-n')].map((e) => e.textContent).join(' '));
+  const antes = await ordem();
+  await pageY.getByTestId('moments-order-video').click();
+  const noVideo = await ordem();
+  await foto('3-ordem-do-video');
+  await pageY.getByTestId('moments-band-1').click();
+  const aceso = await pageY.locator('.mm-clip.on .mm-n').textContent();
+  await pageY.getByTestId('moments-order-melhor').click();
+  check('Melhores momentos: do mais interessante para o menos ou na ordem do vídeo, com o número da colocação nas duas', antes === '1 2 3' && noVideo === '3 1 2' && aceso === '2' && (await ordem()) === '1 2 3', JSON.stringify({ antes, noVideo, aceso }));
   await pageY.getByTestId('moments-band-1').click();
   await pageY.waitForTimeout(700);
   await foto('4-trecho-2');
@@ -15531,7 +15540,7 @@ await app.close();
   const toolY = async (name, args = {}) => JSON.parse((await cliY.callTool({ name, arguments: args })).content[0].text);
   const avisos = await toolY('get_user_messages');
   const visto = await toolY('get_moments');
-  check('Claude de fora: fica sabendo do vídeo que a pessoa analisou na tela e lê os trechos', /simulado001/.test(JSON.stringify(avisos)) && visto.state === 'ready' && visto.clips.length === 2 && visto.peaks.length >= 2 && visto.video.views === 2006542, JSON.stringify(avisos).slice(0, 300));
+  check('Claude de fora: fica sabendo do vídeo que a pessoa analisou na tela e lê os trechos', /simulado001/.test(JSON.stringify(avisos)) && visto.state === 'ready' && visto.clips.length === 3 && visto.peaks.length >= 2 && visto.video.views === 2006542, JSON.stringify(avisos).slice(0, 300));
   const pronto = await toolY('find_moments', { url: 'https://www.youtube.com/watch?v=simulado001' });
   const lidos = readFileSync(logY, 'utf8').split('\n').filter((l) => l.includes('--write-comments')).length;
   check('Claude de fora: pedir de novo o vídeo já pronto não lê tudo outra vez', pronto.state === 'ready' && lidos === 1, String(lidos));
@@ -15548,13 +15557,66 @@ await app.close();
     JSON.stringify({ trazido: { ...trazido, request: undefined }, noProjeto }),
   );
   // "Editar com o Claude" na tela, com o Claude Desktop escolhido: o trecho vai para a Mídia e o pedido para a caixa dele.
-  check('Melhores momentos: trazer um trecho não tira a pessoa da tela Melhores momentos', await pageY.getByTestId('moments-edit-1').isVisible());
+  await pageY.waitForTimeout(700);
+  check('Melhores momentos: trazer um trecho não tira a pessoa da tela', (await pageY.evaluate(() => window.__diretor.pages.get())) === 'momentos');
   await pageY.getByTestId('ai-route').click();
   await pageY.getByTestId('moments-edit-1').click();
   const pedido = await toolY('get_user_messages', { waitSeconds: 40 });
   check('Editar com o Claude: o trecho vai para a Mídia e o pedido, com as ideias de edição, para o Claude escolhido no chat', /trecho 2[\s\S]*mediaId med[\s\S]*CERTEZA/.test(JSON.stringify(pedido)), JSON.stringify(pedido).slice(0, 400));
   await foto('5-pedido');
-  await pageY.waitForFunction(() => document.querySelector('.app').classList.contains('page-editar'), null, { timeout: 5000 });
+  await pageY.waitForFunction(() => window.__diretor.pages.get() === 'editar', null, { timeout: 5000 });
+
+  // O vídeo inteiro. Neste projeto, que já tem vídeo, ele fica na Mídia; o botão põe na linha do tempo e corta nos trechos.
+  const linha = () =>
+    pageY.evaluate(() => {
+      const p = window.__diretor.session.project;
+      const m = p.media.find((x) => x.path.endsWith('[simulado001].mp4'));
+      return { page: window.__diretor.pages.get(), whole: m?.id ?? null, clips: p.clips.filter((c) => c.kind === 'video' && c.mediaId === m?.id).sort((x, y) => x.start - y.start).map((c) => [c.id, c.start, c.in, c.duration]), tags: (p.tags ?? []).map((t) => [t.n, t.name, t.clipId, t.at]) };
+    });
+  await pageY.keyboard.press('Shift+Digit8');
+  await pageY.getByTestId('moments-bring-0').click();
+  await pageY.getByTestId('moments-choice-0').scrollIntoViewIfNeeded();
+  await pageY.waitForTimeout(process.env.DIRETOR_TESTE_FOTOS ? 4000 : 0);
+  await foto('8-levar');
+  const opcoes = await pageY.getByTestId('moments-choice-0').innerText();
+  const ligada = await pageY.getByTestId('moments-cut-0').isChecked();
+  await pageY.getByTestId('moments-whole-0').click();
+  await pageY.getByTestId('moments-cut').waitFor({ timeout: 40_000 });
+  const naMidia = await linha();
+  check('Levar para o projeto: só o trecho ou o vídeo inteiro (com a duração e o tamanho); em projeto com vídeo, ele fica na Mídia', /250 MB/.test(opcoes) && ligada && naMidia.whole && naMidia.clips.length === 0 && naMidia.page === 'momentos', JSON.stringify({ opcoes, naMidia }));
+  await pageY.getByTestId('moments-cut').click();
+  await pageY.waitForFunction(() => window.__diretor.pages.get() === 'editar' && window.__diretor.session.project.tags?.length === 3, null, { timeout: 10_000 });
+  const cortado = await linha();
+  const partes = [...r.clips].sort((x, y) => x.start - y.start);
+  const certo = (l) => l.clips.length === 7 && partes.every((x, i) => Math.abs(l.clips[i * 2 + 1][2] - x.start) < 0.06 && Math.abs(l.clips[i * 2 + 1][3] - (x.end - x.start)) < 0.1) && l.tags.every(([, nome, clip, at]) => at < 0.05 && l.clips.some((c) => c[0] === clip && Math.abs(c[2] - r.clips[Number(nome[7]) - 1].start) < 0.06));
+  check('Cortar nos trechos: divide no começo e no fim de cada um, com a etiqueta do trecho, sem apagar nada', certo(cortado) && Math.abs(cortado.clips.reduce((s, c) => s + c[3], 0) - 600) < 0.2, JSON.stringify(cortado));
+  await pageY.waitForTimeout(1200);
+  const nome = await pageY.evaluate((id) => document.querySelector(`.clip[data-clip="${id}"] .label`)?.textContent, cortado.clips[1][0]);
+  const seta = await pageY.evaluate((id) => {
+    const clip = document.querySelector(`.clip[data-clip="${id}"]`).getBoundingClientRect();
+    const pin = document.querySelector(`.clip[data-clip="${id}"] .tag-pin`).getBoundingClientRect();
+    return pin.left >= clip.left;
+  }, cortado.clips[1][0]);
+  check('O pedaço de cada trecho mostra o nome dele na linha do tempo, com a setinha inteira', nome === 'Trecho 3: A abertura do episódio' && seta, String(nome));
+  await foto('9-cortado');
+  await pageY.keyboard.press('Control+z');
+  const desfeito = await linha();
+  await pageY.keyboard.press('Control+y');
+  check('Um Ctrl+Z desfaz todos os cortes e as etiquetas', desfeito.clips.length === 1 && desfeito.tags.length === 0 && (await linha()).clips.length === 7, JSON.stringify(desfeito));
+  await pageY.keyboard.press('Shift+Digit8');
+  await pageY.getByTestId('moments-show-1').click();
+  const noTrecho = await pageY.evaluate(() => [window.__diretor.pages.get(), window.__diretor.playback.get().time]);
+  check('Ver no vídeo inteiro: abre o Editar com a agulha no começo do trecho', noTrecho[0] === 'editar' && cortado.clips.some((c) => Math.abs(c[1] - noTrecho[1]) < 0.06 && Math.abs(c[2] - r.clips[1].start) < 0.06), JSON.stringify(noTrecho));
+  // Projeto novo, pelo Claude de fora: o vídeo já baixado entra sem baixar de novo, na linha do tempo e já cortado.
+  await pageY.evaluate(() => window.__diretor.createNew({ width: 1080, height: 1920 }, 30));
+  await pageY.waitForFunction(() => window.__diretor.session.project.media.length === 0);
+  const inteiro = await toolY('bring_moment', { whole: true });
+  const novo = await linha();
+  const baixados = readFileSync(logY, 'utf8').split('\n').filter((l) => l.includes('--print-to-file')).length;
+  check('Claude de fora: o vídeo inteiro entra já cortado num projeto novo, sem baixar outra vez', inteiro.state === 'ready' && inteiro.cut === true && certo(novo) && baixados === 1, JSON.stringify({ inteiro, novo, baixados }));
+  await pageY.keyboard.press('Shift+Digit8');
+  await pageY.getByTestId('moments-whole').scrollIntoViewIfNeeded();
+  await foto('10-ja-cortado');
   const outro = await toolY('find_moments', { maxLength: 30 });
   check('Claude de fora: outro tamanho escolhe de novo, sem reler o vídeo, e a tela mostra', outro.state === 'ready' && outro.clips.length === 1 && (await st()).maxLength === 30 && readFileSync(logY, 'utf8').split('\n').filter((l) => l.includes('--write-comments')).length === 1, JSON.stringify(outro.error ?? outro.clips?.length));
   await pageY.keyboard.press('Shift+Digit8');

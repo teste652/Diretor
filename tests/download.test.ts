@@ -22,6 +22,7 @@ import {
   normalizeUrl,
   overallFraction,
   parseInfo,
+  wholeBytes,
   parseLine,
   parseClock,
   parseVersion,
@@ -545,5 +546,15 @@ describe('vídeo que pede login (restrição de idade)', () => {
     expect(win.find((b) => b.browser === 'edge')?.dir).toBe('C:\\U\\AppData\\Local\\Microsoft\\Edge\\User Data');
     expect(win.map((b) => b.browser)).toEqual(['firefox', 'chrome', 'edge', 'brave', 'opera', 'vivaldi']);
     expect(browserProfileDirs('linux', {}, '/home/b')[0]).toEqual({ browser: 'firefox', dir: '/home/b/.mozilla/firefox' });
+  });
+});
+
+describe('tamanho do vídeo inteiro', () => {
+  const v = (height: number, vcodec: string, filesize: number | null, tbr = 1000) => ({ width: (height * 16) / 9, height, vcodec, acodec: 'none', filesize, tbr });
+  const a = { vcodec: 'none', acodec: 'mp4a.40.2', filesize: 10 };
+  it('soma o vídeo em H.264 na qualidade pedida e o áudio; sem o tamanho, calcula pela taxa', () => {
+    expect(wholeBytes({ duration: 100, formats: [v(2160, 'vp9', 9000), v(1080, 'vp9', 700), v(1080, 'avc1.64', 500), v(720, 'avc1', 200), a, { vcodec: 'none', acodec: 'none', width: 48, height: 27 }] }, 1080)).toBe(510);
+    expect(wholeBytes({ duration: 100, formats: [v(1080, 'avc1', null, 800), a] }, 1080)).toBe(100 * 800 * 125 + 10);
+    expect(wholeBytes({ duration: 100, formats: [] }, 1080)).toBeNull();
   });
 });

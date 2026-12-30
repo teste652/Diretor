@@ -101,6 +101,28 @@ export function parseInfo(json: unknown): VideoInfo | null {
 }
 
 /**
+ * Mais ou menos quantos bytes tem o vídeo inteiro na qualidade `res`, pelo que o site informa (null: não informa). Segue a
+ * escolha do yt-dlp em `videoSort`: a maior qualidade até `res`, em H.264 quando tem, e o melhor áudio AAC à parte.
+ */
+export function wholeBytes(entry: Record<string, unknown>, res: number): number | null {
+  const formats = (Array.isArray(entry.formats) ? (entry.formats as Record<string, unknown>[]) : []).filter((f) => f && typeof f === 'object');
+  const bytes = (f: Record<string, unknown>) => num(f.filesize) ?? num(f.filesize_approx) ?? Math.round((num(f.tbr) ?? 0) * 125 * (num(entry.duration) ?? 0));
+  const side = (f: Record<string, unknown>) => Math.min(num(f.width) ?? Infinity, num(f.height) ?? Infinity);
+  const best = (list: Record<string, unknown>[], codec: RegExp, key: string) => {
+    const good = list.filter((f) => codec.test(String(f[key])));
+    return (good.length ? good : list).sort((a, b) => bytes(b) - bytes(a))[0];
+  };
+  const videos = formats.filter((f) => f.vcodec !== 'none' && Number.isFinite(side(f)) && bytes(f) > 0);
+  if (!videos.length) return null;
+  const sides = videos.map(side);
+  const fits = sides.filter((s) => s <= res);
+  const want = fits.length ? Math.max(...fits) : Math.min(...sides);
+  const video = best(videos.filter((f) => side(f) === want), /^(avc|h264)/, 'vcodec');
+  const audio = video.acodec === 'none' ? best(formats.filter((f) => f.vcodec === 'none' && f.acodec !== 'none' && bytes(f) > 0), /^mp4a/, 'acodec') : null;
+  return bytes(video) + (audio ? bytes(audio) : 0);
+}
+
+/**
  * O texto colado vira um link (ou null). Aceita o link sem "https://" (youtu.be/..., www.tiktok.com/...)
  * e o link no meio de um texto (a legenda copiada de um app de celular, por exemplo).
  */
