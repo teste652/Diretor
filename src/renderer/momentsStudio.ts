@@ -9,6 +9,8 @@ import {
   LOOK_RULES,
   looksPrompt,
   MOMENT_RULES,
+  type ClipOrder,
+  inOrder,
   type MomentClip,
   type MomentComment,
   momentsPrompt,
@@ -28,6 +30,7 @@ import {
 import type { MediaItem } from '../core/model';
 import { momentCutOps, type MomentPart } from '../core/momentCuts';
 import type { AiKind } from '../main/assistant';
+import type { AnsweredBy } from '../shared/aiModels';
 import type { MomentsEntry, MomentsFail } from '../main/moments';
 import { chat } from './chat';
 import { studio } from './coverStudio';
@@ -64,9 +67,12 @@ export interface MomentsState {
   /** A caixinha "Já cortar nos trechos". */
   cutWhole: boolean;
   recent: MomentsEntry[];
+  /** A ordem escolhida: os números dos trechos seguem ela na tela, nas etiquetas e para o Claude. */
+  order: ClipOrder;
 }
 
 const LENGTH_KEY = 'diretor.momentos.tamanho';
+const ORDER_KEY = 'diretor.momentos.ordem';
 const CUT_KEY = 'diretor.momentos.cortar';
 const savedLength = Number(localStorage.getItem(LENGTH_KEY));
 let state: MomentsState = {
@@ -79,6 +85,7 @@ let state: MomentsState = {
   wish: '',
   cutWhole: localStorage.getItem(CUT_KEY) !== 'nao',
   recent: [],
+  order: localStorage.getItem(ORDER_KEY) === 'video' ? 'video' : 'melhor',
 };
 /** O que não precisa estar na tela: a fala inteira, os comentários, as miniaturas e o que o baixador guardou. */
 let data: { words: Word[]; comments: MomentComment[]; board: Storyboard | null; analysisId: string | null; login: CookieBrowser | null; subs: SubChoice | null } = { words: [], comments: [], board: null, analysisId: null, login: null, subs: null };
@@ -143,25 +150,26 @@ const save = async () => {
 
 const input = (r: MomentsReport): PromptInput => ({ title: r.title, channel: r.channel, duration: r.duration, maxLength: r.maxLength, wish: r.wish, heat: r.heat, chapters: r.chapters, words: data.words, comments: data.comments });
 
-async function ask(kind: AiKind, instructions: string, text: string, jpeg?: Uint8Array): Promise<string> {
-  const r = await window.diretor!.coverAsk({ id: runId('ia'), kind, instructions, text, jpeg, long: true });
+async function ask(kind: AiKind, instructions: string, text: string, jpeg?: Uint8Array): Promise<{ text: string; by: AnsweredBy }> {
+  const r = await studio.ask('momentos', { id: runId('ia'), kind, instructions, text, jpeg, long: true });
   if ('cancelled' in r) throw new Halt({ message: '' });
   if ('error' in r) throw new Halt({ message: r.error, kind, login: r.login, fix: r.fix, missing: !!r.missing });
-  return r.text;
+  return r;
 }
 
 /** A IA escolhe os trechos; depois os prints deles, e a IA olha os prints para dizer como enquadrar. */
 async function choose(alive: () => void): Promise<void> {
   await studio.check();
   const kind = studio.get().writer;
-  setStep('escolher', { state: 'doing' });
+  setStep('escolher', { state: 'doing', note: studio.asking('momentos', kind) });
   setReport({ maxLength: state.maxLength, wish: state.wish.trim(), at: Date.now() });
   const o = input(state.report!);
-  const got = parseMoments(await ask(kind, MOMENT_RULES, momentsPrompt(o)), o);
+  const answer = await ask(kind, MOMENT_RULES, momentsPrompt(o));
+  const got = parseMoments(answer.text, o);
   alive();
   if (!got) throw new Halt({ message: 'A IA respondeu de um jeito que não entendi. Clique em “Escolher de novo”.', kind });
   if (!got.clips.length) throw new Halt({ message: 'A IA não achou um trecho que funcione sozinho neste tamanho. Tente um tamanho maior ou escreva o que você procura.', kind });
-  setReport({ clips: got.clips, audience: got.audience });
+  setReport({ clips: got.clips, audience: got.audience, by: answer.by });
   setStep('escolher', { state: 'done', note: `${got.clips.length} ${got.clips.length === 1 ? 'trecho' : 'trechos'}` });
   if (!data.board) setStep('prints', { state: 'skip', note: 'sem miniaturas' });
   else {
@@ -172,6 +180,7 @@ async function choose(alive: () => void): Promise<void> {
       // Os trechos já estão na tela: se esta parte falhar, eles continuam valendo.
       const looks = await contactSheet(clips)
         .then((sheet) => ask(kind, LOOK_RULES, looksPrompt(state.report!.title, clips), sheet))
+        .then((r) => r.text)
         .catch((e) => {
           if (e instanceof Halt && !e.info.message) throw e;
           return '';
@@ -250,7 +259,7 @@ async function contactSheet(clips: MomentClip[]): Promise<Uint8Array> {
 /** Ouve o som em pedaços de 5 minutos com o motor de voz do Diretor. */
 const LISTEN_CHUNK = 300;
 
-const partsOf = (r: MomentsReport): MomentPart[] => r.clips.map((c, i) => ({ n: i + 1, start: c.start, end: c.end, title: c.title }));
+const partsOf = (r: MomentsReport): MomentPart[] => inOrder(r.clips, state.order).map(({ c, n }) => ({ n, start: c.start, end: c.end, title: c.title }));
 
 export const moments = {
   get: () => state,
@@ -261,6 +270,10 @@ export const moments = {
   setLength(maxLength: number) {
     localStorage.setItem(LENGTH_KEY, String(maxLength));
     set({ maxLength });
+  },
+  setOrder(order: ClipOrder) {
+    localStorage.setItem(ORDER_KEY, order);
+    set({ order });
   },
   setWish: (wish: string) => set({ wish: wish.slice(0, 300) }),
   clearError: () => set({ error: null }),
@@ -474,7 +487,7 @@ export const moments = {
     const file = whole ? { mediaId: whole.id, from: c.start, duration: c.end - c.start, whole: true } : await arrived(r, c);
     if (!file) return;
     if (session.loads !== loads) return showToast('Outro projeto foi aberto: o trecho está na lista de Mídia e Baixar.', true);
-    const n = r.clips.findIndex((x) => x.start === c.start && x.end === c.end) + 1;
+    const n = inOrder(r.clips, state.order).find((x) => x.c.start === c.start && x.c.end === c.end)?.n ?? 1;
     const text = editRequest(r, c, n, file);
     const shown = `Editar o trecho “${c.title}” como vídeo curto`;
     if (away) outside.tell('message', text, {}, shown);

@@ -6,6 +6,7 @@ import { randomBytes } from 'node:crypto';
 import { copyFileSync, existsSync, mkdirSync, readdirSync, rmSync, statSync, writeFileSync } from 'node:fs';
 import { dirname, extname, join } from 'node:path';
 import { youtubeId } from '../core/cover';
+import { type Effort, patience } from '../shared/aiModels';
 import { IMAGE_EXTENSIONS } from '../shared/mediaFiles';
 import {
   AI_NAME,
@@ -16,6 +17,7 @@ import {
   codexArgs,
   codexConfiguredModel,
   codexImagesDir,
+  codexModelFor,
   type CodexRuntime,
   codexRuntime,
   findChatCodex,
@@ -78,7 +80,7 @@ export function registerCover(deps: Deps) {
   };
 
   /** Roda a IA uma vez e junta o texto da resposta. A transcrição não fica guardada no computador. */
-  async function once(id: string, kind: AiKind, ms: number, build: (dir: string, runtime: CodexRuntime | undefined) => { args: string[]; input: string }): Promise<CoverResult<{ text: string; session: string }>> {
+  async function once(id: string, kind: AiKind, ms: number, build: (dir: string, runtime: CodexRuntime | undefined) => { args: string[]; input: string; model?: string | null }): Promise<CoverResult<{ text: string; session: string; model: string | null }>> {
     if (runs.has(id)) return { error: 'Este pedido já está em andamento.' };
     let stopped = false;
     runs.set(id, { stop: () => (stopped = true) });
@@ -88,7 +90,9 @@ export function registerCover(deps: Deps) {
       if (!launch) return { error: `O ${kind === 'codex' ? 'Codex' : 'Claude Code'} não está instalado neste computador.`, missing: kind };
       const runtime = kind === 'codex' ? await codexRuntime(launch, dir) : undefined;
       if (stopped) return { cancelled: true };
-      const { args, input } = build(dir, runtime);
+      const { args, input, model: sent } = build(dir, runtime);
+      // O Claude Code diz o modelo na resposta; o Codex não, então vale o que foi mandado a ele.
+      let model = sent ?? null;
       let text = '';
       let session = '';
       let error: CoverResult<never> | null = null;
@@ -101,6 +105,7 @@ export function registerCover(deps: Deps) {
           cwd: dir,
           onEvent: (ev) => {
             if (ev.type === 'session') session = ev.id;
+            else if (ev.type === 'model') model = ev.id;
             else if (ev.type === 'text') text += `${text ? '\n' : ''}${ev.text}`;
             else if (ev.type === 'error') error = { error: ev.fix === 'update_codex' ? 'O Codex deste computador não conseguiu usar o modelo da sua conta. Quase sempre é porque ele está desatualizado: atualize e tente de novo.' : ev.message, ...(ev.login ? { login: true } : {}), ...(ev.fix ? { fix: ev.fix } : {}) };
             else if (ev.type === 'done') {
@@ -110,7 +115,7 @@ export function registerCover(deps: Deps) {
           },
         });
         const late = setTimeout(() => {
-          error = { error: `O ${AI_NAME[kind]} demorou demais e foi parado. Tente de novo.` };
+          error = { error: `O ${AI_NAME[kind]} demorou demais e foi parado. Tente de novo ou escolha um raciocínio mais rápido.` };
           run.stop();
         }, ms);
         runs.set(id, {
@@ -127,7 +132,7 @@ export function registerCover(deps: Deps) {
       }
       if (stopped) return { cancelled: true };
       if (!ok) return error ?? { error: `O ${AI_NAME[kind]} parou sem responder. Tente de novo.` };
-      return { text, session };
+      return { text, session, model };
     } catch (e) {
       return { error: errorOf(e) };
     } finally {
@@ -144,21 +149,23 @@ export function registerCover(deps: Deps) {
     return (k < 1 ? img.resize({ width: Math.round(width * k), quality: 'best' }) : img).toJPEG(88);
   }
 
-  ipcMain.handle('cover:ask', async (_e, o: { id: string; kind: AiKind; instructions: string; text: string; reference?: string; /** Uma imagem já pronta (JPEG), no lugar da referência. */ jpeg?: Uint8Array; /** Um pedido grande (a fala de um vídeo inteiro) demora mais. */ long?: boolean }): Promise<CoverResult<{ text: string }>> => {
+  ipcMain.handle('cover:ask', async (_e, o: { id: string; kind: AiKind; instructions: string; text: string; reference?: string; /** Uma imagem já pronta (JPEG), no lugar da referência. */ jpeg?: Uint8Array; /** Um pedido grande (a fala de um vídeo inteiro) demora mais. */ long?: boolean; /** Os da lista (src/shared/aiModels.ts); o resto é ignorado. */ model?: string; effort?: Effort }): Promise<CoverResult<{ text: string; model: string | null }>> => {
     if (o.kind !== 'claude' && o.kind !== 'codex') return { error: 'Assistente desconhecido.' };
     const jpeg = o.jpeg instanceof Uint8Array ? Buffer.from(o.jpeg) : o.reference ? referenceJpeg(String(o.reference)) : null;
     const files: string[] = [];
+    const pref = { model: o.model, effort: o.effort };
     try {
-      const r = await once(String(o.id), o.kind, o.long ? LONG_ASK_MS : ASK_MS, (dir, runtime) => {
-        if (o.kind === 'claude') return { args: claudeAskArgs(String(o.instructions)), input: claudeInput(String(o.text), jpeg ? [{ mime: 'image/jpeg', data: jpeg.toString('base64') }] : []) };
+      const r = await once(String(o.id), o.kind, (o.long ? LONG_ASK_MS : ASK_MS) * patience(pref), (dir, runtime) => {
+        if (o.kind === 'claude') return { args: claudeAskArgs(String(o.instructions), pref), input: claudeInput(String(o.text), jpeg ? [{ mime: 'image/jpeg', data: jpeg.toString('base64') }] : []) };
         if (jpeg) {
           const f = join(dir, `referencia-${randomBytes(4).toString('hex')}.jpg`);
           writeFileSync(f, jpeg);
           files.push(f);
         }
-        return { args: codexArgs({ cwd: dir, imageFiles: files, runtime, configuredModel: codexConfiguredModel(), instructions: String(o.instructions) }), input: String(o.text) };
+        const configuredModel = codexConfiguredModel();
+        return { args: codexArgs({ ...pref, cwd: dir, imageFiles: files, runtime, configuredModel, instructions: String(o.instructions) }), input: String(o.text), model: codexModelFor({ ...pref, runtime, configuredModel }) ?? configuredModel };
       });
-      return 'text' in r ? { text: r.text } : r;
+      return 'text' in r ? { text: r.text, model: r.model } : r;
     } finally {
       for (const f of files) rmSync(f, { force: true });
     }

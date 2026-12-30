@@ -4,12 +4,16 @@ Este arquivo registra mudanças para quem usa o Diretor e para continuar o traba
 
 ## Ainda não publicado
 
+- **Escolher o modelo em Melhores momentos e em Título e thumb.** Cada tela tem o seu modelo e o seu raciocínio, separados dos do chat, e lembra a escolha.
+  - O resultado diz quem respondeu (por exemplo, "Escolhidos pelo Opus 5.5 · raciocínio Profundo"). Antes, as duas telas usavam sempre o padrão da conta, sem avisar.
+  - Dá para trocar o modelo e clicar em **Escolher de novo**, sem reler o vídeo. Com raciocínio Profundo ou Máximo, a IA tem mais tempo para responder antes de ser parada.
+  - O Fable avisa antes que pode gastar créditos extras. As imagens da thumb continuam com o Codex.
 - **Melhores momentos** (no alto, ou Shift+8): cole o link de um vídeo longo do YouTube e o Diretor mostra os trechos que rendem um vídeo curto, com o motivo de cada um.
   - Ele junta o que foi falado, o gráfico de partes mais revistas, os comentários e os prints. Cada trecho diz de onde veio o motivo: o pico do gráfico, quem citou aquele minuto ou a escolha da IA. O corte cai no começo e no fim das frases.
   - O gráfico mostra onde voltaram para ver de novo. **Não é a retenção**, que o YouTube só mostra ao dono do canal. Quando o vídeo não tem o gráfico, a tela avisa.
   - **Editar com o Claude** baixa só o trecho, põe no projeto e pede a edição ao Claude escolhido no chat. **Levar para o projeto** traz só o trecho (com 2 segundos de sobra de cada lado) ou o **vídeo inteiro**, com a duração e o tamanho escritos antes de baixar.
   - **Já cortar o vídeo inteiro nos trechos** (caixinha que lembra a última escolha): ele entra dividido no começo e no fim de cada trecho, com uma etiqueta com o número e o nome. Nada é apagado, e um Ctrl+Z desfaz. **Cortar nos trechos** faz o mesmo com o vídeo que já está no projeto, até o baixado pela tela Mídia e Baixar.
-  - A lista vem do trecho mais interessante para o menos, ou na **Ordem do vídeo**. O número de cada um é sempre a colocação.
+  - A lista vem do trecho mais interessante para o menos, ou na **Ordem do vídeo**. Os números seguem a ordem escolhida, no gráfico, nos cartões e nas etiquetas de Cortar nos trechos. Na ordem do vídeo, cada cartão diz também a colocação.
   - Sem legenda no YouTube, o Diretor oferece ouvir o som no computador. As análises ficam guardadas, e trocar o tamanho escolhe de novo sem reler o vídeo.
   - Pelo Claude de fora: `find_moments`, `get_moments` e `bring_moment` (um trecho ou, com `whole`, o vídeo inteiro). Ele fica sabendo do que foi analisado na tela, e o que ele analisa aparece nela.
 - **Exportar com a janela minimizada não fica mais parado em 0%.** A exportação esperava, sem limite, o Chromium decodificar cada imagem, e com a janela minimizada ou escondida ele podia não responder. Agora basta a imagem ter carregado.

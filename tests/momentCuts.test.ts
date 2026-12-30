@@ -65,6 +65,11 @@ describe('cortar o vídeo inteiro nos trechos', () => {
     expect(momentTime(q, 'm', parts[1])).toBeNull();
   });
 
+  it('trocar a ordem da tela muda o número, mas o trecho já etiquetado não ganha outra etiqueta', () => {
+    const { q } = cut(video());
+    expect(cut(q, parts.map((x) => ({ ...x, n: 3 - x.n }))).ops).toEqual([]);
+  });
+
   it('título comprido para no fim de uma palavra', () => {
     const { q } = cut(video(), [{ n: 2, start: 20, end: 50, title: 'O que o primeiro cliente compra de verdade' }]);
     expect(q.tags![0].name).toBe('Trecho 2: O que o primeiro cliente…');

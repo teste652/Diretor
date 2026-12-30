@@ -88,6 +88,22 @@ export function cleanPref(kind: AiKind, p: unknown, options = MODELS[kind]): Mod
   return { model, effort: isEffort(o.effort) ? o.effort : DEFAULT_PREF.effort };
 }
 
+/** Quem respondeu uma análise: o modelo que o programa informou (null: ele não disse) e o raciocínio pedido. */
+export interface AnsweredBy extends Pick<ModelPref, 'effort'> {
+  kind: AiKind;
+  model: string | null;
+}
+
+export const effortLabel = (e: Effort): string => EFFORTS.find((x) => x.id === e)?.label ?? 'Normal';
+
+/** "Opus 5.5 · raciocínio Máximo" */
+export function answeredByText(by: AnsweredBy): string {
+  return `${by.model ? modelLabel(by.model) : by.kind === 'codex' ? 'Codex' : 'Claude'} · raciocínio ${effortLabel(by.effort)}`;
+}
+
+/** Quanto tempo a mais dar a uma pergunta antes de achar que ela travou: pensar mais demora mais. */
+export const patience = (p: Partial<ModelPref>): number => Math.max(p.effort === 'xhigh' ? 3 : p.effort === 'high' ? 2 : 1, p.model === 'fable' ? 2 : 1);
+
 const cap = (s: string) => s.charAt(0).toUpperCase() + s.slice(1);
 
 /**

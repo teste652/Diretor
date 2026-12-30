@@ -5,6 +5,8 @@ import { type PointerEvent as RPointerEvent, type ReactNode, useEffect, useLayou
 import { COVER_H, COVER_W, TIME_BOX, TITLE_GOOD, TITLE_MAX, type Cover, type CoverImage, type CoverLayer, type CoverPerson, type CoverText, coverNotes, youtubeId } from '../core/cover';
 import { fontWeight } from '../core/fonts';
 import { coverImage, coverImages, drawCover, layerAt, layerBox } from './coverDraw';
+import { answeredByText } from '../shared/aiModels';
+import { AskModel } from './AskModel';
 import { type CoverJob, setCover, studio } from './coverStudio';
 import { fontsReady } from './fonts';
 import { useSession } from './store';
@@ -98,6 +100,18 @@ export function CoverPage() {
   );
 }
 
+/** Qual modelo escreveu o que acabou de chegar. */
+function Answered({ what }: { what: CoverJob }) {
+  const { answered } = useStudio();
+  const { loads } = useSession();
+  if (answered?.what !== what || answered.loads !== loads) return null;
+  return (
+    <p className="hint" data-testid="cover-by">
+      Sugestões do {answeredByText(answered.by)}
+    </p>
+  );
+}
+
 // ---------- 1 e 2: tema e título ----------
 function TitleSteps({ c }: { c: Cover }) {
   const { job, writer, cli } = useStudio();
@@ -121,11 +135,15 @@ function TitleSteps({ c }: { c: Cover }) {
             </select>
           )}
         </div>
+        {(cli?.claude || cli?.codex) && <AskModel screen="capa" disabled={!!job} />}
       </div>
       <div className="cv-step" data-testid="cover-step-title">
         <h3>
           <b>2</b> Título
         </h3>
+        {titles.length > 0 && (
+          <Answered what="titulos" />
+        )}
         {titles.length > 0 && (
           <div className="cv-titles" role="radiogroup" aria-label="Títulos sugeridos">
             {titles.map((t, i) => (
@@ -242,6 +260,7 @@ function ThumbSteps({ c }: { c: Cover }) {
         {Icon.spark} {ideas.length ? 'Outras 3 ideias' : 'Sugerir 3 ideias de thumb'}
       </button>
       {!c.title && <p className="hint">Escolha o título antes: a thumb é a imagem dele.</p>}
+      {ideas.length > 0 && <Answered what="ideias" />}
       {ideas.map((i, n) => (
         <div key={`${n}${i.name}`} className={`cv-idea ${c.pick === n ? 'on' : ''}`} data-testid={`cover-idea-${n}`}>
           <div className="cv-idea-head">

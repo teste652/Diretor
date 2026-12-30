@@ -20,6 +20,9 @@ import {
   textLayers,
   titlesPrompt,
 } from '../core/cover';
+import { type AnsweredBy, chosenModelLabel, cleanPref, codexOptions, effortLabel, isCodexModelId, type ModelOption, type ModelPref, MODELS } from '../shared/aiModels';
+import { chat } from './chat';
+import type { DiretorApi } from '../preload/preload';
 import { coverImage, drawCover, measureText } from './coverDraw';
 import { fontsReady } from './fonts';
 import { renderStill } from './frameImage';
@@ -41,10 +44,32 @@ interface StudioState {
   cli: Record<AiKind, string | null> | null;
   /** Quem escreve os títulos e as ideias. */
   writer: AiKind;
+  /** Modelo e raciocínio de cada tela, separados dos do chat: uma análise longa no Máximo demora e gasta bem mais. */
+  prefs: Record<AskScreen, Record<AiKind, ModelPref>>;
+  /** Os modelos da conta do Codex (null: o programa não diz). */
+  codexModels: string[] | null;
+  /** Quem respondeu por último nesta tela, no projeto `loads`. */
+  answered: { by: AnsweredBy; loads: number; what: CoverJob } | null;
 }
+export type AskScreen = 'momentos' | 'capa';
 
 const WRITER_KEY = 'diretor.capa.ia';
-let state: StudioState = { job: null, error: null, cli: null, writer: localStorage.getItem(WRITER_KEY) === 'codex' ? 'codex' : 'claude' };
+const PREFS_KEY = 'diretor.telas.modelo';
+function savedPrefs(): StudioState['prefs'] {
+  let saved: Partial<Record<AskScreen, Partial<Record<AiKind, ModelPref>>>> | null = null;
+  try {
+    saved = JSON.parse(localStorage.getItem(PREFS_KEY) ?? 'null');
+  } catch {
+    /* estragado: vale o padrão */
+  }
+  const of = (s: AskScreen) => {
+    const codex = saved?.[s]?.codex;
+    // O catálogo da conta só chega depois: até lá, vale o modelo guardado (check() confere).
+    return { claude: cleanPref('claude', saved?.[s]?.claude), codex: cleanPref('codex', codex, isCodexModelId(codex?.model) ? codexOptions([codex.model]) : undefined) };
+  };
+  return { momentos: of('momentos'), capa: of('capa') };
+}
+let state: StudioState = { job: null, error: null, cli: null, writer: localStorage.getItem(WRITER_KEY) === 'codex' ? 'codex' : 'claude', prefs: savedPrefs(), codexModels: null, answered: null };
 const listeners = new Set<() => void>();
 const set = (patch: Partial<StudioState>) => {
   state = { ...state, ...patch };
@@ -110,11 +135,36 @@ export const studio = {
     const cli = { claude: s.claude, codex: s.codex };
     // Só um dos dois instalado: é ele.
     const writer = cli[state.writer] ? state.writer : cli.claude ? 'claude' : cli.codex ? 'codex' : state.writer;
-    set({ cli, writer });
+    const codexModels = s.codexModels ?? null;
+    const codex = (p: ModelPref) => (codexModels ? cleanPref('codex', p, codexOptions(codexModels)) : p);
+    const { momentos, capa } = state.prefs;
+    set({ cli, writer, codexModels, prefs: { momentos: { ...momentos, codex: codex(momentos.codex) }, capa: { ...capa, codex: codex(capa.codex) } } });
   },
   setWriter(writer: AiKind) {
     localStorage.setItem(WRITER_KEY, writer);
     set({ writer });
+  },
+  models: (kind: AiKind): ModelOption[] => (kind === 'codex' ? codexOptions(state.codexModels) : MODELS.claude),
+  setPref(screen: AskScreen, kind: AiKind, patch: Partial<ModelPref>) {
+    const prefs = { ...state.prefs, [screen]: { ...state.prefs[screen], [kind]: cleanPref(kind, { ...state.prefs[screen][kind], ...patch }, studio.models(kind)) } };
+    localStorage.setItem(PREFS_KEY, JSON.stringify(prefs));
+    set({ prefs });
+  },
+  /** O modelo que o "Padrão" é de fato, quando já se sabe. */
+  defaultIs: (kind: AiKind): string | undefined => (kind === 'claude' ? chat.get().defaultIs.claude : (chat.get().codexModel ?? chat.get().defaultIs.codex)),
+  /** O que vai ser usado agora: "Opus 5.5 · Profundo". */
+  asking(screen: AskScreen, kind: AiKind): string {
+    const p = state.prefs[screen][kind];
+    const m = studio.models(kind).find((x) => x.id === p.model) ?? studio.models(kind)[0];
+    return `${chosenModelLabel(m, studio.defaultIs(kind))} · ${effortLabel(p.effort)}`;
+  },
+  /** Uma pergunta à IA com o modelo e o raciocínio da tela; a resposta diz quem respondeu. */
+  async ask(screen: AskScreen, o: Omit<Parameters<DiretorApi['coverAsk']>[0], 'model' | 'effort'>): Promise<CoverResult<{ text: string; by: AnsweredBy }>> {
+    const p = state.prefs[screen][o.kind];
+    const r = await window.diretor!.coverAsk({ ...o, ...p });
+    if (!('text' in r)) return r;
+    if (p.model === 'default' && r.model) chat.defaultSeen(o.kind, r.model);
+    return { text: r.text, by: { kind: o.kind, model: r.model, effort: p.effort } };
   },
   clearError: () => set({ error: null }),
   stop: () => void (state.job && window.diretor?.coverStop(state.job.id)),
@@ -123,14 +173,17 @@ export const studio = {
     const c = cover();
     const kind = state.writer;
     const old = c.titles ?? [];
-    return job<{ text: string }>(
+    return job<{ text: string; by: AnsweredBy }>(
       'titulos',
       kind,
       async (id) => {
-        const r = await window.diretor!.coverAsk({ id, kind, instructions: TITLE_RULES, text: titlesPrompt(c.theme ?? '', !!c.reference, old.map((t) => t.text)), reference: c.reference });
+        const r = await studio.ask('capa', { id, kind, instructions: TITLE_RULES, text: titlesPrompt(c.theme ?? '', !!c.reference, old.map((t) => t.text)), reference: c.reference });
         return 'text' in r && !parseTitles(r.text).length ? { error: 'A IA respondeu de um jeito que não entendi. Tente de novo.' } : r;
       },
-      (r) => void setCover({ titles: parseTitles(r.text) }, 'Títulos sugeridos'),
+      (r) => {
+        setCover({ titles: parseTitles(r.text) }, 'Títulos sugeridos');
+        set({ answered: { by: r.by, loads: session.loads, what: 'titulos' } });
+      },
     );
   },
 
@@ -138,14 +191,17 @@ export const studio = {
     const c = cover();
     const kind = state.writer;
     const person = c.person ?? 'ia';
-    return job<{ text: string }>(
+    return job<{ text: string; by: AnsweredBy }>(
       'ideias',
       kind,
       async (id) => {
-        const r = await window.diretor!.coverAsk({ id, kind, instructions: IDEA_RULES, text: ideasPrompt({ theme: c.theme ?? '', title: c.title ?? '', person, hasReference: !!c.reference }), reference: c.reference });
+        const r = await studio.ask('capa', { id, kind, instructions: IDEA_RULES, text: ideasPrompt({ theme: c.theme ?? '', title: c.title ?? '', person, hasReference: !!c.reference }), reference: c.reference });
         return 'text' in r && !parseIdeas(r.text, person).length ? { error: 'A IA respondeu de um jeito que não entendi. Tente de novo.' } : r;
       },
-      (r) => void setCover({ ideas: parseIdeas(r.text, person), pick: null }, 'Ideias de thumb'),
+      (r) => {
+        setCover({ ideas: parseIdeas(r.text, person), pick: null }, 'Ideias de thumb');
+        set({ answered: { by: r.by, loads: session.loads, what: 'ideias' } });
+      },
     );
   },
 

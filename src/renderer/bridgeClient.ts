@@ -1,5 +1,5 @@
 import { youtubeId } from '../core/cover';
-import { editRequest, LENGTHS, reportForAi } from '../core/moments';
+import { editRequest, LENGTHS, inOrder, reportForAi } from '../core/moments';
 import { downloads } from './downloads';
 import { arrived, moments } from './momentsStudio';
 import { handleBridge } from '../core/api';
@@ -569,7 +569,7 @@ async function findMomentsForChat(params: Record<string, unknown>, signal: Abort
     const s = moments.get();
     if (s.needsListening) return { state: 'needs_listening', message: 'O vídeo não tem legenda no YouTube. Pergunte ao usuário se pode ouvir o som no computador dele (demora vários minutos num vídeo longo) e chame de novo com listen:true.' };
     if (s.error) return { error: 'moments_failed', message: s.error.message };
-    return s.report?.clips.length ? { state: 'ready', ...reportForAi(s.report) } : { error: 'stopped', message: 'A análise foi parada no Diretor.' };
+    return s.report?.clips.length ? { state: 'ready', ...reportForAi(s.report, s.order) } : { error: 'stopped', message: 'A análise foi parada no Diretor.' };
   };
   const pending = () => {
     const s = moments.get();
@@ -592,7 +592,7 @@ async function findMomentsForChat(params: Record<string, unknown>, signal: Abort
   const listen = params.listen === true;
   if (!url && !r) return { error: 'invalid_param', message: 'Passe url: ainda não há um vídeo analisado na tela.' };
   const changed = !!r && ((length !== null && length !== r.maxLength) || (wish !== null && wish !== r.wish));
-  if (r && sameVideo && !changed && !listen && r.clips.length && params.again !== true) return { state: 'ready', ...reportForAi(r) };
+  if (r && sameVideo && !changed && !listen && r.clips.length && params.again !== true) return { state: 'ready', ...reportForAi(r, now.order) };
   if (length !== null) moments.setLength(length);
   if (wish !== null) moments.setWish(wish);
   const start = r && sameVideo && listen && now.needsListening ? moments.listen() : r && sameVideo && r.clips.length ? moments.again() : moments.analyze(url || now.url, 'ia');
@@ -611,11 +611,11 @@ async function getMomentsForChat(params: Record<string, unknown>): Promise<unkno
   if (s.busy && (!params.videoId || s.report?.id === want)) return { state: 'analyzing', video: { url: s.report?.url ?? s.url, title: s.report?.title ?? null }, message: 'O Diretor está analisando este vídeo agora: espere com find_moments e o mesmo url.', analyzed };
   const r = s.report?.id === want ? s.report : (await window.diretor!.momentsLoad(want!))?.report;
   if (!r) return { error: 'not_found', message: 'Não achei esta análise.', analyzed };
-  const here = r.clips.flatMap((c, i) => {
+  const here = inOrder(r.clips, s.order).flatMap(({ c, n }) => {
     const m = moments.mediaOf(r, c);
-    return m ? [{ n: i + 1, mediaId: m.mediaId, in: m.from, duration: m.duration }] : [];
+    return m ? [{ n, mediaId: m.mediaId, in: m.from, duration: m.duration }] : [];
   });
-  return { state: 'ready', videoId: r.id, ...reportForAi(r), ...(here.length ? { inProject: here } : {}), analyzed, next: 'Para editar um trecho, traga com bring_moment (n) e proponha a edição com propose_edit.' };
+  return { state: 'ready', videoId: r.id, ...reportForAi(r, s.order), ...(here.length ? { inProject: here } : {}), analyzed, next: 'Para editar um trecho, traga com bring_moment (n e start) e proponha a edição com propose_edit.' };
 }
 
 /** bring_moment: baixa só o trecho e põe na Mídia do projeto aberto, como o botão Levar para o projeto. */
@@ -644,13 +644,17 @@ async function bringMomentForChat(params: Record<string, unknown>, signal: Abort
     });
     return upTo40(ready, () => ({ state: 'pending', retryAfterSeconds: 20, message: 'Ainda baixando o vídeo inteiro (pode demorar). Chame bring_moment de novo com whole:true: ele não baixa duas vezes.' }), signal);
   }
-  const n = Number(params.n);
-  const c = r.clips[n - 1];
+  // O número segue a ordem da tela, que a pessoa pode trocar no meio: com `start`, vale o trecho que começa ali.
+  const list = inOrder(r.clips, moments.get().order);
+  const from = typeof params.start === 'number' ? params.start : null;
+  const found = from === null ? list[Number(params.n) - 1] : list.find((x) => Math.abs(x.c.start - from) < 0.5);
+  if (!found && from !== null) return { error: 'invalid_param', message: 'Nenhum trecho começa em start. Leia de novo com get_moments.' };
+  const { c, n } = found ?? { c: null, n: 0 };
   if (!c) return { error: 'invalid_param', message: `n vai de 1 a ${r.clips.length}.` };
   if (!moments.bring(c)) return { error: 'unavailable', message: 'Não consegui começar o download do trecho.' };
   const job = arrived(r, c).then((m) => {
     if (!m) return { error: 'download_failed', message: moments.itemOf(r, c)?.error ?? moments.itemOf(r, c)?.addNote ?? 'O download do trecho foi cancelado.' };
-    return { state: 'ready', mediaId: m.mediaId, in: m.from, duration: m.duration, request: editRequest(r, c, n, m), hint: 'Na Mídia. Num projeto sem vídeo, o trecho já entrou na linha do tempo no corte certo (confira com get_context). O arquivo tem até 2 s de sobra de cada lado.' };
+    return { state: 'ready', n, title: c.title, mediaId: m.mediaId, in: m.from, duration: m.duration, request: editRequest(r, c, n, m), hint: 'Na Mídia. Num projeto sem vídeo, o trecho já entrou na linha do tempo no corte certo (confira com get_context). O arquivo tem até 2 s de sobra de cada lado.' };
   });
   return upTo40(job, () => ({ state: 'pending', retryAfterSeconds: 5, message: 'Ainda baixando o trecho. Chame bring_moment de novo com o mesmo n: ele não baixa duas vezes.' }), signal);
 }

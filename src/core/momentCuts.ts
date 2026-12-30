@@ -6,13 +6,19 @@ import { shownSource, toTimeline } from './speed';
 import { tagTime } from './tags';
 import { MIN_DURATION, snapToFrame } from './time';
 
-/** Um trecho em segundos do vídeo inteiro, com a colocação e o título. */
+/** Um trecho em segundos do vídeo inteiro, com o número que está na tela e o título. */
 export type MomentPart = { n: number; start: number; end: number; title: string };
 
 /** "Trecho 1: Perdi tudo em um dia"; o título comprido para no fim de uma palavra. */
 function tagName(part: MomentPart): string {
   const full = `Trecho ${part.n}: ${part.title.trim()}`;
   return full.length <= TAG_NAME_MAX ? full : `${full.slice(0, TAG_NAME_MAX - 1).replace(/[\s,.;:]+\S*$/, '')}…`;
+}
+
+/** Esta etiqueta já é a deste trecho, mesmo com o número da outra ordem da tela. */
+function isTagOf(name: string | undefined, part: MomentPart): boolean {
+  const m = /^Trecho \d+: (.*?)(…?)$/.exec(name ?? '');
+  return !!m && (m[2] ? part.title.trim().startsWith(m[1]) : part.title.trim() === m[1]);
 }
 
 type Span = { c: VideoClip; from: number; to: number };
@@ -69,10 +75,9 @@ export function momentCutOps(p: Project, mediaId: string, parts: MomentPart[]): 
   const near = Math.max(frame, MIN_DURATION);
   for (const { part, at } of placed) {
     if (!at) continue;
-    const name = tagName(part);
-    if (p.tags?.some((t) => t.name === name && Math.abs((tagTime(p, t) ?? -1) - at.t) <= near)) continue;
+    if (p.tags?.some((t) => isTagOf(t.name, part) && Math.abs((tagTime(p, t) ?? -1) - at.t) <= near)) continue;
     const piece = pieces.filter((x) => x.of === at.s.c.id && x.start <= at.t + 0.001).pop()!;
-    ops.push({ op: 'addTag', tag: { at: Math.max(0, at.t - piece.start), clipId: piece.id, name, ...(own ? { n: part.n } : {}) } });
+    ops.push({ op: 'addTag', tag: { at: Math.max(0, at.t - piece.start), clipId: piece.id, name: tagName(part), ...(own ? { n: part.n } : {}) } });
   }
   return { ops, found: placed.filter((x) => x.at).length };
 }

@@ -1,0 +1,7 @@
+/* Modelo e raciocínio em Melhores momentos e em Título e thumb (AskModel.tsx). */
+.ask-model-row { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); gap: 8px; }
+.ask-model-row label { min-width: 0; }
+.ask-model-row label > span { display: block; margin: 11px 0 5px; color: var(--muted); font-size: 12px; }
+.ask-model-row .input { width: 100%; text-overflow: ellipsis; }
+.ask-model > .hint { margin: 6px 0 0; font-size: 12px; }
+.ask-model > .model-warn { margin-top: 8px; }

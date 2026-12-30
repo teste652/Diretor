@@ -413,8 +413,8 @@ export function claudeArgs(o: { mcpConfigFile: string; sessionId?: string; model
 }
 
 /** Uma pergunta só ao Claude Code (títulos e ideias de thumb): sem conector, sem ferramentas e sem retomar conversa. */
-export function claudeAskArgs(instructions: string): string[] {
-  return ['-p', '--input-format', 'stream-json', '--output-format', 'stream-json', '--verbose', '--strict-mcp-config', '--tools', '', '--system-prompt', instructions];
+export function claudeAskArgs(instructions: string, pref: { model?: string; effort?: Effort } = {}): string[] {
+  return ['-p', '--input-format', 'stream-json', '--output-format', 'stream-json', '--verbose', '--strict-mcp-config', '--tools', '', '--system-prompt', instructions, ...claudeModelArgs(pref.model, pref.effort)];
 }
 
 /** A mensagem do usuário no formato que o Claude Code lê pela entrada (texto e imagens). */
@@ -489,6 +489,14 @@ export function codexDefaultModel(runtime: CodexRuntime | undefined, configured:
   return models ? (configured && models.includes(configured) ? configured : models[0]) : configured;
 }
 
+/** O modelo que o Diretor manda ao Codex (null: ele mesmo escolhe). Um que a conta não tem vira o padrão. */
+export function codexModelFor(o: { model?: string; runtime?: CodexRuntime; configuredModel?: string | null }): string | null {
+  const models = o.runtime?.models;
+  const requested = o.model && o.model !== 'default' ? o.model : undefined;
+  if (models) return requested && models.includes(requested) ? requested : codexDefaultModel(o.runtime, o.configuredModel ?? null);
+  return isModel('codex', requested) ? requested : null;
+}
+
 /** Argumentos do Codex: `codex exec` com o conector do Diretor aprovado e sem poder mexer em arquivos. */
 export function codexArgs(o: {
   /** Sem ele (títulos e thumb), o Codex só responde: não vê nem muda o projeto. */
@@ -502,11 +510,7 @@ export function codexArgs(o: {
   // (sandbox só de leitura e sem comandos). O perfil de permissões do chat não foi conferido com ela.
   const ask = !o.mcp;
   const imageToolFlag = ask || (o.runtime?.imageToolFlag ?? true);
-  const models = o.runtime?.models;
-  const requested = o.model && o.model !== 'default' ? o.model : undefined;
-  const model = models
-    ? (requested && models.includes(requested) ? requested : codexDefaultModel(o.runtime, o.configuredModel ?? null))
-    : (isModel('codex', requested) ? requested : undefined);
+  const model = codexModelFor(o);
   const cfg = [
     ...(o.mcp
       ? [

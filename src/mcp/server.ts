@@ -542,7 +542,8 @@ export function createServer(call: typeof callEditor = callEditor): McpServer {
     'bring_moment',
     'Baixa SÓ um trecho dos Melhores momentos (com até 2 s de sobra de cada lado) e põe na Mídia do projeto aberto. Devolve mediaId, in e duration do corte certo e, em request, o que levar em conta na edição; depois proponha a edição com propose_edit. Para um vídeo curto novo, crie antes um projeto (create_project). Com whole:true, traz o VÍDEO INTEIRO (pode ser grande e demorar: só quando o usuário pedir), já cortado no começo e no fim de cada trecho, com uma etiqueta em cada um; com ele já no projeto, corta nos trechos. state "pending": chame de novo do mesmo jeito.',
     {
-      n: z.number().int().min(1).max(20).optional().describe('O número do trecho em get_moments (não precisa com whole).'),
+      n: z.number().int().min(1).max(20).optional().describe('O número do trecho em get_moments (não precisa com whole). Segue a ordem escolhida na tela.'),
+      start: z.number().min(0).optional().describe('O start desse trecho em get_moments: mande junto, para trazer o certo mesmo se o usuário trocar a ordem da tela.'),
       whole: z.boolean().optional().describe('O vídeo inteiro em vez de um trecho.'),
       cut: z.boolean().optional().describe('Com whole: false deixa o vídeo sem cortar (padrão: true).'),
       videoId: z.string().max(20).optional().describe('A análise (sem ele, a que está na tela).'),

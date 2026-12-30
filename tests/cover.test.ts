@@ -9,7 +9,7 @@ import { buildContext } from '../src/core/api';
 import { COVER_H, COVER_W, coverForContext, coverNotes, ideasPrompt, normalizeCover, parseIdeas, parseTitles, personLayer, personPrompt, placeImage, sceneLayer, scenePrompt, textLayers, youtubeId, type CoverIdea } from '../src/core/cover';
 import { createProject, parseProject } from '../src/core/model';
 import { EditorSession } from '../src/core/session';
-import { claudeAskArgs, codexArgs, codexImagesDir } from '../src/main/assistant';
+import { claudeAskArgs, codexArgs, codexImagesDir, codexModelFor } from '../src/main/assistant';
 import { clearFlatBackground, runStill } from '../src/main/cutoutStill';
 
 vi.mock('electron', () => ({ app: { getPath: () => tmpdir() }, dialog: {}, ipcMain: { handle: () => undefined }, shell: {} }));
@@ -104,6 +104,13 @@ describe('Codex e Claude sem o conector', () => {
     expect(a).toContain('shell_tool');
     expect(a.some((x) => x.includes('mcp_servers'))).toBe(false);
     expect(claudeAskArgs('regras').join(' ')).toMatch(/--strict-mcp-config --tools  /);
+    // O modelo e o raciocínio da tela vão junto; o que não é da lista fica de fora.
+    expect(claudeAskArgs('regras', { model: 'opus', effort: 'high' }).slice(-4)).toEqual(['--model', 'opus', '--effort', 'high']);
+    expect(claudeAskArgs('regras', { model: '--x', effort: 'auto' }).at(-1)).toBe('regras');
+    const runtime = { models: ['gpt-a', 'gpt-b'], imageToolFlag: true };
+    expect(codexModelFor({ model: 'gpt-b', runtime })).toBe('gpt-b');
+    expect(codexModelFor({ model: 'sumiu', runtime, configuredModel: 'gpt-b' })).toBe('gpt-b');
+    expect(codexModelFor({ model: 'default' })).toBeNull();
     expect(codexImagesDir({ CODEX_HOME: '/c' })).toBe(join('/c', 'generated_images'));
   });
   it('acha a imagem mais nova da conversa; pasta que não existe: nenhuma', async () => {
