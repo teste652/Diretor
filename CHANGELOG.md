@@ -4,16 +4,17 @@ Este arquivo registra mudanças para quem usa o Diretor e para continuar o traba
 
 ## Ainda não publicado
 
-- **A prévia tocando agora mostra o mesmo que a exportação.** Um texto animado para seguir algo do vídeo (um celular na mão, por exemplo) parecia sair do lugar com a prévia tocando, mesmo certo no arquivo exportado.
-  - O texto andava pelo relógio, e o vídeo mostrava um quadro de antes ou de depois. Agora tudo é desenhado no quadro que o vídeo está mostrando, e só em quadros que existem na exportação.
-  - Vale para qualquer animação por cima de vídeo, nos cortes, nas transições, na câmera lenta e com vídeo por cima de vídeo, na tela Editar e na Motion 3D.
-  - Se o computador engasga e o vídeo fica longe do som, a imagem alcança o som em uns 0,3 s (antes, podia levar mais de 1 s).
+- **Janela "Espaço usado" voltou a aceitar cliques.** Aberta pela tela Projetos, nenhum botão dela respondia (nem Apagar tudo, nem Fechar). A janela também explica melhor o que os botões não apagam, e por que o total pode passar do teto.
 - **Volume ao exportar com três escolhas:** Original, Confortável e **Redes sociais**, que agora tem o som do antigo Alto (−9 LUFS) e é o padrão. O Alto saiu; quem usava o Alto continua com o mesmo som.
   - **Confortável** subiu de −16 para −12 LUFS, um pouco abaixo do Redes sociais, e não achata mais o som: quando os picos não cabiam, a parte calma podia sair quase tão alta quanto a forte.
   - **Original** sai igual ao que se ouve na linha do tempo.
 - **Botões da Mídia alinhados à esquerda:** Adicionar mídia, Sons e músicas, Gravar a tela e Estilos com os ícones numa coluna só.
 - **Exportação com Quick Sync sem quadros antigos no meio do vídeo.** Em 720×1280 e outros tamanhos com largura e altura múltiplas de 16 (4K também), parte dos quadros podia sair repetida de um momento anterior. Quem exportou nesses tamanhos com o Quick Sync ligado deve exportar de novo.
   - A prévia preparada de projetos em 4:3, 1:1 e 4:5 tinha o mesmo defeito: esses trechos são preparados de novo sozinhos.
+- **A prévia tocando agora mostra o mesmo que a exportação.** Um texto animado para seguir algo do vídeo (um celular na mão, por exemplo) parecia sair do lugar com a prévia tocando, mesmo certo no arquivo exportado.
+  - O texto andava pelo relógio, e o vídeo mostrava um quadro de antes ou de depois. Agora tudo é desenhado no quadro que o vídeo está mostrando, e só em quadros que existem na exportação.
+  - Vale para qualquer animação por cima de vídeo, nos cortes, nas transições, na câmera lenta e com vídeo por cima de vídeo, na tela Editar e na Motion 3D.
+  - Se o computador engasga e o vídeo fica longe do som, a imagem alcança o som em uns 0,3 s (antes, podia levar mais de 1 s).
 - **Curvar imagem** (nas Propriedades da imagem e no Motion 3D): dobra a imagem como papel, para uma nota de dinheiro voando, uma folha ou uma bandeira. Quanto, direção, lugar, largura e luz da curva se animam com ◆, também dentro de um grupo 3D. Pela IA: `curl`, `curlAngle`, `curlAt`, `curlSize` e `curlShade`.
 - **Contador em passos:** em Contador, **Andar de** faz o número pular de tanto em tanto (100, 200, 300...). O último número aparece sempre certo. Pela IA: `counter.step`.
 - **Borda arredondada no volume 3D** (Motion 3D, texto e forma): a frente desce até a lateral numa curva lisa, com raio de até 1000 px, como a lataria de um carro. Pela IA: `solid.round`.
