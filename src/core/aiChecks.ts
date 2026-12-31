@@ -26,7 +26,7 @@ const MANY_LAYERS = 3;
 
 const r2 = (n: number) => Math.round(n * 100) / 100;
 /** Operações que não mudam o que se vê. */
-const UNSEEN = new Set<string>(['addMedia', 'renameProject', 'setCover', 'addTag', 'updateTag', 'removeTag']);
+const UNSEEN = new Set<string>(['addMedia', 'renameProject', 'setCover', 'addTag', 'updateTag', 'removeTag', 'numberTags']);
 
 /** O que conferir depois destas operações. `p`: o projeto já com elas. */
 export function requiredChecks(p: Project, ops: Op[]): AiCheck[] {

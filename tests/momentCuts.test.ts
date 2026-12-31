@@ -1,6 +1,6 @@
 // O vídeo inteiro cortado nos trechos dos Melhores momentos: onde divide, as etiquetas e o vídeo que já foi editado.
 import { describe, expect, it } from 'vitest';
-import { momentCutOps, momentTime } from '../src/core/momentCuts';
+import { momentCutOps, momentNumberOp, momentTime } from '../src/core/momentCuts';
 import { createProject, type Project } from '../src/core/model';
 import type { Op } from '../src/core/operations';
 import { tagTime } from '../src/core/tags';
@@ -68,6 +68,24 @@ describe('cortar o vídeo inteiro nos trechos', () => {
   it('trocar a ordem da tela muda o número, mas o trecho já etiquetado não ganha outra etiqueta', () => {
     const { q } = cut(video());
     expect(cut(q, parts.map((x) => ({ ...x, n: 3 - x.n }))).ops).toEqual([]);
+  });
+
+  it('a ordem trocada na tela renumera as etiquetas já postas, sem mexer no resto', () => {
+    const other = parts.map((x) => ({ ...x, n: 3 - x.n }));
+    const { q } = cut(video());
+    const r = run(q, [momentNumberOp(q, 'm', other)!]);
+    expect(tags(r)).toEqual([[2, 'Trecho 2: O segredo', 300], [1, 'Trecho 1: Perdi tudo', 20]]);
+    expect(r.clips).toEqual(q.clips);
+    expect(momentNumberOp(r, 'm', other)).toBeNull();
+    expect(tags(run(r, [momentNumberOp(r, 'm', parts)!]))).toEqual(tags(q));
+    // Nome dado pela pessoa fica; só o número muda.
+    const named = run(q, [{ op: 'updateTag', tagId: q.tags![0].id, set: { name: 'Meu gancho' } }]);
+    expect(tags(run(named, [momentNumberOp(named, 'm', other)!]))).toEqual([[2, 'Meu gancho', 300], [1, 'Trecho 1: Perdi tudo', 20]]);
+    // Os números 1 e 2 já são de outras etiquetas: as dos trechos trocam entre si os que têm.
+    const { q: busy } = cut(video([{ op: 'addTag', tag: { at: 1 } }, { op: 'addTag', tag: { at: 2 } }]));
+    expect(tags(run(busy, [momentNumberOp(busy, 'm', other)!])).slice(2)).toEqual([[4, 'Trecho 2: O segredo', 300], [3, 'Trecho 1: Perdi tudo', 20]]);
+    // Outra análise do mesmo vídeo: as etiquetas dela não são estas.
+    expect(momentNumberOp(q, 'm', [{ n: 1, start: 100, end: 120, title: 'Outro' }])).toBeNull();
   });
 
   it('título comprido para no fim de uma palavra', () => {
