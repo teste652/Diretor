@@ -59,6 +59,7 @@ import { storyboards } from './storyboards';
 import { sameMediaPath } from '../shared/mediaFiles';
 import { checksForAi, requiredChecks } from '../core/aiChecks';
 import { aiChecks } from './aiChecks';
+import { lineMin, thickenParams } from '../core/thinLines';
 import { fileWatch } from './fileWatch';
 
 /** lastDesktopCallAt: só as chamadas do Claude Desktop (as do chat do painel vêm marcadas). */
@@ -1253,7 +1254,9 @@ export function connectBridge(): () => void {
     for (const id of fromPanel) inflight.get(id)?.abort();
   });
   const offCancel = api.onBridgeCancel((id) => inflight.get(id)?.abort());
-  const offRequest = api.onBridgeRequest(async ({ id, method, params, client }) => {
+  const offRequest = api.onBridgeRequest(async ({ id, method, params: sent, client }) => {
+    // As linhas que a IA cria num vídeo em pé já nascem na espessura que não serrilha nas redes.
+    const { params, raised } = TAKES_OPS.has(method) && projects.isOpen() ? thickenParams(session.project, sent) : { params: sent, raised: 0 };
     const ctrl = new AbortController();
     inflight.set(id, ctrl);
     if (client) fromPanel.add(id);
@@ -1327,6 +1330,10 @@ export function connectBridge(): () => void {
       fromPanel.delete(id);
     }
     result = withChecks(method, params, client, result);
+    if (raised && result && typeof result === 'object' && !('error' in result)) {
+      const r = result as { warnings?: unknown };
+      result = { ...r, warnings: [...(Array.isArray(r.warnings) ? r.warnings : []), `Linhas finas criadas agora foram para ${lineMin(session.project)} px: em vídeo em pé, mais finas que isso saem serrilhadas no Instagram. Se a pessoa pediu uma linha fina, mude a espessura depois com updateClip.`] };
+    }
     // Ninguém espera mais esta resposta (as mensagens do Claude de fora continuam esperando ele).
     if (ctrl.signal.aborted) return;
     // O Claude de fora recebe junto o que a pessoa mandou para ele no Diretor, mesmo sem perguntar.

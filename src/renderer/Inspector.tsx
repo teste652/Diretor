@@ -1,5 +1,6 @@
 import { LAST_IN } from '../core/time';
 import { colorSummary } from '../core/color/grade';
+import { bornWidth, thickenOps, thinLine } from '../core/thinLines';
 import { groupMembers, groupOf, isGroup } from '../core/attach';
 import { mapInfo } from '../core/mapInfo';
 import { mapDialog } from './MapDialog';
@@ -385,6 +386,7 @@ function InspectorBody() {
         <>
           <ShapeSection clip={c} time={t} project={s.view} />
           <AnchorField clip={c} time={t} />
+          {!c.shape.pattern && <ThinLineWarn clip={c} project={s.view} />}
           <ShapeExtras clip={c} time={t} set={set} />
         </>
       )}
@@ -1606,7 +1608,7 @@ function ShapeExtras({ clip: c, time: t, set }: { clip: Extract<Clip, { kind: 's
             const type = e.target.value as PatternType | '';
             if (!type) set({ shape: { pattern: null } }, 'Tirar quadriculado');
             else if (pt) set({ shape: { pattern: { type } } }, `Quadriculado: ${PATTERN_LABEL[type]}`);
-            else set({ shape: { pattern: { type, color: '#ffffff40', size: Math.round(80 * u), width: Math.max(1, Math.round(2 * u * 10) / 10) } } }, `Quadriculado: ${PATTERN_LABEL[type]}`);
+            else set({ shape: { pattern: { type, color: '#ffffff40', size: Math.round(80 * u), width: bornWidth(session.view, type, Math.max(1, Math.round(2 * u * 10) / 10), Math.round(80 * u)) } } }, `Quadriculado: ${PATTERN_LABEL[type]}`);
           }}
           data-testid="shape-pattern"
         >
@@ -1642,11 +1644,28 @@ function ShapeExtras({ clip: c, time: t, set }: { clip: Extract<Clip, { kind: 's
             <label title={pt.type === 'dots' ? 'O tamanho de cada ponto (px)' : 'A espessura da linha (px)'}>{pt.type === 'dots' ? 'Ponto' : 'Espessura'}</label>
             <NumberField value={pt.width} min={0.5} max={400} step={0.5} digits={1} onCommit={(width) => set({ shape: { pattern: { width } } }, 'Espessura do quadriculado')} testId="shape-pattern-width" />
           </div>
+          <ThinLineWarn clip={c} project={session.view} />
           {pt.type === 'dots' && !is3D(c) && <DotsReact clip={c} time={t} set={set} />}
         </>
       )}
       {behind}
     </>
+  );
+}
+
+/** Linha fina em vídeo em pé: sai serrilhada quando a rede comprime o vídeo. Um clique engrossa. */
+function ThinLineWarn({ clip: c, project: p }: { clip: ShapeClip; project: Project }) {
+  const thin = thinLine(p, c);
+  if (!thin) return null;
+  return (
+    <div className="thin-line" data-testid="thin-line-warn">
+      <p className="hint warn" title={thin.moving ? 'Zoom e movimento pioram o serrilhado. Engrossar ajuda; parada, a linha sai mais limpa ainda.' : 'O Instagram comprime o vídeo de novo, e linha fina se perde.'}>
+        {thin.moving ? 'Linha fina em movimento: deve serrilhar no Instagram.' : 'Linha fina: pode serrilhar no Instagram.'}
+      </p>
+      <button className="btn small" onClick={() => run(thickenOps([thin]), 'Engrossar a linha')} data-testid="thin-line-fix">
+        Engrossar para {String(thin.to).replace('.', ',')} px
+      </button>
+    </div>
   );
 }
 

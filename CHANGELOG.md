@@ -4,6 +4,8 @@ Este arquivo registra mudanças para quem usa o Diretor e para continuar o traba
 
 ## Ainda não publicado
 
+- **Linhas sem serrilhado no Instagram:** em vídeo em pé, o quadriculado e as linhas nascem com 3 px ou mais, também quando a IA cria. Mais finas que isso, elas se perdem quando a rede comprime o vídeo.
+  - Linha mais fina mostra um aviso nas Propriedades e na tela Exportar, mais forte se ela anda ou tem zoom, com o botão **Engrossar**. Os projetos que já existem não mudam sozinhos.
 - **Volume ao exportar com três escolhas:** Original, Confortável e **Redes sociais**, que agora tem o som do antigo Alto (−9 LUFS) e é o padrão. O Alto saiu; quem usava o Alto continua com o mesmo som.
   - **Confortável** subiu de −16 para −12 LUFS, um pouco abaixo do Redes sociais, e não achata mais o som: quando os picos não cabiam, a parte calma podia sair quase tão alta quanto a forte.
   - **Original** sai igual ao que se ouve na linha do tempo.
