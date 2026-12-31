@@ -14589,6 +14589,19 @@ dropIfOk(pedacos, pedOk);
   // Ao voltar para a lista, o que faltava é gravado (um projeto sem arquivo ganha o dele).
   await page.waitForFunction(() => !!window.__diretor.session.filePath && !window.__diretor.session.dirty && !window.__diretor.projects.get().saving, null, { timeout: 10_000 });
   keep.path = await ev(() => window.__diretor.session.filePath);
+  // Espaço usado: a janela nasce dentro da barra de arrastar. O clique do teste não passa pelo Windows,
+  // então confere também que ela não herdou o "arrastar" (que engole os cliques de verdade).
+  {
+    await page.getByTestId('cache-space').click();
+    await page.getByTestId('cache-total').waitFor();
+    const regions = await page.getByTestId('cache-dialog').evaluate((d) => [d, ...d.querySelectorAll('button, select')].map((el) => getComputedStyle(el).getPropertyValue('-webkit-app-region')));
+    await page.getByTestId('cache-all').click();
+    const asks = await page.getByTestId('cache-all-confirm').isVisible();
+    await page.getByTestId('cache-all-confirm').getByText('Cancelar').click();
+    await page.getByTestId('cache-close').click();
+    const closed = await page.getByTestId('cache-dialog').waitFor({ state: 'detached', timeout: 3000 }).then(() => true).catch(() => false);
+    check('Espaço usado: os botões da janela recebem cliques (não herdam o arrastar da barra)', regions.length >= 5 && regions.every((r) => r === 'no-drag') && asks && closed, JSON.stringify({ regions, asks, closed }));
+  }
   // A miniatura do projeto aberto (um quadro do vídeo) aparece no cartão dele.
   const thumbOk = await page
     .waitForFunction(() => {
