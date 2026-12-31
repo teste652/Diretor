@@ -81,6 +81,8 @@ function CacheDialog({ info, onInfo, onClose }: { info: CacheInfo | null; onInfo
       <strong>{fmtBytes(bytes)}</strong>
     </div>
   );
+  // Passa do teto só por causa das cópias que não podem sair (o resto caberia).
+  const overLimit = !!info && info.limitGb !== null && info.total > info.limitGb * 1024 ** 3 && info.total - info.missing <= info.limitGb * 1024 ** 3;
   return (
     <dialog
       ref={ref}
@@ -113,8 +115,9 @@ function CacheDialog({ info, onInfo, onClose }: { info: CacheInfo | null; onInfo
                 <strong>{fmtBytes(info.total)}</strong>
               </div>
               {info.missing > 0 && (
-                <p className="cs-note" title="A prévia desses projetos depende dessas cópias. Elas saem sozinhas quando nenhum projeto usar mais o vídeo." data-testid="cache-missing">
-                  {fmtBytes(info.missing)} são de vídeos que você apagou e ficam guardados.
+                <p className="cs-note" title="Sem essas cópias, a prévia desses projetos fica sem imagem e sem som. Elas são liberadas quando nenhum projeto usar mais o vídeo." data-testid="cache-missing">
+                  {fmtBytes(info.missing)} são de vídeos que não estão mais no computador, mas seus projetos ainda usam. Os botões abaixo não apagam essa parte
+                  {overLimit ? ', e por isso o total passa do teto' : ''}.
                 </p>
               )}
             </div>
@@ -143,7 +146,7 @@ function CacheDialog({ info, onInfo, onClose }: { info: CacheInfo | null; onInfo
         )}
         {confirmAll ? (
           <div className="cs-confirm" data-testid="cache-all-confirm">
-            <p>Apagar todas as cópias, menos as do projeto aberto? A prévia refaz quando precisar (num vídeo longo demora).</p>
+            <p>Apagar todas as cópias, menos as do projeto aberto{info && info.missing > 0 ? ` e os ${fmtBytes(info.missing)} de vídeos que não estão mais no computador` : ''}? A prévia refaz quando precisar (num vídeo longo demora).</p>
             <div className="ph-confirm-actions">
               <button type="button" className="btn lg" onClick={() => setConfirmAll(false)}>
                 Cancelar

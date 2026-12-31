@@ -57,6 +57,8 @@ input, textarea, select, button { font: inherit; color: inherit; }
 .panel { background: var(--panel); border: 1px solid var(--line); border-radius: var(--radius); min-height: 0; display: flex; flex-direction: column; }
 
 /* ---------- barra de título ---------- */
+/* Janela aberta por um botão da barra: sem isto ela herda o "arrastar" da barra, e o Windows engole todos os cliques nela. */
+dialog { -webkit-app-region: no-drag; }
 .titlebar { display: flex; align-items: center; gap: 14px; -webkit-app-region: drag; padding-right: 150px; }
 .titlebar .brand { font-size: 17px; font-weight: 650; letter-spacing: 0.2px; padding-left: 6px; }
 .titlebar .sep { width: 1px; height: 24px; background: var(--line); }
