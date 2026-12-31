@@ -3,7 +3,7 @@
 // operações, a validação, o painel de propriedades e as ferramentas MCP são
 // genéricos e passam a aceitar a nova propriedade.
 
-import { FRAME_SLACK } from './time';
+import { EPS, LAST_IN, FRAME_SLACK } from './time';
 import type { AnimProp, Clip, ClipKind, Curve, Easing, Keyframe, ShapePts } from './model';
 
 export interface PropDef {
@@ -702,7 +702,9 @@ export function keyframeAt(p: AnimProp | undefined, t: number, tol = 1e-3): Keyf
 
 /** Instante do clipe que o painel edita com o playhead em `timelineT` (limitado ao clipe). */
 export function clipLocalTime(clip: Clip, timelineT: number): number {
-  return Math.min(Math.max(timelineT - clip.start, 0), clip.duration);
+  const t = Math.max(timelineT - clip.start, 0);
+  // O último tico do clipe é o fim dele: a agulha não chega ao fim exato, que já é do que vem depois.
+  return t > clip.duration - LAST_IN - EPS ? clip.duration : t;
 }
 
 /**

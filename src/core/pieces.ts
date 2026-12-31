@@ -170,7 +170,7 @@ export function mapPlayhead(from: Project, to: Project, t: number): number {
   const limited = () => Math.min(Math.max(t, 0), projectDuration(to));
   const p = from.clips.find((c): c is VideoClip => isVideo(c) && isActiveAt(c, t));
   if (!p) return limited();
-  // O primeiro quadro do vídeo pode cair até meio milésimo antes do começo guardado (coversFrame): vale o começo dele.
+  // O primeiro quadro do vídeo pode cair um tiquinho antes do começo guardado (coversFrame): vale o começo dele.
   if (t < p.start) return Math.max(0, mapPlayhead(from, to, p.start) + t - p.start);
   // Sob a agulha, um quadro parado: o mesmo quadro parado do outro lado (pelo id), no mesmo ponto dele.
   if (p.freeze) {

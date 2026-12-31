@@ -11,6 +11,9 @@ Este arquivo registra mudanças para quem usa o Diretor e para continuar o traba
 - **O que está atrás de um objeto 3D some de verdade.** Num grupo 3D, um texto com sombra, ou separado do objeto por uma camada plana, continuava aparecendo quando o objeto virava de costas. Trechos 3D já preparados são refeitos uma vez.
 - **Exportar só um trecho digitando o começo e o fim** na tela Exportar, sem precisar marcar antes. Com I e O marcados, os tempos já vêm preenchidos.
 - **Sirene de polícia** nos sons prontos.
+- **Prender numa borda** (Prender no vídeo): risque na prévia uma beirada reta, como a do celular ou a da mesa, e o título, a forma ou o grupo anda e gira com ela, sempre à mesma distância. Funciona com objeto liso, com o fundo passando e com dedos na frente de parte da borda. Pela IA: `track_point` com `edge`.
+- **Eco numa frase** (Propriedades do vídeo e do áudio): só o trecho escolhido da fala se repete, cada vez mais baixo, por baixo do que vem depois. Intervalo, vezes, volume, queda e Abafar se ajustam, e a frase fica marcada na linha do tempo. Pela IA: `echo`.
+- **Um quadro a mais no fim de títulos e grupos:** com o começo e a duração arredondados em milésimos, dois títulos vizinhos podiam aparecer juntos por um quadro, ou um grupo passar um quadro do corte. Trechos já preparados são refeitos uma vez.
 - **Curto em 4:3: vídeo no tamanho do Reels (9:16) com o quadro 4:3 dentro.** Está no **Novo projeto** e no botão do formato ao lado do nome (era o cartão **Clássico**, que saía em 1440×1080).
   - A edição é no quadro 4:3, e o vídeo sai em 1080×1920, com o resto da tela preto. Na tela **Exportar**, **Lugar do 4:3** deixa o quadro **Em cima** (o padrão) ou **No meio**, e o celular ao lado mostra como fica.
   - Para o arquivo 4:3 puro (1440×1080), escolha **Personalizado** na tela Exportar.

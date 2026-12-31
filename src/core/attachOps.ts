@@ -12,7 +12,7 @@ import { type Mat4, localMatrix, multiply, translation } from './scene3d';
 import { framePin } from './sceneZoom';
 import { sourceEnd, toSource, toTimeline } from './speed';
 import { inv33, mul33 } from './surface';
-import { round } from './time';
+import { LAST_IN, round } from './time';
 import { reducePath } from './tracking';
 
 export type PinOp = Extract<Op, { op: 'pin' }>;
@@ -73,7 +73,7 @@ export function planPin(p: Project, o: PinOp): ClipPin | { error: string } {
     if (!video) return { error: 'O vídeo deste caminho não está na linha do tempo nesse instante (ou está com o 3D ligado).' };
     // O quadro em que ela fica como está: o pedido ou, sem ele, o marcado (o mais perto em que a camada aparece).
     const last = c.start + Math.max(0, c.duration - 1 / p.settings.fps);
-    const span = [Math.max(video.start, toTimeline(video, solve.t[0])), Math.min(video.start + video.duration - 1e-3, toTimeline(video, solve.t.at(-1)!))];
+    const span = [Math.max(video.start, toTimeline(video, solve.t[0])), Math.min(video.start + video.duration - LAST_IN, toTimeline(video, solve.t.at(-1)!))];
     const when = clamp(o.time ?? clamp(toTimeline(video, solve.t0), c.start, last), span[0], Math.max(span[0], span[1]));
     const ref = toSource(video, when);
     const q = videoPlace(p, settled(p, video, when).c, when);
@@ -90,8 +90,10 @@ export function planPin(p: Project, o: PinOp): ClipPin | { error: string } {
       ref: r6(ref),
       at: [r6(at[0]), r6(at[1])],
       home: { w: r3(q.w), x: r3(q.x), y: r3(q.y), turn: r3((Math.atan2(q.sin, q.cos) * 180) / Math.PI) },
-      size: cur?.size ?? 100,
-      turn: cur?.turn ?? 0,
+      // Numa borda reta, a camada gira junto e fica à mesma distância dela (o comprimento da borda muda quando o objeto
+      // vira de lado, sem ele crescer); num pedaço qualquer, ela cresce junto e fica reta até a pessoa pedir.
+      size: solve.edge && !cur?.solve.edge ? 0 : (cur?.size ?? 100),
+      turn: solve.edge && !cur?.solve.edge ? 100 : (cur?.turn ?? 0),
       smooth: cur?.smooth ?? 20,
       // As correções à mão valem para o caminho em que foram feitas.
       ...(cur?.fix && cur.solve.id === solve.id ? { fix: cur.fix } : {}),

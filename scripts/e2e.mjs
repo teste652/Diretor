@@ -12917,6 +12917,79 @@ dropIfOk(pedacos, pedOk);
   }, keepJc);
 }
 
+// ---------- Prender numa borda reta (riscando na prévia) e Eco numa frase ----------
+{
+  const keepBo = await ev(() => ({ project: window.__diretor.session.project, path: window.__diretor.session.filePath, dirty: window.__diretor.session.dirty, page: window.__diretor.pages.get() }));
+  const bordaMp4 = join(out, 'borda.mp4');
+  // Uma placa escura e lisa anda 60 px/s para a direita e 30 px/s para baixo, na frente de um fundo com manchas parado.
+  execFileSync(FFMPEG, ['-y', '-loglevel', 'error', '-f', 'lavfi', '-i', "nullsrc=s=640x360:r=30:d=2,format=gray,geq=lum='140+30*sin(X*0.09)*cos(Y*0.11)+20*sin(X*0.03+Y*0.05)'", '-f', 'lavfi', '-i', 'color=c=0x202020:s=200x100:r=30:d=2', '-f', 'lavfi', '-i', 'sine=440:d=2:r=48000',
+    '-filter_complex', "[0:v][1:v]overlay=x='150+60*t':y='90+30*t':eval=frame,format=yuv420p[v]", '-map', '[v]', '-map', '2:a', '-c:v', 'libx264', '-crf', '16', '-c:a', 'aac', bordaMp4]); // prettier-ignore
+  await ev(() => {
+    const s = window.__diretor.session;
+    s.dirty = false;
+    s.load({ ...s.project, clips: [], settings: { ...s.project.settings, width: 640, height: 360 } }, null);
+    window.__diretor.pages.set('editar');
+  });
+  const boMedia = await ev(async (path) => {
+    await window.__diretor.importPaths([path], { timeline: 'never' });
+    return window.__diretor.session.project.media.find((m) => m.path.endsWith('borda.mp4'))?.id;
+  }, bordaMp4);
+  await ev((mediaId) => {
+    const s = window.__diretor.session;
+    s.dispatch([
+      { op: 'addClip', clip: { kind: 'video', id: 'bo_v', mediaId, start: 0, duration: 2, in: 0 } },
+      { op: 'addClip', clip: { kind: 'title', id: 'bo_t', text: 'AQUI', start: 0, duration: 2, style: { fontSize: 30 } } },
+      { op: 'setProperty', clipId: 'bo_t', prop: 'x', value: 0 },
+      { op: 'setProperty', clipId: 'bo_t', prop: 'y', value: 65 },
+    ]);
+    s.setSelection({ clipIds: ['bo_t'] });
+    window.__diretor.playback.seek(1);
+  }, boMedia);
+  await settled();
+  await page.click('[data-testid=stick-scene-edge]').catch(() => undefined);
+  await page.waitForSelector('[data-testid=scene-pick]', { timeout: 3000 }).catch(() => undefined);
+  const boCanvas = await page.locator('[data-testid=preview-canvas]').boundingBox();
+  if (boCanvas) {
+    // A borda de baixo da placa em 1 s vai de (210, 220) a (410, 220): riscada 3 px fora dela.
+    const at = (x, y) => [boCanvas.x + (boCanvas.width * x) / 640, boCanvas.y + (boCanvas.height * y) / 360];
+    await page.mouse.move(...at(214, 223));
+    await page.mouse.down();
+    await page.mouse.move(...at(300, 221), { steps: 4 });
+    await page.mouse.move(...at(406, 218), { steps: 4 });
+    await page.mouse.up();
+  }
+  await untilMs(() => ev(() => !!window.__diretor.session.view.clips.find((x) => x.id === 'bo_t')?.pin), 30_000);
+  const bo = await ev(() => {
+    const pin = window.__diretor.session.view.clips.find((x) => x.id === 'bo_t')?.pin;
+    return { at: [0.2, 1, 1.8].map((t) => { const q = window.__diretor.placeOnScreen('bo_t', t); return [q.x, q.y, q.rotZ]; }), turn: pin?.turn, size: pin?.size, label: window.__diretor.session.past.at(-1)?.label, error: document.querySelector('[data-testid=stick-scene-error]')?.textContent ?? null };
+  });
+  const boErr = Math.max(...[0.2, 1, 1.8].map((t, i) => Math.hypot(bo.at[i][0] - 60 * (t - 1), bo.at[i][1] - 65 - 30 * (t - 1))));
+  check('Prender numa borda: riscar a beirada na prévia prende o título, que anda com ela à mesma distância e sem girar à toa', boErr < 1.5 && Math.max(...bo.at.map((q) => Math.abs(q[2]))) < 0.6 && bo.turn === 100 && bo.size === 0 && bo.label === 'Prender numa borda', `erro ${boErr.toFixed(2)} px · ${JSON.stringify(bo)}`);
+
+  await ev(() => {
+    window.__diretor.session.setSelection({ clipIds: ['bo_v'] });
+    window.__diretor.playback.seek(0.5);
+  });
+  await settled();
+  await page.click('[data-testid=echo-toggle]').catch(() => undefined);
+  for (const [k, v] of [['echo-to', '1'], ['echo-gap', '0.4']]) {
+    await page.fill(`[data-testid=${k}]`, v).catch(() => undefined);
+    await page.press(`[data-testid=${k}]`, 'Enter').catch(() => undefined);
+    await page.waitForTimeout(60);
+  }
+  const ec = await ev(() => ({ echo: window.__diretor.session.view.clips.find((x) => x.id === 'bo_v').echo, tag: document.querySelectorAll('[data-testid=clip-echo-tag]').length, label: window.__diretor.session.past.at(-1)?.label }));
+  check('Eco numa frase: liga na agulha, o fim e o intervalo mudam pelo painel e a frase fica marcada no clipe', Math.abs(ec.echo?.from - 0.5) < 0.02 && ec.echo?.to === 1 && ec.echo?.gap === 0.4 && ec.echo?.times === 3 && ec.tag === 1, JSON.stringify(ec));
+  await page.click('[data-testid=echo-toggle]').catch(() => undefined);
+  check('Eco numa frase: desligar tira', (await ev(() => window.__diretor.session.view.clips.find((x) => x.id === 'bo_v').echo)) === undefined);
+  await ev(({ project, path, dirty, page }) => {
+    window.__diretor.pages.set(page);
+    const s = window.__diretor.session;
+    s.dirty = false;
+    s.load(project, path);
+    s.dirty = dirty || !!path;
+  }, keepBo);
+}
+
 // ---------- Apagar do vídeo: achar os riscos que piscam, marcar um na prévia, ver como era e o MP4 sem eles ----------
 // Na abertura do vídeo do Bruno, duas linhas de luz atravessam a logo por 3 quadros cada. Isso foi tirado por fora, com
 // um programa: agora sai pela tela, com o pedaço refeito pelos quadros limpos de antes e depois.

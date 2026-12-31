@@ -204,13 +204,13 @@ describe('agulha no último instante de um pedaço: não pula para o vizinho no 
   it('pedaços fora da ordem do arquivo: o último instante não vai para o começo do vizinho', () => {
     const antes = videos([['W', 0, 5, 5], ['V', 5, 5, 0]]);
     const depois = cut(antes, [[5, 6]]);
-    // O último instante de um clipe: a menos de meio milésimo do fim, o quadro já é do que vem depois (coversFrame).
-    expect(mapPlayhead(antes, depois, 9.9994)).toBeCloseTo(8.9994, 6);
-    expect(mapPlayhead(depois, antes, 8.9994)).toBeCloseTo(9.9994, 6);
+    // O último instante de um clipe: a menos de 1,5 milésimo do fim, o quadro já é do que vem depois (coversFrame).
+    expect(mapPlayhead(antes, depois, 9.998)).toBeCloseTo(8.998, 6);
+    expect(mapPlayhead(depois, antes, 8.998)).toBeCloseTo(9.998, 6);
   });
   it('pedaço tirado inteiro: o último instante dele vai para a borda do corte', () => {
     const antes = videos([['W', 0, 5, 5], ['V', 5, 5, 0], ['X', 10, 5, 10]]);
-    expect(mapPlayhead(antes, cut(antes, [[5, 10]]), 9.9994)).toBeCloseTo(5, 6);
+    expect(mapPlayhead(antes, cut(antes, [[5, 10]]), 9.998)).toBeCloseTo(5, 6);
   });
   it('plano de corte de outra mídia, corte no meio da tomada: Depois→Antes não vai para o fim do plano de corte', () => {
     const antes = videos([['I1', 0, 10, 0], ['X', 10, 5, 0, 'm2'], ['I2', 15, 5, 10]]);

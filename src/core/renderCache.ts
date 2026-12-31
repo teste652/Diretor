@@ -31,7 +31,7 @@ const SHINE_COST = 2;
 const isShine = (spec: EffectSpec | undefined): boolean => !!spec && !!shineOf(spec);
 
 /** Muda quando o jeito de renderizar muda: os arquivos antigos deixam de valer. */
-export const RENDER_CACHE_VERSION = 3;
+export const RENDER_CACHE_VERSION = 4;
 
 /** Pedaço máximo (s) para julgar um trecho longo sem mudar de clipe (um tropeço não marca o vídeo inteiro). */
 export const PIECE_SECONDS = 4;
@@ -598,6 +598,7 @@ function clipSignature(p: Project, ix: ProjectIndex, c: Clip, a: number): { k: s
     // O efeito de som muda o som do trecho.
     if (c.soundFx) Object.assign(col, { sfx: c.soundFx });
     if (c.tone) Object.assign(col, { eq: c.tone });
+    if (c.echo) Object.assign(col, { ec: c.echo });
     return { ...base, in: r6(c.in), m: m ? [fileKey(m.path), r6(m.duration), m.width, m.height, m.hasAudio] : null, fd: [r6(c.fadeIn), r6(c.fadeOut)], mute: c.muted, ...col };
   }
   // O contador (o número está nas props) e a âncora mudam o desenho do título.

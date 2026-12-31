@@ -10,12 +10,16 @@ import { transitionSpans } from '../transitions';
 import { evalProp } from '../properties';
 import { sourceOf, voiceChain } from './voice';
 import { type ClipSoundFx, soundFxChain, soundFxChains } from './soundFx';
+import { echoSteps, echoTone } from './echo';
 import { toneChain, toneThenFx } from './tone';
 import { strokeSounds } from './keySound';
 import { sourceEnd, speedOf, tempoFilter, toTimelineEven as toTimeline } from '../speed';
 
 /** Borda sem vizinho (começo ou fim de som ao lado do silêncio): rampa curtinha contra estalo. */
 export const EDGE_FADE_FRAMES = Math.round(0.003 * SAMPLE_RATE);
+
+/** Cada repetição do eco entra e sai macia: a frase foi cortada no meio da fala. */
+export const ECHO_EDGE_FRAMES = Math.round(0.02 * SAMPLE_RATE);
 
 /**
  * Música abaixando quando a pessoa fala: trechos de fala na linha do tempo (amostras,
@@ -274,6 +278,8 @@ export function compileAudioPlan(p: Project, speech?: SpeechMap): AudioPlan {
   const blocks = sfxBlocks(p);
   // O pedaço de um clipe que continua no próximo pedaço do mesmo clipe (o efeito entrou ou saiu ali).
   const links = new Map<PlanSegment, PlanSegment>();
+  // As repetições do eco numa frase tocam por baixo do resto: não têm emenda com ninguém.
+  const echoes: PlanSegment[] = [];
   for (const c of audibleClips(p)) {
     if (silent(c.props.volume)) continue;
     const m = media.get(c.mediaId)!;
@@ -314,6 +320,34 @@ export function compileAudioPlan(p: Project, speech?: SpeechMap): AudioPlan {
       if (prev) links.set(prev, seg);
       segs.push(seg);
       prev = seg;
+    }
+    if (c.echo && prev) {
+      const [a, b] = fxSpan(c.echo, c.duration).map(fr);
+      // O efeito de som que pega a frase inteira vale também nas repetições dela.
+      const inner = c.soundFx && fxSpan(c.soundFx, c.duration).map(fr);
+      const own = inner && inner[0] <= a && inner[1] >= b ? soundFxChain(c.soundFx) : null;
+      const fx = [vfx, toneThenFx(toneChain(echoTone(c.tone, c.echo.muffle)), own), tempoFilter(speed)].filter(Boolean).join(',') || null;
+      const edge = { len: Math.min(ECHO_EDGE_FRAMES, Math.floor((b - a) / 2)), cross: false };
+      for (const { at, db } of echoSteps(c.echo)) {
+        const d = fr(at);
+        if (b <= a || tl0 + a + d >= frames) continue;
+        echoes.push({
+          ...prev,
+          fx,
+          source: sourceOf(m.path, fx),
+          tl0: tl0 + a + d,
+          src0: fr(c.in / speed) + a,
+          n: Math.min(b - a, frames - (tl0 + a + d)),
+          pre: 0,
+          post: 0,
+          edgeIn: edge,
+          edgeOut: edge,
+          // O volume e as rampas do clipe valem como na frase, um tempo depois.
+          clipStart: tl0 + d,
+          clipEnd: tl0 + n + d,
+          gain: prev.gain * dbToLin(db),
+        });
+      }
     }
   }
   segs.sort((a, b) => a.tl0 - b.tl0 || a.src0 - b.src0);
@@ -370,7 +404,7 @@ export function compileAudioPlan(p: Project, speech?: SpeechMap): AudioPlan {
     if (!joined.has(s)) s.edgeIn = { len: EDGE_FADE_FRAMES, cross: false };
     if (!hasNext.has(s)) s.edgeOut = { len: EDGE_FADE_FRAMES, cross: false };
   }
-  return { segments: [...segs, ...strokeSounds(p, master)], frames };
+  return { segments: [...segs, ...echoes, ...strokeSounds(p, master)], frames };
 }
 
 

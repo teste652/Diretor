@@ -1,6 +1,7 @@
 // Onda em círculo (src/core/waveSpec.ts): quem são as cenas de cada onda e em que pé a onda está num instante.
 // O desenho (o recorte das cenas e o anel) fica em render.ts.
 
+import { coversFrame } from './time';
 import { clipsChanged, clipsEpoch } from './epoch';
 import { type Clip, type Project, type ShapeClip } from './model';
 import { ease } from './properties';
@@ -39,8 +40,8 @@ export function waveProgress(w: WaveClip, t: number): number {
   return u >= 1 ? 1 : u <= 0 ? 0 : ease(w.wave.ease, u, w.wave.curve);
 }
 
-/** A onda ainda não começou, está passando ou já passou. */
-export const wavePhase = (w: { start: number; duration: number }, t: number): 'before' | 'during' | 'after' => (t < w.start ? 'before' : t >= w.start + w.duration ? 'after' : 'during');
+/** A onda ainda não começou, está passando ou já passou (a mesma folga dos clipes, em coversFrame). */
+export const wavePhase = (w: { start: number; duration: number }, t: number): 'before' | 'during' | 'after' => (coversFrame(w, t) ? 'during' : t < w.start ? 'before' : 'after');
 
 /** O papel de uma camada (ou grupo) nas ondas do projeto: em qual ela sai e em qual ela entra. */
 export function waveRoles(p: Project, id: string): { wave: WaveClip; role: 'out' | 'in' }[] {

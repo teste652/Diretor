@@ -29,7 +29,7 @@ export function registerSolver(deps: { ffmpegPath: () => string | null; dir: () 
   async function solve(id: string, req: SolveRequest, progress: (done: number) => void): Promise<SolveResult | { error: string } | { cancelled: true }> {
     const ffmpeg = deps.ffmpegPath();
     if (!ffmpeg) return { error: 'O ffmpeg do Diretor não foi encontrado.' };
-    const area = Array.isArray(req.area) && req.area.length >= 3 && req.area.length <= 200 && req.area.every((q) => Array.isArray(q) && q.length === 2 && q.every(Number.isFinite));
+    const area = Array.isArray(req.area) && req.area.length >= (req.kind === 'surface' && req.model === 'edge' ? 2 : 3) && req.area.length <= 200 && req.area.every((q) => Array.isArray(q) && q.length === 2 && q.every(Number.isFinite));
     if (!(req.width > 0 && req.height > 0) || !(req.to > req.from) || !Number.isFinite(req.t0) || !area || !['object', 'plane', 'surface'].includes(req.kind)) return { error: 'Pedido inválido.' };
     const file = fileOf(req);
     if (!file) return { error: 'O arquivo original deste vídeo não está no disco.' };

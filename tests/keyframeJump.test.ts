@@ -45,7 +45,7 @@ describe('pular de keyframe', () => {
     const [a, b] = dois(kf('a', 'scale', 0, 1), kf('a', 'scale', 4, 2), kf('b', 'opacity', 0, 0));
     const fim = keyStop(a, 4);
     expect(fim).toBeLessThan(6);
-    expect(fim).toBeGreaterThan(6 - 1e-3);
+    expect(fim).toBeGreaterThan(6 - 2e-3);
     expect(isActiveAt(a, fim)).toBe(true);
     expect(propAtPlayhead(a, 'scale', fim).keyframe?.id).toBe('a-scale-4');
     expect(keyNeighbors([a], 3, ['scale']).next).toBe(fim);

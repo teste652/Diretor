@@ -11,7 +11,7 @@ import type { Op } from './operations';
 import { evalClipProp, propDef } from './properties';
 import { layerQuad } from './render';
 import { planeMatrix } from './scene3d';
-import { round } from './time';
+import { LAST_IN, round } from './time';
 
 export type AlignSide = 'left' | 'center' | 'right' | 'top' | 'middle' | 'bottom';
 export const ALIGN_SIDES: AlignSide[] = ['left', 'center', 'right', 'top', 'middle', 'bottom'];
@@ -74,7 +74,7 @@ interface Box {
 /** A caixa de cada camada na tela (px do projeto, a partir do meio do quadro). */
 function boxesOf(p: Project, clips: Clip[], at: number): Box[] {
   return clips.flatMap((c) => {
-    const t = Math.min(c.start + c.duration - 1e-3, Math.max(c.start, at));
+    const t = Math.min(c.start + c.duration - LAST_IN, Math.max(c.start, at));
     const s = settled(p, c, t);
     const q = layerQuad(s.p, s.c, t);
     if (!q) return [];
@@ -146,7 +146,7 @@ export function arrangeOps(p: Project, o: ArrangeSpec): Op[] {
   }
   for (const [id, [dx, dy]] of move) {
     const c = findClip(p, id)!;
-    const own = dragToOwn(p, c, Math.min(c.start + c.duration - 1e-3, Math.max(c.start, at)), dx, dy);
+    const own = dragToOwn(p, c, Math.min(c.start + c.duration - LAST_IN, Math.max(c.start, at)), dx, dy);
     ops.push(...moveAll(c, 'x', own.x), ...moveAll(c, 'y', own.y));
   }
   const starts = new Map(clips.map((c) => [c.id, c.start]));
@@ -174,7 +174,7 @@ export function arrangeOps(p: Project, o: ArrangeSpec): Op[] {
     const { prop, by, to } = o.value;
     for (const c of clips) {
       if (!hasValue(c, prop)) continue;
-      const d = by ?? to! - valueNow(c, prop, Math.min(c.start + c.duration - 1e-3, Math.max(c.start, at)));
+      const d = by ?? to! - valueNow(c, prop, Math.min(c.start + c.duration - LAST_IN, Math.max(c.start, at)));
       if (prop !== 'level') ops.push(...moveAll(c, prop, d));
       else if (Math.round(d)) ops.push({ op: 'updateClip', clipId: c.id, set: { level: Math.min(LEVEL_MAX, Math.max(0, valueNow(c, prop, at) + Math.round(d))) } });
     }

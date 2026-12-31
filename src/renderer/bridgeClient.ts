@@ -220,14 +220,16 @@ async function solveForChat(params: Record<string, unknown>, point = false): Pro
         [x + h, y + h],
       ];
     }
+    const line = point && Array.isArray(params.edge) ? params.edge : null;
+    if (line) raw = line;
     const pts = Array.isArray(raw) && raw.every((q) => Array.isArray(q) && q.length === 2 && q.every((v) => typeof v === 'number' && Number.isFinite(v))) ? (raw as [number, number][]) : null;
     if (!pts || pts.length < 2) return { error: 'invalid_param', message: 'area: dois cantos opostos [[x0,y0],[x1,y1]] ou o contorno do objeto [[x,y],...] em px do projeto, do canto de cima à esquerda.' };
-    const area: [number, number][] = pts.length > 2 ? pts : [pts[0], [pts[1][0], pts[0][1]], pts[1], [pts[0][0], pts[1][1]]];
+    const area: [number, number][] = pts.length > 2 || line ? pts : [pts[0], [pts[1][0], pts[0][1]], pts[1], [pts[0][0], pts[1][1]]];
     const p = session.view;
     const c = findClip(p, params.clipId);
     const time = typeof params.time === 'number' ? params.time : playback.get().time;
     const span = c && (typeof params.from === 'number' || typeof params.to === 'number') ? { start: typeof params.from === 'number' ? params.from : c.start, end: typeof params.to === 'number' ? params.to : c.start + c.duration } : undefined;
-    const model = (['move', 'turn', 'bend', 'plane'] as const).find((m) => m === params.model);
+    const model = line ? ('edge' as const) : (['move', 'turn', 'bend', 'plane'] as const).find((m) => m === params.model);
     const r = solving.start(p, params.clipId, time, area, point ? 'surface' : params.kind === 'plane' ? 'plane' : 'object', span, model);
     if ('error' in r) return { error: 'invalid_param', message: r.error };
     job = r;

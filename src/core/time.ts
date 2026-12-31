@@ -4,10 +4,14 @@ export const EPS = 1e-6;
 /** Tolerância para "mesmo instante" entre pontos de animação (s). */
 export const SAME_T = 1e-3;
 /**
- * Quanto um instante guardado em milésimos pode ficar depois do quadro em que foi posto (s): meio
- * milésimo do arredondamento, com uma sobra para o ponto flutuante.
+ * Quanto um instante guardado em milésimos pode ficar depois do quadro em que foi posto (s). O começo erra até meio
+ * milésimo; o fim é começo + duração, dois arredondamentos: até 1 milésimo (0,167 + 0,067 = 0,234 num corte em 0,2333).
+ * Com a folga menor, o clipe de antes ficava um quadro a mais por cima do seguinte. O resto é sobra, e tudo fica bem
+ * abaixo de meio quadro (8,3 ms a 60 fps).
  */
-export const FRAME_SLACK = 5.1e-4;
+export const FRAME_SLACK = 1.51e-3;
+/** Quanto antes do fim exato o clipe com certeza ainda está na tela (s): no fim exato já aparece o que vem depois. */
+export const LAST_IN = FRAME_SLACK + 1e-4;
 /**
  * O clipe vale no quadro do instante `t`? A regra de todos os tipos (vídeo, câmera, título, imagem...) e de todos os
  * lugares (prévia, exportação, preparo de trechos, leitura adiantada): a mesma folga no começo e no fim, para dois

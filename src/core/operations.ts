@@ -266,6 +266,7 @@ import {
 } from './maskEdges';
 import { DEFAULT_VOICE, type VoiceSettings, voiceErrors } from './audio/voice';
 import { type ClipSoundFx, isSoundFxPreset, mergeSoundFx, normalizeSoundFx, SOUND_FX_IDS, soundFxErrors, soundFxName, soundFxPreset } from './audio/soundFx';
+import { echoErrors, type EchoPatch, mergeEcho } from './audio/echo';
 import { mergeTone, toneErrors, type ToneKey } from './audio/tone';
 import { normalizeBeats, normalizeForce } from './beats';
 import { FOLLOW_TOLERANCE_MAX, FOLLOW_TOLERANCE_MIN, type FollowTarget, followOps, trackStore } from './tracking';
@@ -390,6 +391,8 @@ export type ClipChanges = {
   soundFx?: Partial<ClipSoundFx> | null;
   /** Vídeo e música: equalizador e tom (só os campos que mudam; um campo null volta ao normal; null tira tudo). */
   tone?: Partial<Record<ToneKey, number | null>> | null;
+  /** Eco numa frase (vídeo e áudio): from/to (s do clipe), gap, times, volume, drop e muffle; null tira. */
+  echo?: EchoPatch | null;
   /**
    * Vídeo, imagem e forma: efeito de vídeo DENTRO do clipe (só nele, não no que está embaixo nem nos textos): o modelo
    * (os mesmos de addEffect), a força (0 a 100) e o trecho from/to (s do clipe; sem eles, fica o de agora ou o clipe
@@ -1175,10 +1178,10 @@ const CAPTION_PRESET_NAMES: CaptionPreset[] = CAPTION_PRESET_IDS;
 const PRESET_LIST = CAPTION_PRESET_IDS.join(', ');
 const COLOR_RE = /^(#[0-9a-f]{3,4}|#[0-9a-f]{6}|#[0-9a-f]{8}|(rgb|rgba|hsl|hsla)\([\d\s.,%+-]+\)|[a-z]{3,24})$/i;
 const STYLE_KEYS = ['fontFamily', 'fontSize', 'fontWeight', 'color', 'background', 'align', 'shadow', 'stroke', 'strokeWidth', 'stroke2', 'stroke2Width', 'caps', 'accent', 'wrap', 'letterSpacing', 'wordSpacing', 'lineHeight', 'glow', 'neon', 'box', 'fit'];
-const CHANGE_KEYS = ['name', 'start', 'duration', 'in', 'speed', 'text', 'style', 'preset', 'muted', 'fadeIn', 'fadeOut', 'threeD', 'parentId', 'solid', 'shape', 'mask', 'matte', 'emphasis', 'words', 'emoji', 'counter', 'anchor', 'fit', 'front', 'cutoutTune', 'cutout', 'row', 'behind', 'textFx', 'morph', 'effect', 'soundFx', 'tone', 'videoFx', 'blend', 'blur', 'sceneLight', 'wave', 'shadow', 'shadow2', 'shadow3', 'repeat', 'motionBlur', 'level', 'fogColor', 'colorKey', 'flipX', 'flipY', 'ownPerspective', 'track'];
+const CHANGE_KEYS = ['name', 'start', 'duration', 'in', 'speed', 'text', 'style', 'preset', 'muted', 'fadeIn', 'fadeOut', 'threeD', 'parentId', 'solid', 'shape', 'mask', 'matte', 'emphasis', 'words', 'emoji', 'counter', 'anchor', 'fit', 'front', 'cutoutTune', 'cutout', 'row', 'behind', 'textFx', 'morph', 'effect', 'soundFx', 'tone', 'echo', 'videoFx', 'blend', 'blur', 'sceneLight', 'wave', 'shadow', 'shadow2', 'shadow3', 'repeat', 'motionBlur', 'level', 'fogColor', 'colorKey', 'flipX', 'flipY', 'ownPerspective', 'track'];
 const TRACK_HELP = 'track vale só para áudio: "voice" (voz, abaixa a música), "sounds" (som) ou "music" (música).';
 /** Campos de updateClip que aceitam null (tirar). */
-const NULLABLE_KEYS = ['words', 'parentId', 'solid', 'mask', 'matte', 'counter', 'anchor', 'textFx', 'morph', 'soundFx', 'tone', 'videoFx', 'blend', 'blur', 'sceneLight', 'shadow', 'shadow2', 'shadow3', 'repeat', 'motionBlur', 'level', 'fogColor', 'colorKey', 'flipX', 'flipY', 'ownPerspective'];
+const NULLABLE_KEYS = ['words', 'parentId', 'solid', 'mask', 'matte', 'counter', 'anchor', 'textFx', 'morph', 'soundFx', 'tone', 'echo', 'videoFx', 'blend', 'blur', 'sceneLight', 'shadow', 'shadow2', 'shadow3', 'repeat', 'motionBlur', 'level', 'fogColor', 'colorKey', 'flipX', 'flipY', 'ownPerspective'];
 /** A faixa do clipe novo: a Sons, quando pedida, ou a do tipo dele. */
 const specTrack = (p: Project, s: Pick<NewClipSpec, 'kind' | 'track'>) => (s.track ? soundLaneTrack(p, s.track) : trackForKind(p, s.kind));
 const CLIP_SPEC_KEYS = ['kind', 'track', 'id', 'name', 'start', 'duration', 'text', 'mediaId', 'in', 'speed', 'style', 'preset', 'shape', 'threeD', 'parentId', 'group', 'solid', 'mask', 'matte', 'emphasis', 'words', 'emoji', 'counter', 'anchor', 'fit', 'front', 'cutoutTune', 'cutout', 'row', 'behind', 'textFx', 'morph', 'effect', 'soundFx', 'blend', 'blur', 'sceneLight', 'wave', 'shadow', 'shadow2', 'shadow3', 'repeat', 'motionBlur', 'level', 'fogColor', 'colorKey', 'flipX', 'flipY', 'ownPerspective', 'freeze'];
@@ -2258,6 +2261,10 @@ export function validateOp(p: Project, o: Op, index = 0): OpError[] {
           if (isFrozen(c)) push('invalid_param', 'O quadro parado não tem som (não leva equalizador).');
           else for (const m of toneErrors(ch.tone)) push('invalid_param', m);
         }
+        if (ch.echo !== undefined) {
+          if (isFrozen(c)) push('invalid_param', 'O quadro parado não tem som (não leva eco).');
+          else if (isNum(dur)) for (const m of echoErrors(ch.echo, c.echo, dur)) push('invalid_param', m);
+        }
         for (const k of ['fadeIn', 'fadeOut'] as const) {
           const v = ch[k];
           if (v !== undefined && (!isNum(v) || v < 0 || v > 10)) push('out_of_range', `${k} vai de 0 a 10 s.`);
@@ -2268,7 +2275,7 @@ export function validateOp(p: Project, o: Op, index = 0): OpError[] {
         if (isNum(fi) && isNum(fo) && isNum(dur) && fi + fo > dur + EPS) push('out_of_range', 'fadeIn + fadeOut não cabem no pedaço.');
       } else if (c.kind === 'sfx') {
         // O bloco de efeito de som: só o modelo e a força (o trecho é o próprio bloco).
-        if (ch.in !== undefined || ch.muted !== undefined || ch.fadeIn !== undefined || ch.fadeOut !== undefined || ch.speed !== undefined || ch.text !== undefined || ch.style !== undefined || ch.tone !== undefined)
+        if (ch.in !== undefined || ch.muted !== undefined || ch.fadeIn !== undefined || ch.fadeOut !== undefined || ch.speed !== undefined || ch.text !== undefined || ch.style !== undefined || ch.tone !== undefined || ch.echo !== undefined)
           push('invalid_param', 'O bloco de efeito de som só muda o tempo (start, duration) e o soundFx (preset, amount).');
         if (ch.soundFx === null) push('invalid_param', 'Para tirar o bloco de efeito de som, use removeClip.');
         else if (ch.soundFx !== undefined) {
@@ -2276,8 +2283,8 @@ export function validateOp(p: Project, o: Op, index = 0): OpError[] {
           if (isObj(ch.soundFx) && (ch.soundFx.from !== undefined || ch.soundFx.to !== undefined)) push('invalid_param', 'soundFx.from/to não valem no bloco: mude start e duration.');
         }
       } else {
-        if (ch.in !== undefined || ch.muted !== undefined || ch.fadeIn !== undefined || ch.fadeOut !== undefined || ch.speed !== undefined || ch.soundFx !== undefined || ch.tone !== undefined)
-          push('invalid_param', 'in, speed, muted, fadeIn, fadeOut, soundFx e tone só valem para vídeo e áudio.');
+        if (ch.in !== undefined || ch.muted !== undefined || ch.fadeIn !== undefined || ch.fadeOut !== undefined || ch.speed !== undefined || ch.soundFx !== undefined || ch.tone !== undefined || ch.echo !== undefined)
+          push('invalid_param', 'in, speed, muted, fadeIn, fadeOut, soundFx, tone e echo só valem para vídeo e áudio.');
         if ((ch.text !== undefined || ch.style !== undefined) && c.kind !== 'title' && c.kind !== 'caption') push('invalid_param', 'text e style valem só para título e legenda.');
         if (ch.text !== undefined && (!isStr(ch.text) || ch.text.length > MAX_TEXT)) push('invalid_param', `text deve ser um texto (até ${MAX_TEXT} caracteres).`);
         validateStyle(ch.style, push);
@@ -5037,6 +5044,11 @@ function applyPrimitive(p: Project, o: Op): void {
           if (tone) c.tone = tone;
           else delete c.tone;
         }
+        if (s.echo !== undefined) {
+          const echo = mergeEcho(c.echo, s.echo, c.duration);
+          if (echo) c.echo = echo;
+          else delete c.echo;
+        }
       } else if (c.kind === 'title' || c.kind === 'caption') {
         if (s.text !== undefined) c.text = s.text;
         if (c.kind === 'caption' && s.preset !== undefined) {
@@ -5268,6 +5280,7 @@ function applyPrimitive(p: Project, o: Op): void {
         ...(v.speed !== undefined && v.speed !== 1 ? { speed: v.speed } : {}),
         ...(v.soundFx ? { soundFx: structuredClone(v.soundFx) } : {}),
         ...(v.tone ? { tone: { ...v.tone } } : {}),
+        ...(v.echo ? { echo: { ...v.echo } } : {}),
       };
       // O som (volume, entrada e saída, efeito) foi para o áudio: o vídeo fica mudo e sem as marcas de som.
       v.muted = true;
@@ -5276,6 +5289,7 @@ function applyPrimitive(p: Project, o: Op): void {
       v.fadeOut = 0;
       delete v.soundFx;
       delete v.tone;
+      delete v.echo;
       if (v.props.volume) v.props.volume = { value: 0, keyframes: [] };
       p.clips.splice(i + 1, 0, audio);
       return;
@@ -5833,6 +5847,7 @@ export function describeOp(o: Op): string {
       if (o.set.effect !== undefined) return o.set.effect.preset ? `Trocar efeito: ${effectName(o.set.effect.preset)}` : o.set.effect.camera !== undefined ? 'Letreiros da câmera' : 'Editar efeito';
       if (o.set.mask !== undefined) return o.set.mask === null ? 'Tirar a máscara' : 'Máscara';
       if (o.set.soundFx !== undefined) return o.set.soundFx === null ? 'Tirar o efeito de som' : o.set.soundFx.preset ? `Efeito de som: ${soundFxName(o.set.soundFx.preset)}` : o.set.soundFx.amount === undefined ? 'Trecho do efeito de som' : 'Força do efeito de som';
+      if (o.set.echo !== undefined) return o.set.echo === null ? 'Tirar o eco da frase' : 'Eco na frase';
       if (o.set.tone !== undefined) return o.set.tone === null ? 'Som sem equalizador' : 'Equalizador e tom';
       if (o.set.videoFx !== undefined) return o.set.videoFx === null ? 'Tirar o efeito do clipe' : o.set.videoFx.preset ? `Efeito no clipe: ${effectName(o.set.videoFx.preset)}` : o.set.videoFx.amount === undefined ? 'Trecho do efeito' : 'Força do efeito';
       if (o.set.speed !== undefined && isNum(o.set.speed)) return `Velocidade ${speedLabel(normalizeSpeed(o.set.speed))}`;

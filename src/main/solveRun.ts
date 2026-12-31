@@ -6,7 +6,8 @@
 import { type ChildProcess, spawn } from 'node:child_process';
 import type { SolveData } from '../core/glue';
 import { type Area, PLANE_FOCAL, PointTracker, solveObject, solvePlane } from '../core/solve3d';
-import { inv33, isCut, mul33, SURFACE_GAP, surfaceImage, type SurfaceModel, SurfaceTracker, thumb } from '../core/surface';
+import { inv33, isCut, mul33, SURFACE_GAP, surfaceImage, type FollowModel, SurfaceTracker, thumb } from '../core/surface';
+import { EdgeLineTracker } from '../core/edgeLine';
 import { SHOWN_SLACK } from '../core/time';
 import { FILE_CLOCK, showinfoTimes } from './showinfo';
 
@@ -23,8 +24,8 @@ export interface SolveRequest {
   area: [number, number][];
   /** "object": o 3D; "plane": uma coisa plana; "surface": o lugar, o tamanho e o giro de um pedaço (Prender no vídeo). */
   kind: 'object' | 'plane' | 'surface';
-  /** Só no "surface": o que pode mudar no pedaço. */
-  model?: SurfaceModel;
+  /** Só no "surface": o que pode mudar no pedaço; "edge": `area` são as duas pontas de uma borda reta. */
+  model?: FollowModel;
 }
 
 export type SolveResult = Omit<SolveData, 'id' | 'mediaId'>;
@@ -158,7 +159,7 @@ async function runSurface(ffmpeg: string, req: SolveRequest, w: number, h: numbe
   let flat = false;
   /** Um lado: recebe os quadros na ordem em que devem ser seguidos. */
   const side = (back: boolean) => {
-    let tr: SurfaceTracker | null = null;
+    let tr: SurfaceTracker | EdgeLineTracker | null = null;
     let small: Float32Array | null = null;
     let usual = 2;
     let last = 0;
@@ -183,7 +184,7 @@ async function runSurface(ffmpeg: string, req: SolveRequest, w: number, h: numbe
         small = s;
         const img = surfaceImage(g);
         if (!tr) {
-          tr = new SurfaceTracker(img, area, model);
+          tr = model === 'edge' ? new EdgeLineTracker(img[0], [area[0].x, area[0].y], [area[1].x, area[1].y]) : new SurfaceTracker(img, area, model);
           if (tr.flat) flat = stop = true;
           else if (!back) found.push({ t, M: [1, 0, 0, 0, 1, 0, 0, 0, 1], like: 1 });
           last = t;
@@ -221,6 +222,7 @@ async function runSurface(ffmpeg: string, req: SolveRequest, w: number, h: numbe
     if (ahead.stopped()) proc?.kill('SIGKILL');
   });
   if (!first) return { error: 'Não consegui ler o quadro marcado deste vídeo.' };
+  if (flat && model === 'edge') return { error: 'Não achei uma borda aí. Arraste de uma ponta à outra de uma borda reta que apareça bem (a beirada do celular, da mesa, da porta).' };
   if (flat) return { error: 'Este pedaço é liso demais para seguir. Marque um lugar com desenho: uma borda, uma dobra da roupa, uma placa.' };
   ahead.end();
   const start = first as { g: Uint8Array; t: number };
@@ -238,6 +240,7 @@ async function runSurface(ffmpeg: string, req: SolveRequest, w: number, h: numbe
   }
   behind.end();
   found.sort((a, b) => a.t - b.t);
+  if (found.length < 2 && model === 'edge') return { error: 'Não achei esta borda nos outros quadros. Marque num quadro em que ela aparece inteira e bem nítida.' };
   if (found.length < 2) return { error: 'Não achei este pedaço nos outros quadros. Marque um lugar um pouco maior, com mais desenho.' };
   progress(1);
   // Do pixel analisado para larguras do vídeo, a partir do meio dele.
@@ -252,5 +255,6 @@ async function runSurface(ffmpeg: string, req: SolveRequest, w: number, h: numbe
     const k = q[8] || 1;
     return [q[0], q[1], 0, q[2], q[3], q[4], 0, q[5], q[6], q[7], 0, q[8]].map((v) => r(v / k, 7));
   });
-  return { kind: 'surface', t: found.map((f) => r(f.t, 9)), m, focal: PLANE_FOCAL, t0: r(start.t, 9), miss: 0, orbit: 0, points: [], center: middle, like: found.map((f) => r(f.like, 3)), ...Object.fromEntries(Object.entries(out).map(([k, v]) => [k, r(v as number, 9)])) };
+  const edge = model === 'edge' ? { edge: req.area.slice(0, 2).map(([x, y]) => [r(x - 0.5, 6), r(((y - 0.5) * req.height) / req.width, 6)]) as SolveResult['edge'] } : {};
+  return { kind: 'surface', ...edge, t: found.map((f) => r(f.t, 9)), m, focal: PLANE_FOCAL, t0: r(start.t, 9), miss: 0, orbit: 0, points: [], center: middle, like: found.map((f) => r(f.like, 3)), ...Object.fromEntries(Object.entries(out).map(([k, v]) => [k, r(v as number, 9)])) };
 }
