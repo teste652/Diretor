@@ -8020,7 +8020,8 @@ await ev(() => {
           last = D.previewState.draws;
           g.drawImage(src, 0, 0, 640, 360);
           const d = g.getImageData(0, 0, 640, 360).data;
-          const mid = 320 + 6.4 * (-20 + (40 * p.time) / 3.9);
+          // O lugar da pessoa no quadro desenhado: a cena segue o vídeo, que pode estar longe do relógio num computador ocupado.
+          const mid = 320 + 6.4 * (-20 + (40 * (D.previewState.frame / D.session.view.settings.fps)) / 3.9);
           let over = 0;
           let ink = 0;
           for (let i = 0; i < d.length; i += 4) {
@@ -8385,6 +8386,94 @@ await ev(() => {
   await ev(() => {
     window.__diretor.session.dirty = false;
   });
+}
+
+// ---- Prévia tocando igual à exportação: uma forma animada para seguir o vídeo não sai de cima dele, nem nos cortes ----
+{
+  const file = join(out, 'quadrado-andando.mp4');
+  execFileSync(FFMPEG, ['-y', '-loglevel', 'error', '-f', 'lavfi', '-i', 'color=0x202020:s=640x360:r=30:d=4', '-f', 'lavfi', '-i', 'color=red:s=60x60:r=30:d=4', '-filter_complex', "[0][1]overlay=x='290+220*sin(2*PI*0.5*t)':y=80:eval=frame[v]", '-map', '[v]', '-c:v', 'libx264', '-pix_fmt', 'yuv420p', file]);
+  const autoWas = await ev(() => {
+    const d = window.__diretor;
+    const p = structuredClone(d.session.project);
+    Object.assign(p, { clips: [], media: [], luts: [], settings: { width: 640, height: 360, fps: 60 } });
+    d.session.load(p, null);
+    d.pages.set('editar');
+    const was = d.renderCache.auto();
+    d.renderCache.setAuto(false);
+    return was;
+  });
+  await ev((f) => window.__diretor.importPaths([f], { timeline: 'never' }), file);
+  await page.waitForFunction(() => window.__diretor.session.project.media.length === 1);
+  await ev(() => {
+    const s = window.__diretor.session;
+    const mediaId = s.project.media[0].id;
+    // [começo, duração, ponto do arquivo]: um corte seco no mesmo ponto e dois pulos.
+    const parts = [[0, 1, 0], [1, 0.7, 1], [1.7, 0.6, 0.4], [2.3, 1.2, 2.5]];
+    const keys = [];
+    for (let n = 0, last = -1; n < 210; n++) {
+      const [start, , from] = parts.findLast((x) => n / 60 >= x[0] - 1e-6);
+      const k = Math.floor((from + n / 60 - start + 1e-3) * 30 + 1e-6);
+      if (k !== last) keys.push([Math.round((n / 60) * 1000) / 1000, Math.trunc(290 + 220 * Math.sin((Math.PI * k) / 30)) + 30 - 320]);
+      last = k;
+    }
+    s.dispatch([
+      ...parts.map(([start, duration, from], i) => ({ op: 'addClip', clip: { kind: 'video', id: `seg${i}`, mediaId, start, duration, in: from } })),
+      { op: 'addClip', clip: { kind: 'shape', id: 'segue', start: 0, duration: 3.5, shape: { type: 'rect', width: 60, height: 60, color: '#00ff00' } } },
+      { op: 'setProperty', clipId: 'segue', prop: 'y', value: 70 },
+      { op: 'setKeyframes', clipId: 'segue', prop: 'x', keys, ease: 'hold' },
+    ]);
+  });
+  const follow = await ev(async () => {
+    const D = window.__diretor;
+    const src = document.querySelector('[data-testid=preview-canvas]');
+    const c = document.createElement('canvas');
+    c.width = 640;
+    c.height = 360;
+    const g = c.getContext('2d', { willReadFrequently: true });
+    /** O meio da cor na linha `y` (px): 0 vermelho (o vídeo), 1 verde (a forma). */
+    const mid = (y, ch) => {
+      const d = g.getImageData(0, y, 640, 1).data;
+      let sum = 0;
+      let n = 0;
+      for (let i = 0; i < 640; i++) if (d[i * 4 + ch] > 150 && d[i * 4 + 1 - ch] < 90) (sum += i), n++;
+      return n ? sum / n : null;
+    };
+    D.playback.seek(0);
+    await D.previewSettled();
+    const got = [];
+    let last = D.previewState.draws;
+    D.playback.set({ playing: true });
+    await new Promise((done) => {
+      const step = () => {
+        const p = D.playback.get();
+        if (D.previewState.draws !== last) {
+          last = D.previewState.draws;
+          g.drawImage(src, 0, 0, 640, 360);
+          got.push({ frame: D.previewState.frame, red: mid(110, 0), green: mid(250, 1) });
+        }
+        if (p.playing && p.time < 3.2) requestAnimationFrame(step);
+        else done();
+      };
+      requestAnimationFrame(step);
+    });
+    D.playback.set({ playing: false });
+    const off = got.map((x) => (x.red === null || x.green === null ? 999 : Math.abs(x.red - x.green)));
+    // O mesmo quadro com a prévia parada (o caminho da exportação) tem o vídeo no mesmo lugar.
+    let still = 0;
+    for (let i = 4; i < got.length; i += Math.ceil(got.length / 12)) {
+      D.playback.seek(got[i].frame / 60);
+      await D.previewSettled();
+      g.drawImage(src, 0, 0, 640, 360);
+      still = Math.max(still, Math.abs(mid(110, 0) - got[i].red));
+    }
+    return { n: got.length, max: Math.max(...off), wrong: off.filter((v) => v > 4).length, still };
+  });
+  // Num computador muito ocupado, o vídeo pode passar do corte antes do relógio por um quadro.
+  check('prévia tocando: o que segue o vídeo fica em cima dele, também nos cortes, igual à prévia parada', follow.n > 20 && follow.wrong <= 1 && follow.still < 4, JSON.stringify(follow));
+  await ev((was) => {
+    window.__diretor.renderCache.setAuto(was);
+    window.__diretor.session.dirty = false;
+  }, autoWas);
 }
 
 // ---- Luz da cena e Desfoque: a camada pega a luz e a cor do que está atrás, igual plana, no 3D e no vídeo exportado ----
