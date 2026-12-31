@@ -4,6 +4,8 @@ Este arquivo registra mudanças para quem usa o Diretor e para continuar o traba
 
 ## Ainda não publicado
 
+- **Exportação com Quick Sync sem quadros antigos no meio do vídeo.** Em 720×1280 e outros tamanhos com largura e altura múltiplas de 16 (4K também), parte dos quadros podia sair repetida de um momento anterior. Quem exportou nesses tamanhos com o Quick Sync ligado deve exportar de novo.
+  - A prévia preparada de projetos em 4:3, 1:1 e 4:5 tinha o mesmo defeito: esses trechos são preparados de novo sozinhos.
 - **Curvar imagem** (nas Propriedades da imagem e no Motion 3D): dobra a imagem como papel, para uma nota de dinheiro voando, uma folha ou uma bandeira. Quanto, direção, lugar, largura e luz da curva se animam com ◆, também dentro de um grupo 3D. Pela IA: `curl`, `curlAngle`, `curlAt`, `curlSize` e `curlShade`.
 - **Contador em passos:** em Contador, **Andar de** faz o número pular de tanto em tanto (100, 200, 300...). O último número aparece sempre certo. Pela IA: `counter.step`.
 - **Borda arredondada no volume 3D** (Motion 3D, texto e forma): a frente desce até a lateral numa curva lisa, com raio de até 1000 px, como a lataria de um carro. Pela IA: `solid.round`.

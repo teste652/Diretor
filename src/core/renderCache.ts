@@ -473,7 +473,7 @@ export function rangeSignature(p: Project, a: number, b: number): string {
     ];
   }
   const { width, height, fps } = p.settings;
-  const head = JSON.stringify({ v: RENDER_CACHE_VERSION, w: width, h: height, fps: r6(fps), len: r6(b - a), hv: hiddenVideo });
+  const head = JSON.stringify({ v: RENDER_CACHE_VERSION, w: width, h: height, fps: r6(fps), len: r6(b - a), hv: hiddenVideo, ...(staleFrameSize(width, height) ? { qs: 1 } : {}) });
   return `${head.slice(0, -1)},"clips":[${clips.join(',')}]${dk ? `,"dk":${JSON.stringify(dk)}` : ''}}`;
 }
 
@@ -667,6 +667,16 @@ export function renderSize(width: number, height: number): { width: number; heig
   const even = (n: number) => Math.max(2, Math.round((n * k) / 2) * 2);
   return { width: even(width), height: even(height) };
 }
+
+/**
+ * Trecho preparado em tamanho com os dois lados múltiplos de 16 (4:3, 1:1, 4:5): até a 0.1.604, o Quick Sync podia pôr
+ * quadros antigos no meio dele (ver `copy` em buildFfmpegArgs). A chave desses muda, para serem refeitos; os outros
+ * tamanhos (16:9 e 9:16) nunca tiveram o defeito e continuam valendo.
+ */
+const staleFrameSize = (width: number, height: number): boolean => {
+  const r = renderSize(width, height);
+  return r.width % 16 === 0 && r.height % 16 === 0;
+};
 
 /** Taxa de bits do vídeo renderizado: leve para tocar, sem artefato visível na prévia. */
 export const RENDER_BITRATE = 4_000_000;

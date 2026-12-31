@@ -142,6 +142,9 @@ describe('exportação', () => {
     expect(args[args.indexOf('-pix_fmt') + 1]).toBe('nv12');
     expect(script).not.toMatch(/scale/);
     expect(script).toMatch(/format=nv12\[vout\]/);
+    // O Quick Sync nunca recebe a memória em que o quadro chegou (saíam quadros antigos no meio do vídeo).
+    expect(script).toMatch(/,copy,format=nv12\[vout\]/);
+    expect(buildFfmpegArgs(s.project, 'x', 'y', { pixels: 'nv12' }).script).not.toContain('copy');
     const files = { rgba: join(dir, 'cor-rgba.mp4'), nv12: join(dir, 'cor-nv12.mp4') };
     await exportFrames(s.project, files.rgba, rgba);
     await exportFrames(s.project, files.nv12, Buffer.from(rgbaToNv12(rgba, 64, 64)), { pixels: 'nv12' });
