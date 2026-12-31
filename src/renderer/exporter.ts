@@ -1,6 +1,6 @@
 import { type AudioFormat, exportDuration, frameCount, type LoudnessMeasure, loudnessToApply, rangeFrameCount, volumeTarget, type VolumeMode, volumeWarning } from '../core/export';
 import { type ExportLook, nearLook } from '../core/exportRange';
-import { type ExportContent, fitTransform } from '../core/exportSettings';
+import { type ExportContent, fitTransform, type FramePlace } from '../core/exportSettings';
 import type { MediaItem, Project, VideoClip } from '../core/model';
 import { unreadVideos } from '../core/forgotten';
 import { renderFrame, videosToShow } from '../core/render';
@@ -65,6 +65,8 @@ export interface ExportOutput {
   audioFormat?: AudioFormat;
   /** Rascunho rápido: sem o Rastro ao andar (o tamanho e o fps menores já vêm em width, height e fps). */
   draft?: boolean;
+  /** Onde o quadro fica quando a proporção é outra (sem isto, no meio). */
+  place?: FramePlace;
   /** Fundo transparente (um .mov, sem som): onde não há camada, não sai preto. */
   alpha?: boolean;
 }
@@ -428,7 +430,7 @@ async function renderAndEncode(
   let surfaceChecked = !surface.gpu || (!!cache && cacheSurfaceSure);
   let surfaceNote: string | undefined;
   // Outro tamanho: o quadro do projeto é escalado; outra proporção, ele fica no meio com faixas pretas.
-  const fit = fitTransform(W, H, outW, outH);
+  const fit = fitTransform(W, H, outW, outH, out?.place);
   const fitted = outW !== W || outH !== H;
   const total = cache ? rangeFrameCount(cache.range, fps) : frameCount(project, fps);
   const from = cache?.range.start ?? opts.look?.start ?? 0;

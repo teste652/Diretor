@@ -14,6 +14,9 @@ export type ExportQuality = 'alta' | 'media' | 'leve';
 export type Platform = 'tiktok' | 'reels' | 'shorts';
 /** O que sai no arquivo: o vídeo com o som (padrão), só a imagem (MP4 sem som) ou só o som (MP3 ou WAV). */
 export type ExportContent = 'both' | 'video' | 'audio';
+/** 'top': em cima, logo abaixo das abas do app; 'middle': no meio da tela. */
+export type FramePlace = 'top' | 'middle';
+export const FRAME_PLACES = ['top', 'middle'] as const;
 export const EXPORT_CONTENTS = ['both', 'video', 'audio'] as const;
 
 export interface ExportSettings {
@@ -30,6 +33,8 @@ export interface ExportSettings {
   quickSync: boolean;
   /** Volume: como está, Confortável (−16 LUFS, sobe no máximo 10 dB), o das redes (−14 LUFS) ou Alto (−9 LUFS, com limitador). */
   volume: VolumeMode;
+  /** Projeto 4:3 no tamanho do Reels: onde o quadro fica (os outros projetos ficam sempre no meio). */
+  place: FramePlace;
   /** Rascunho rápido, para conferir a montagem: 720p, metade dos quadros por segundo e sem o Rastro ao andar. */
   draft?: boolean;
 }
@@ -43,6 +48,7 @@ export const DEFAULT_EXPORT_SETTINGS: ExportSettings = {
   quality: 'alta',
   quickSync: true,
   volume: 'alto',
+  place: 'top',
 };
 
 export const PRESETS: Record<Exclude<ExportPreset, 'custom'>, { label: string; width: number; height: number }> = {
@@ -64,12 +70,19 @@ export const MIN_SIDE = 16;
 
 const even = (n: number) => Math.max(MIN_SIDE, Math.min(MAX_SIDE, Math.round(n / 2) * 2));
 
+/** Projeto criado (ou trocado) para o formato 4:3: sai no tamanho do Reels, com o quadro 4:3 dentro. */
+export const isReels43 = (p: Project): boolean => p.formatChosen === true && Math.abs(p.settings.width / p.settings.height - 4 / 3) < 0.01;
+
+/** Onde o quadro do projeto fica nesta saída: a escolha só vale para o 4:3 num vídeo em pé. */
+export const framePlace = (p: Project, s: ExportSettings, out: { width: number; height: number }): FramePlace =>
+  isReels43(p) && out.height > out.width ? s.place : 'middle';
+
 /** O formato que combina com o projeto (o primeiro que aparece selecionado). */
 export function presetFor(p: Project): ExportPreset {
   const { width: w, height: h } = p.settings;
   for (const [id, pr] of Object.entries(PRESETS) as [Exclude<ExportPreset, 'custom'>, (typeof PRESETS)['vertical']][])
     if (pr.width === w && pr.height === h) return id;
-  if (h > w) return 'vertical';
+  if (h > w || isReels43(p)) return 'vertical';
   if (Math.abs(w / h - 16 / 9) < 0.01) return w > 1920 ? 'youtube4k' : 'youtube';
   return 'custom';
 }
@@ -101,11 +114,12 @@ export function outputFormat(p: Project, s: ExportSettings): { width: number; he
 /**
  * Como o quadro do projeto entra no vídeo de saída: escala `scale` e deslocamento
  * (x, y) em pixels da saída. Proporção diferente: o quadro inteiro cabe no meio,
- * com faixas pretas (nada é cortado).
+ * com faixas pretas (nada é cortado). `place` 'top': em cima, logo abaixo das abas do app.
  */
-export function fitTransform(srcW: number, srcH: number, outW: number, outH: number): { scale: number; x: number; y: number } {
+export function fitTransform(srcW: number, srcH: number, outW: number, outH: number, place: FramePlace = 'middle'): { scale: number; x: number; y: number } {
   const scale = Math.min(outW / srcW, outH / srcH);
-  return { scale, x: (outW - srcW * scale) / 2, y: (outH - srcH * scale) / 2 };
+  const middle = (outH - srcH * scale) / 2;
+  return { scale, x: (outW - srcW * scale) / 2, y: place === 'top' ? Math.min(middle, Math.round((SAFE_ZONE_ALL.top + SAFE_MARGIN) * outH)) : middle };
 }
 
 /** O projeto e a saída têm proporções diferentes (sobram faixas pretas)? */

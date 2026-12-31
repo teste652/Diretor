@@ -991,9 +991,9 @@ export function newId(prefix: string): string {
 export const PROJECT_FORMATS: { id: string; label: string; hint: string; width: number; height: number }[] = [
   { id: '16x9', label: 'YouTube', hint: 'Deitado 16:9 (1920×1080): YouTube e telas de computador e TV.', width: 1920, height: 1080 },
   { id: '9x16', label: 'Vídeo curto', hint: 'Em pé 9:16 (1080×1920): TikTok, Reels e Shorts.', width: 1080, height: 1920 },
+  { id: '4x3', label: 'Curto em 4:3', hint: 'Você edita em 4:3 e o vídeo sai no tamanho do Reels (1080×1920), com o 4:3 em cima e o resto preto: a ideia é ele continuar à vista com os comentários abertos.', width: 1440, height: 1080 },
   { id: '1x1', label: 'Quadrado', hint: 'Quadrado 1:1 (1080×1080): feed do Instagram e do LinkedIn.', width: 1080, height: 1080 },
   { id: '4x5', label: 'Retrato', hint: 'Retrato 4:5 (1080×1350): foto de feed, ocupa mais tela no celular.', width: 1080, height: 1350 },
-  { id: '4x3', label: 'Clássico', hint: 'Deitado 4:3 (1440×1080): no Instagram, a ideia é o vídeo continuar visível em cima enquanto a pessoa lê os comentários.', width: 1440, height: 1080 },
 ];
 
 /** Os FPS que a pessoa escolhe para o projeto (Novo projeto, linha do tempo e Exportar). */
