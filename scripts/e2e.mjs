@@ -12827,6 +12827,96 @@ dropIfOk(pedacos, pedOk);
   }, antesTr);
 }
 
+// ---------- Curvar imagem, borda arredondada, contador em passos e o trecho digitado na tela Exportar ----------
+{
+  const keepJc = await ev(() => ({ project: window.__diretor.session.project, path: window.__diretor.session.filePath, dirty: window.__diretor.session.dirty, page: window.__diretor.pages.get(), marks: window.__diretor.marks.get() }));
+  const nota = join(out, 'nota.png');
+  execFileSync(FFMPEG, ['-y', '-loglevel', 'error', '-f', 'lavfi', '-i', 'color=c=0x20c080:s=600x300', '-frames:v', '1', nota]);
+  const typeIn = async (sel, v) => {
+    await page.fill(sel, String(v));
+    await page.press(sel, 'Enter');
+    await page.waitForTimeout(60);
+  };
+  const clipJc = (id) => ev((id) => window.__diretor.session.project.clips.find((c) => c.id === id), id);
+  const pick = (id, name, t) =>
+    ev(({ id, name, t }) => {
+      window.__diretor.pages.set(name);
+      window.__diretor.session.setSelection({ clipIds: [id] });
+      window.__diretor.playback.seek(t);
+    }, { id, name, t });
+  /** Quantos pontos claros tem o quadro da prévia numa coluna do meio (a altura da imagem ali). */
+  const tall = async (x) => {
+    await settled();
+    return ev((x) => {
+      const cv = document.querySelector('[data-testid=preview-canvas]');
+      const c = Object.assign(document.createElement('canvas'), { width: 1280, height: 720 }).getContext('2d');
+      c.drawImage(cv, 0, 0, 1280, 720);
+      const d = c.getImageData(x, 0, 1, 720).data;
+      let n = 0;
+      for (let i = 0; i < d.length; i += 4) if (d[i + 1] > 60) n++;
+      return n;
+    }, x);
+  };
+  await ev((path) => {
+    const d = window.__diretor;
+    const p = structuredClone(d.session.project);
+    p.clips = [];
+    p.media = [];
+    p.luts = [];
+    p.settings = { width: 1280, height: 720, fps: 30 };
+    d.marks.set({ in: null, out: null });
+    d.session.load(p, null);
+    d.session.dispatch([
+      { op: 'addMedia', media: { id: 'jc_m', path, name: 'nota.png', duration: 0, width: 600, height: 300, hasAudio: false, still: true } },
+      { op: 'addClip', clip: { kind: 'image', id: 'jc_n', mediaId: 'jc_m', start: 0, duration: 2 } },
+      { op: 'addClip', clip: { kind: 'shape', id: 'jc_s', start: 2, duration: 2, threeD: true, shape: { type: 'rect', width: 500, height: 300, radius: 0, color: '#d8302c' }, solid: { depth: 200, bevel: 0, material: 'fosco' } } },
+      { op: 'addClip', clip: { kind: 'title', id: 'jc_t', text: 'R$ #', start: 4, duration: 2, counter: {} } },
+      { op: 'setKeyframe', clipId: 'jc_t', prop: 'count', t: 0, v: 0, ease: 'linear' },
+      { op: 'setKeyframe', clipId: 'jc_t', prop: 'count', t: 1, v: 1950, ease: 'linear' },
+    ]);
+  }, nota);
+  await pick('jc_n', 'editar', 1);
+  const plain = await tall(640 - 285);
+  await page.click('[data-testid=curl-toggle]');
+  await typeIn('[data-testid=prop-curl-value]', 80);
+  const curled = await clipJc('jc_n');
+  const [side, middle] = [await tall(640 - 250), await tall(640)];
+  check('curvar imagem: um clique liga o 3D e a curva, e as pontas vêm para a câmera', curled.threeD && curled.props.curl?.value === 80 && plain > 200 && side > middle + 10, JSON.stringify({ plain, side, middle, curl: curled.props.curl }));
+  await page.click('[data-testid=prop-curl-kf]');
+  check('curvar imagem: o ◆ marca o ponto da curva', (await clipJc('jc_n')).props.curl.keyframes.length === 1);
+  await page.click('[data-testid=curl-toggle]');
+  check('curvar imagem: desligar deixa a imagem reta', !(await clipJc('jc_n')).props.curl.keyframes.length && (await clipJc('jc_n')).props.curl.value === 0);
+
+  await pick('jc_s', 'motion', 3);
+  await page.click('[data-testid=solid-round]');
+  await typeIn('[data-testid=solid-bevel]', 130);
+  const solidJc = (await clipJc('jc_s')).solid;
+  check('volume com a borda arredondada: a caixinha libera um raio grande', solidJc.round === true && solidJc.bevel === 130, JSON.stringify(solidJc));
+
+  await pick('jc_t', 'editar', 4.5);
+  await typeIn('[data-testid=counter-step]', 100);
+  check('contador: "Andar de" guarda o passo', (await clipJc('jc_t')).counter.step === 100, JSON.stringify((await clipJc('jc_t')).counter));
+
+  await ev(() => window.__diretor.pages.set('exportar'));
+  await page.click('[data-testid=export-range]');
+  await typeIn('[data-testid=export-range-from]', '1');
+  await typeIn('[data-testid=export-range-to]', '0:04,5');
+  const sumJc = await ev(() => document.querySelector('[data-testid=export-summary]')?.textContent ?? '');
+  // O começo depois do fim não entra.
+  await typeIn('[data-testid=export-range-from]', '5');
+  const fromJc = await page.inputValue('[data-testid=export-range-from]');
+  check('exportar um trecho digitando o começo e o fim, sem mexer nas marcas', /0:03/.test(sumJc) && fromJc === '0:01.00' && (await ev(() => window.__diretor.marks.get().in)) === null, `${sumJc} | ${fromJc}`);
+  await page.click('[data-testid=export-range]');
+  await ev(({ project, path, dirty, page, marks }) => {
+    window.__diretor.pages.set(page);
+    window.__diretor.marks.set(marks);
+    const s = window.__diretor.session;
+    s.dirty = false;
+    s.load(project, path);
+    s.dirty = dirty || !!path;
+  }, keepJc);
+}
+
 // ---------- Apagar do vídeo: achar os riscos que piscam, marcar um na prévia, ver como era e o MP4 sem eles ----------
 // Na abertura do vídeo do Bruno, duas linhas de luz atravessam a logo por 3 quadros cada. Isso foi tirado por fora, com
 // um programa: agora sai pela tela, com o pedaço refeito pelos quadros limpos de antes e depois.

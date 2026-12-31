@@ -14,6 +14,7 @@ import {
   canHaveVideoFx,
   type Clip,
   clipLabel,
+  COUNTER_STEP_MAX,
   findClip,
   GROUP_LOOK_KEYS,
   GROUP_LOOK_LABEL,
@@ -63,6 +64,7 @@ import { partnerOf, seamAfter, transitionLabel } from '../core/transitions';
 import { openSeam, TransitionPanel } from './TransitionPanel';
 import { SegmentCurvePicker } from './CurvePicker';
 import { isWave } from '../core/waves';
+import { CurlSection } from './CurlPanel';
 import { WavePanel } from './WavePanel';
 import { AnimationGallery } from './AnimationGallery';
 import { TextEffectsSection } from './TextEffects';
@@ -418,6 +420,7 @@ function InspectorBody() {
         </div>
       )}
 
+      {c.kind === 'image' && !c.behind && <CurlSection key={`curl-${c.id}`} clip={c} time={t} />}
       {isKeyboard(c) && <KeyboardSection key={`kb-${c.id}`} clip={c} />}
       <MatchSection key={`match-${c.id}`} clip={c} time={t} />
       <ExtrasSection key={`extras-${c.id}`} clip={c} time={t} />
@@ -1472,6 +1475,18 @@ function CounterSection({ clip: c }: { clip: Extract<Clip, { kind: 'title' }> })
             </option>
           ))}
         </select>
+      </div>
+      <div className="field">
+        <label title="O número pula de tanto em tanto: 100 mostra 100, 200, 300... 0 passa por todos. O último número aparece sempre certo.">Andar de</label>
+        <NumberField
+          value={c.counter?.step ?? 0}
+          min={0}
+          max={COUNTER_STEP_MAX}
+          step={step}
+          digits={decimals}
+          onCommit={(v) => run([{ op: 'updateClip', clipId: c.id, set: { counter: { step: v } } }], v ? 'Contador em passos' : 'Contador sem passos')}
+          testId="counter-step"
+        />
       </div>
     </div>
   );

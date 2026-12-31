@@ -710,14 +710,14 @@ export class GLCompositor {
    * Cena 3D: a imagem pronta do passe 3D (o mesmo do canvas comum e da exportação) como textura no quadro inteiro.
    * Sem o passe, cada camada sai plana. false: a cor ou a placa falharam.
    */
-  private drawScene(p: Project, clips: Layer3DClip[], t: number, opts: RenderOptions, k: number, width: number, height: number): boolean {
+  private drawScene(p: Project, clips: Layer3DClip[], t: number, opts: RenderOptions, k: number, width: number, height: number, hide?: Layer3DClip[]): boolean {
     const gl = this.gl;
     const [one] = clips;
     if (opts.scene3d && clips.length === 1 && isGlass(one)) {
       // Recortado por outra camada: o canvas comum.
       return !matteAt(p, one, t) && this.drawGlass(glassAt(p, one, t, opts, k, width, height, true));
     }
-    const img = opts.scene3d?.(sceneWithMattes(p, t, clips, opts, k), width, height, sceneSource(p, t, opts, k), k) ?? null;
+    const img = opts.scene3d?.(sceneWithMattes(p, t, clips, opts, k, hide), width, height, sceneSource(p, t, opts, k), k) ?? null;
     if (!img) {
       for (const c of flatWithout3D(clips, opts)) if (!this.drawFlat(p, c, t, opts, k, width, height)) return false;
       return true;
@@ -883,7 +883,7 @@ export class GLCompositor {
     for (const l of items) {
       if (l.kind === 'group') return false;
       if (l.kind === 'scene') {
-        if (!this.drawScene(p, l.clips, t, opts, k, width, height)) return false;
+        if (!this.drawScene(p, l.clips, t, opts, k, width, height, l.hide)) return false;
         continue;
       }
       if (l.kind === 'transition') {

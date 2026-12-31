@@ -270,6 +270,11 @@ export interface Solid3D {
    * do contorno dele. Sem isto, as letras viram uma peça de uma cor só, com chanfro.
    */
   drawn?: boolean;
+  /**
+   * Só na forma e no título sem `drawn`: a borda do volume é uma curva lisa (como a lataria de um carro), em vez do
+   * chanfro, e `bevel` é o raio dela, que pode ir até o meio da peça (aí ela vira uma almofada).
+   */
+  round?: boolean;
 }
 
 /** Campos da tela Motion 3D numa camada que aparece na imagem (vídeo, título, imagem e forma). */
@@ -418,10 +423,12 @@ export interface TitleClip extends ClipBase, Layer3DFields {
   morph?: MorphSpec;
 }
 
-/** Contador do título: casas depois da vírgula (0 a 3). */
+/** Contador do título: casas depois da vírgula (0 a 3) e de quanto em quanto o número anda (sem `step`: sem pular). */
 export interface TitleCounter {
   decimals: number;
+  step?: number;
 }
+export const COUNTER_STEP_MAX = 1e9;
 export const COUNTER_DECIMALS_MAX = 3;
 export type TextAnchor = 'left' | 'right';
 /** Que borda da forma fica parada quando ela muda de tamanho ou gira. */
@@ -452,9 +459,25 @@ export function formatCount(v: number, decimals = 0): string {
   return sign + String(int).replace(/\B(?=(\d{3})+(?!\d))/g, '.') + (d ? `,${String(frac).padStart(d, '0')}` : '');
 }
 
+/**
+ * O número do contador no instante `local`. Com `step` (de 100 em 100), ele para nos múltiplos; os valores dos pontos de
+ * animação saem exatos (de 0 a 9.750 de 100 em 100 acaba em 9.750), e o arredondamento nunca passa deles.
+ */
+export function counterValue(c: TitleClip, local: number): number {
+  const v = evalProp(c.props.count, local, 0);
+  const step = c.counter?.step;
+  if (!step) return v;
+  const ends = (c.props.count?.keyframes ?? []).map((k) => k.v);
+  if (ends.some((e) => Math.abs(e - v) < 1e-6)) return v;
+  const near = Math.round(v / step) * step;
+  const [lo, hi] = [Math.min(...ends), Math.max(...ends)];
+  // (Com Mola, o número passa do fim de propósito e volta: aí ele não fica preso.)
+  return ends.length && v > lo && v < hi ? Math.min(hi, Math.max(lo, near)) : near;
+}
+
 /** O texto do contador no instante `local` (segundos do clipe): o `#` vira o número. */
 export function counterText(c: TitleClip, local: number): string {
-  const n = formatCount(evalProp(c.props.count, local, 0), c.counter?.decimals ?? 0);
+  const n = formatCount(counterValue(c, local), c.counter?.decimals ?? 0);
   return c.text.includes('#') ? c.text.replaceAll('#', n) : c.text.trim() ? `${n} ${c.text}` : n;
 }
 
@@ -1617,28 +1640,32 @@ export function dropBrokenMattes(p: Project): number {
   return n;
 }
 
-/** O contador de um título (casas de 0 a 3); sem ele, null. */
+/** O contador de um título (casas de 0 a 3 e o passo); sem ele, null. */
 export function normalizeCounter(raw: unknown): TitleCounter | null {
   if (!raw || typeof raw !== 'object') return null;
   const d = (raw as Record<string, unknown>).decimals;
-  return { decimals: Math.min(COUNTER_DECIMALS_MAX, Math.max(0, Math.round(num(d, 0)))) };
+  const step = num((raw as Record<string, unknown>).step, 0);
+  return { decimals: Math.min(COUNTER_DECIMALS_MAX, Math.max(0, Math.round(num(d, 0)))), ...(step > 0 ? { step: Math.min(COUNTER_STEP_MAX, step) } : {}) };
 }
 
 export const DEFAULT_SOLID: Solid3D = { depth: 40, bevel: 6, material: 'brilho' };
 export const SOLID_DEPTH_MAX = 1000;
 export const SOLID_BEVEL_MAX = 60;
+/** O raio da borda arredondada (`round`). */
+export const SOLID_ROUND_MAX = 1000;
 
 export function normalizeSolid(raw: unknown): Solid3D | null {
   if (!raw || typeof raw !== 'object') return null;
   const r = raw as Record<string, unknown>;
   return {
     depth: Math.min(SOLID_DEPTH_MAX, Math.max(0, num(r.depth, DEFAULT_SOLID.depth))),
-    bevel: Math.min(SOLID_BEVEL_MAX, Math.max(0, num(r.bevel, DEFAULT_SOLID.bevel))),
+    bevel: Math.min(r.round === true ? SOLID_ROUND_MAX : SOLID_BEVEL_MAX, Math.max(0, num(r.bevel, DEFAULT_SOLID.bevel))),
     material: MATERIALS_3D.includes(r.material as Material3D) ? (r.material as Material3D) : DEFAULT_SOLID.material,
     // Cor da lateral só quando escolhida ("" volta para a automática).
     ...(str(r.side, '').trim() ? { side: str(r.side, '').trim() } : {}),
     ...(str(r.sideBack, '').trim() ? { sideBack: str(r.sideBack, '').trim() } : {}),
     ...(r.drawn === true ? { drawn: true } : {}),
+    ...(r.round === true ? { round: true } : {}),
   };
 }
 
