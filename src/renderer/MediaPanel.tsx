@@ -411,8 +411,7 @@ export function MediaList() {
     <>
       <button
         ref={top}
-        className="btn"
-        style={{ width: '100%', height: 40 }}
+        className="btn media-sounds media-first"
         title="O arquivo entra aqui na Mídia. O + dele põe na linha do tempo."
         onClick={async () => importPaths((await window.diretor?.openMediaDialog()) ?? [], { timeline: 'never' })}
         data-testid="media-import"

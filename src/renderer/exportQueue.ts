@@ -2,7 +2,7 @@
 // continua editando ou troca de tela. Cada item guarda uma cópia do projeto de quando
 // entrou na fila (mexer depois não muda o vídeo que já estava esperando).
 import { useSyncExternalStore } from 'react';
-import { VOLUME_MODES } from '../core/export';
+import { volumeMode } from '../core/export';
 import { blendSpeed, DEFAULT_EXPORT_SETTINGS, FRAME_PLACES, type ExportSettings, type Platform } from '../core/exportSettings';
 import type { Project } from '../core/model';
 import { notePace, type PaceSample, remainingByPace } from '../core/exportWork';
@@ -65,7 +65,7 @@ export interface ExportPrefs extends ExportSettings {
   /** Pasta dos vídeos ("" = a padrão, Vídeos\Diretor). */
   dir: string;
   platform: Platform;
-  /** 2: o Alto já existia quando estes ajustes foram gravados. */
+  /** 2: os volumes baixos demais no celular (Confortável e Redes de antes) já viraram o padrão. */
   volumeRev: 2;
 }
 
@@ -76,8 +76,9 @@ function loadPrefs(): ExportPrefs {
     if (saved && typeof saved === 'object') {
       if (['alta', 'media', 'leve'].includes(saved.quality)) base.quality = saved.quality;
       if (typeof saved.quickSync === 'boolean') base.quickSync = saved.quickSync;
-      // Ajustes de antes do Alto: Confortável e Redes saíam baixos no celular e viram Alto, uma vez só. Original continua.
-      if (VOLUME_MODES.includes(saved.volume)) base.volume = saved.volumeRev === 2 || saved.volume === 'original' ? saved.volume : 'alto';
+      // O Alto agora se chama Redes sociais. Ajustes mais antigos (volumeRev 1): o Confortável saía baixo no celular e vira o padrão.
+      const volume = volumeMode(saved.volume);
+      if (volume) base.volume = saved.volumeRev === 2 || volume === 'original' ? volume : 'redes';
       // Mais antigo ainda, só ligado ou desligado: desligado continua como está; ligado vira o padrão.
       else if (saved.loudness === false) base.volume = 'original';
       if (['mp3', 'wav'].includes(saved.audioFormat)) base.audioFormat = saved.audioFormat;
