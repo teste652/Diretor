@@ -756,8 +756,7 @@ function Viewport({ project: p, base, selected, time: t, playing, setLive }: { p
       cv.height = ch;
     }
     const ctx = cv.getContext('2d')!;
-    const time = playing ? playback.get().time : t;
-    const { close, ...frames } = playing ? liveFrames(pool, p, time) : { getVideoFrame: (c: VideoClip) => pool.frame(c), close: () => undefined, shownTime: undefined };
+    const { close, time, ...frames } = playing ? liveFrames(pool, p, playback.get().time) : { getVideoFrame: (c: VideoClip) => pool.frame(c), close: () => undefined, shownTime: undefined, time: t };
     const opts = { ...frames, getImage: imageGetter(p), scale: k, colorize, transition, scene3d, effect };
     if (view.kind === 'camera') {
       renderFrame(ctx, p, time, opts);
