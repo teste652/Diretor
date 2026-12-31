@@ -507,7 +507,7 @@ function clipSignature(p: Project, ix: ProjectIndex, c: Clip, a: number): { k: s
     d: r6(c.duration),
     props,
     // 2: um trecho preparado com o 3D parado (antes de 24/dez/2026) ficou com as letras chapadas, e precisa ser refeito.
-    ...('threeD' in c && c.threeD ? { d3: 2 } : {}),
+    ...('threeD' in c && c.threeD ? { d3: 3 } : {}),
     ...(par.length ? { par } : {}),
     // A máscara: a forma e o inverter (os números dela já estão nas props).
     ...('mask' in c && c.mask ? { mk: c.mask } : {}),

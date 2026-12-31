@@ -300,6 +300,8 @@ export interface Scene3D {
   time: number;
   camera: Camera3D;
   nodes: Node3D[];
+  /** Camadas que não aparecem nesta cena (já foram desenhadas), mas escondem o que está atrás delas. */
+  occluders?: Node3D[];
 }
 
 /** A cena com estas camadas 3D (na ordem de desenho) no instante `t`. */

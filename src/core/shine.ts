@@ -234,6 +234,30 @@ function travelPads(s: ShineResolved, k: number): [number, number] {
   return [1.1 * w, Math.max(1.7 * w, tail + 0.5 * w)];
 }
 
+/** Onde a faixa está e as larguras dela, para uma área que vai de `umin` a `umax` no sentido em que ela anda (px). */
+export interface ShineBand {
+  center: number;
+  /** O desvio de cada parte: o miolo, o brilho em volta e o risco; e a distância do risco. */
+  core: number;
+  halo: number;
+  streak: number;
+  gap: number;
+}
+export function shineBand(look: ShineLook, umin: number, umax: number, k: number): ShineBand {
+  const s = look.s;
+  const [pre, post] = travelPads(s, k);
+  const from = umin - pre;
+  return {
+    center: from + (umax + post - from) * look.travel,
+    core: Math.max(0.5, (s.width * k) / 2.355),
+    halo: Math.max(0.5, (s.haloWidth * k) / 2.355),
+    streak: Math.max(0.5, (s.streakWidth * k) / 2.355),
+    gap: s.streakGap * k,
+  };
+}
+/** Quanto da luz pega numa cor lisa (sem textura para seguir). */
+export const plainGain = (s: ShineResolved): number => 1 - s.texture / 100 + (s.texture / 100) * (0.1 + 1.05 * 0.5 * Math.SQRT1_2);
+
 /**
  * A área do brilho numa imagem RGBA (não pré-multiplicada, como a getImageData devolve): quanto de cada pixel conta (0
  * a 1), já com a transparência. `k` = pixels desta imagem por pixel do projeto; `refArea` = o tamanho (em pixels desta
@@ -290,13 +314,7 @@ export function paintShine(rgba: Uint8ClampedArray, w: number, h: number, look: 
     }
   }
   if (x1 < 0 || umin === Infinity) return false;
-  const [pre, post] = travelPads(s, k);
-  const from = umin - pre;
-  const center = from + (umax + post - from) * look.travel;
-  const sc = Math.max(0.5, (s.width * k) / 2.355);
-  const sh = Math.max(0.5, (s.haloWidth * k) / 2.355);
-  const ss = Math.max(0.5, (s.streakWidth * k) / 2.355);
-  const gap = s.streakGap * k;
+  const { center, core: sc, halo: sh, streak: ss, gap } = shineBand(look, umin, umax, k);
   const halo = s.halo / 100;
   const streak = s.streak / 100;
   const ic = -1 / (2 * sc * sc);

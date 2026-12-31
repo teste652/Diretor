@@ -689,6 +689,35 @@ export const READY_SOUNDS: ReadySound[] = [
       }
     },
   },
+  {
+    id: 'sirene',
+    label: 'Sirene de polícia',
+    group: 'toque',
+    icon: '🚓',
+    hint: 'Viatura chegando, perseguição, alerta, notícia urgente. Repete sem emenda.',
+    secs: 6,
+    loop: true,
+    make: (s) => {
+      // O "uó-uó" comprido: a nota sobe depressa e desce devagar, numa corneta de metal, com o eco da rua.
+      const cycle = 3;
+      const [horn, bite, body] = [new Filter(), new Filter(), new Filter()];
+      const echo = new Float32Array(Math.round(0.31 * SOUND_RATE));
+      let ph = 0;
+      let i = 0;
+      s.add((t) => {
+        const u = (t % cycle) / cycle;
+        const up = u < 0.4 ? 0.5 - 0.5 * Math.cos((u / 0.4) * Math.PI) : 0.5 + 0.5 * Math.cos(((u - 0.4) / 0.6) * Math.PI);
+        ph += (620 * Math.pow(1480 / 620, up)) / SOUND_RATE;
+        const f = ph % 1;
+        const raw = soft((f < 0.42 ? 1 : -1) * 0.8 + (f * 2 - 1) * 0.5);
+        const x = horn.run(raw, 1500, 1.1).band * 0.8 + bite.run(raw, 2900, 2).band * 0.35 + body.run(raw, 900, 0.8).low * 0.25;
+        const k = i++ % echo.length;
+        const far = echo[k];
+        echo[k] = x + far * 0.35;
+        return [x + far * 0.16, x + far * 0.24];
+      });
+    },
+  },
   // Engraçados
   {
     id: 'buzina',
