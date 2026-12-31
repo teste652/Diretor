@@ -3760,8 +3760,8 @@ check(
   `${((Date.now() - tQueue) / 1000).toFixed(1)} s; ${JSON.stringify({ inicio: qStart, botao: goLabel, aba: badge, fim: qEnd.map((x) => `${basename(x.out)}: ${x.state} ${x.error ?? x.warning ?? ''}`) })}`,
 );
 check(
-  'TikTok: 1080x1920, 30 fps, H.264 e som AAC 48 kHz no volume das redes (−14 LUFS)',
-  /Video: h264.* 1080x1920/.test(tkProbe) && /\b30 fps/.test(tkProbe) && /Audio: aac.* 48000 Hz/.test(tkProbe) && tkLufs !== null && Math.abs(tkLufs + 14) <= 1,
+  'TikTok: 1080x1920, 30 fps, H.264 e som AAC 48 kHz no volume das redes (−9 LUFS)',
+  /Video: h264.* 1080x1920/.test(tkProbe) && /\b30 fps/.test(tkProbe) && /Audio: aac.* 48000 Hz/.test(tkProbe) && tkLufs !== null && Math.abs(tkLufs + 9) <= 1,
   `${/Video: .*/.exec(tkProbe)?.[0] ?? 'sem vídeo'}; ${/Audio: .*/.exec(tkProbe)?.[0] ?? 'sem som'}; ${tkLufs} LUFS`,
 );
 // YouTube a partir do projeto em pé: o quadro inteiro no meio (607x1080), com faixas pretas dos lados.
@@ -3810,10 +3810,10 @@ await page.waitForFunction(() => window.__diretor.exportQueue.items().length ===
 await page.waitForFunction(() => window.__diretor.exportQueue.items().every((it) => !['waiting', 'running'].includes(it.state)), null, { timeout: 240_000 });
 const soEnd = await ev(() => window.__diretor.exportQueue.items().map((it) => ({ state: it.state, out: it.outPath, label: it.label, error: it.result?.error ?? null, warning: it.result?.warning ?? null })));
 await shot('exportar-6-so-audio-e-so-video');
-// Alto: −9 LUFS, com os picos segurados.
+// Redes sociais: −9 LUFS, com os picos segurados.
 await page.click('[data-testid=export-content-audio]');
 await page.click('[data-testid=export-audio-wav]');
-await page.click('[data-testid=export-volume-alto]');
+await page.click('[data-testid=export-volume-redes]');
 await page.click('[data-testid=export-go]');
 await page.waitForFunction(() => window.__diretor.exportQueue.items().length === 4 && ['done', 'failed', 'cancelled'].includes(window.__diretor.exportQueue.items()[3].state), null, { timeout: 60_000 });
 const loudIt = await ev(() => {
@@ -3821,7 +3821,7 @@ const loudIt = await ev(() => {
   return { state: it.state, out: it.outPath, error: it.result?.error ?? null };
 });
 const loudLufs = loudIt.state === 'done' ? lufsOf(loudIt.out) : null;
-check('volume Alto: leva o som a −9 LUFS', loudLufs !== null && Math.abs(loudLufs + 9) <= 1, `${loudLufs} LUFS ${loudIt.error ?? ''}`);
+check('volume Redes sociais: leva o som a −9 LUFS', loudLufs !== null && Math.abs(loudLufs + 9) <= 1, `${loudLufs} LUFS ${loudIt.error ?? ''}`);
 // Volta ao padrão para o resto do roteiro.
 await page.click('[data-testid=export-content-both]');
 await ev(() => window.__diretor.exportQueue.setPrefs({ volume: 'redes', audioFormat: 'mp3' }));
@@ -3833,7 +3833,7 @@ const mp3Lufs = mp3It?.state === 'done' ? lufsOf(mp3It.out) : null;
 const wavLufs = wavIt?.state === 'done' ? lufsOf(wavIt.out) : null;
 check(
   'Só o áudio na tela: troca os formatos de vídeo por MP3 e WAV, some a prévia do celular e o Quick Sync, e o nome vira .mp3/.wav',
-  audioUi.ext === '.mp3' && audioUi.mp3 && !audioUi.phone && !audioUi.qsv && /MP3 · 320 kbps/.test(audioUi.summary) && /o mais baixo dos três/.test(audioUi.note) && wavUi.ext === '.wav' && /WAV · 16 bits/.test(wavUi.summary),
+  audioUi.ext === '.mp3' && audioUi.mp3 && !audioUi.phone && !audioUi.qsv && /MP3 · 320 kbps/.test(audioUi.summary) && /um pouco mais baixo que o Redes sociais/.test(audioUi.note) && wavUi.ext === '.wav' && /WAV · 16 bits/.test(wavUi.summary),
   JSON.stringify({ audioUi, wavUi }),
 );
 check(
@@ -3851,10 +3851,10 @@ check(
     exportLeft().length === 0,
   JSON.stringify(soEnd.map((x) => `${basename(x.out)}: ${x.state} ${x.error ?? x.warning ?? ''}`).concat([/Audio: .*/.exec(mp3Probe)?.[0] ?? 'mp3 sem som', /Audio: .*/.exec(wavProbe)?.[0] ?? 'wav sem som'])),
 );
-// Confortável: o som vai a −16 LUFS; um som mais baixo sobe, mas no máximo 10 dB (o WAV, no Original, é a referência).
-const comfortGoal = wavLufs === null ? null : Math.min(-16, wavLufs + 10);
+// Confortável: o som vai a −12 LUFS; um som mais baixo sobe, mas no máximo 14 dB (o WAV, no Original, é a referência).
+const comfortGoal = wavLufs === null ? null : Math.min(-12, wavLufs + 14);
 const comfortOk = mp3Lufs !== null && comfortGoal !== null && Math.abs(mp3Lufs - comfortGoal) <= 1;
-check('volume Confortável: leva o som a −16 LUFS (som baixo sobe no máximo 10 dB)', comfortOk, `MP3 Confortável ${mp3Lufs} LUFS; WAV Original ${wavLufs} LUFS`);
+check('volume Confortável: leva o som a −12 LUFS (som baixo sobe no máximo 14 dB)', comfortOk, `MP3 Confortável ${mp3Lufs} LUFS; WAV Original ${wavLufs} LUFS`);
 check(
   'Só o vídeo: MP4 sem a faixa de som, e o volume fica desligado na tela',
   mutedIt?.state === 'done' &&

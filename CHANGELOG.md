@@ -5,6 +5,10 @@ Este arquivo registra mudanças para quem usa o Diretor e para continuar o traba
 ## Ainda não publicado
 
 - **Janela "Espaço usado" voltou a aceitar cliques.** Aberta pela tela Projetos, nenhum botão dela respondia (nem Apagar tudo, nem Fechar). A janela também explica melhor o que os botões não apagam, e por que o total pode passar do teto.
+- **Volume ao exportar com três escolhas:** Original, Confortável e **Redes sociais**, que agora tem o som do antigo Alto (−9 LUFS) e é o padrão. O Alto saiu; quem usava o Alto continua com o mesmo som.
+  - **Confortável** subiu de −16 para −12 LUFS, um pouco abaixo do Redes sociais, e não achata mais o som: quando os picos não cabiam, a parte calma podia sair quase tão alta quanto a forte.
+  - **Original** sai igual ao que se ouve na linha do tempo.
+- **Botões da Mídia alinhados à esquerda:** Adicionar mídia, Sons e músicas, Gravar a tela e Estilos com os ícones numa coluna só.
 - **Exportação com Quick Sync sem quadros antigos no meio do vídeo.** Em 720×1280 e outros tamanhos com largura e altura múltiplas de 16 (4K também), parte dos quadros podia sair repetida de um momento anterior. Quem exportou nesses tamanhos com o Quick Sync ligado deve exportar de novo.
   - A prévia preparada de projetos em 4:3, 1:1 e 4:5 tinha o mesmo defeito: esses trechos são preparados de novo sozinhos.
 - **Curvar imagem** (nas Propriedades da imagem e no Motion 3D): dobra a imagem como papel, para uma nota de dinheiro voando, uma folha ou uma bandeira. Quanto, direção, lugar, largura e luz da curva se animam com ◆, também dentro de um grupo 3D. Pela IA: `curl`, `curlAngle`, `curlAt`, `curlSize` e `curlShade`.
