@@ -270,7 +270,10 @@ export function buildFfmpegArgs(p: Project, outPath: string, scriptPath: string,
   // para HD) e marcado no arquivo: as cores do MP4 ficam iguais às da prévia.
   // O Quick Sync recebe NV12 (o mesmo 4:2:0, com outro arranjo na memória).
   // Quadro que já chega em NV12 só ganha a marca das cores: nada é convertido de novo.
-  const colors = nv12 ? 'setparams=range=tv:color_primaries=bt709:color_trc=bt709:colorspace=bt709' : 'scale=out_color_matrix=bt709:out_range=tv';
+  // `copy`, só no Quick Sync: sem conversão no caminho, e com largura e altura múltiplas de 16 (720×1280), o ffmpeg
+  // entrega ao codificador a própria memória em que o quadro chegou, num endereço que muda e é reaproveitado a cada
+  // quadro, e saíam quadros antigos no meio do vídeo. Passando pelo `copy`, ele usa sempre a memória dele.
+  const colors = nv12 ? `setparams=range=tv:color_primaries=bt709:color_trc=bt709:colorspace=bt709${qsv ? ',copy' : ''}` : 'scale=out_color_matrix=bt709:out_range=tv';
   const script = [`[0:v]${colors},format=${qsv ? 'nv12' : 'yuv420p'}[vout]`, ...filters].join(';\n');
   return { args, script };
 }
