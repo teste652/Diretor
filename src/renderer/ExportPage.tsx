@@ -3,7 +3,7 @@
 // que a interface de cada rede cobre.
 import { useEffect, useMemo, useRef, useState } from 'react';
 import { saveFrameAndTell } from './frameImage';
-import { AUDIO_FORMATS, type AudioFormat, COMFORT_LUFS, COMFORT_MAX_BOOST_DB, exportDuration, frameCount, LOUD_LUFS, LOUDNESS_TARGET, VOLUME_MODES, type VolumeMode } from '../core/export';
+import { AUDIO_FORMATS, type AudioFormat, COMFORT_LUFS, COMFORT_MAX_BOOST_DB, exportDuration, frameCount, SOCIAL_LUFS, VOLUME_MODES, volumeMode, type VolumeMode } from '../core/export';
 import {
   aspectMismatch,
   AUDIO_BITRATE,
@@ -84,18 +84,14 @@ const PLACE_CHOICES: { id: FramePlace; label: string; tip: string }[] = [
 
 /** Volume do som que sai (também na tela Áudio). */
 export const VOLUME_CHOICES: Record<VolumeMode, { label: string; note: string }> = {
-  original: { label: 'Original', note: 'O som sai como está no projeto, sem mexer no volume.' },
+  original: { label: 'Original', note: 'Sai igual ao que você ouve na linha do tempo, sem mexer em nada.' },
   confortavel: {
     label: 'Confortável',
-    note: `−${Math.abs(COMFORT_LUFS)} LUFS, o mais baixo dos três: som alto abaixa. Som baixo sobe no máximo ${COMFORT_MAX_BOOST_DB} dB, para o chiado de fundo não subir muito.`,
+    note: `−${Math.abs(COMFORT_LUFS)} LUFS, um pouco mais baixo que o Redes sociais: nem alto, nem baixo. Som baixo sobe no máximo ${COMFORT_MAX_BOOST_DB} dB, para o chiado não subir muito.`,
   },
   redes: {
-    label: 'Redes',
-    note: `−${Math.abs(LOUDNESS_TARGET.I)} LUFS, o volume dos vídeos do TikTok, Reels e YouTube. Som baixo sobe, e um chiado de fundo sobe junto.`,
-  },
-  alto: {
-    label: 'Alto',
-    note: `−${Math.abs(LOUD_LUFS)} LUFS, alto como uma música lançada: o melhor para ouvir no celular. Os picos são segurados para não distorcer.`,
+    label: 'Redes sociais',
+    note: `−${Math.abs(SOCIAL_LUFS)} LUFS, alto como uma música lançada: o melhor para ouvir no celular. Os picos são segurados para não distorcer.`,
   },
 };
 
@@ -212,7 +208,7 @@ export async function exportFromChat(params: Record<string, unknown>, by: 'claud
   const content = oneOf(params.content, EXPORT_CONTENTS);
   const audioFormat = oneOf(params.audioFormat, AUDIO_FORMATS);
   const place = oneOf(params.place, FRAME_PLACES);
-  const volume = oneOf(params.volume, VOLUME_MODES);
+  const volume = params.volume === undefined ? undefined : volumeMode(params.volume);
   if (format === null) return invalid(`format: ${FORMATS.join(', ')}.`);
   if (platform === null) return invalid(`platform: ${PLATFORMS.join(', ')}.`);
   if (quality === null) return invalid(`quality: ${QUALITIES.join(', ')}.`);

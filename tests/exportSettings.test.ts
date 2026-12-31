@@ -14,18 +14,17 @@ import {
   fitLimiter,
   frameCount,
   limiterScanArgs,
-  LOUD_LUFS,
-  LOUD_MAX_EXTRA_DB,
-  LOUD_PEAK_DB,
+  SOCIAL_LUFS,
+  LIMITER_MAX_EXTRA_DB,
+  PEAK_DB,
   type LoudnessMeasure,
   loudnessScanArgs,
-  LOUDNESS_TARGET,
   loudnessToApply,
   loudnessVerdict,
-  loudnormApply,
+  volumeFilter,
+  volumeMode,
   parseLoudness,
   parseFfmpegProbe,
-  safeTarget,
   volumeChangeDb,
   volumeTarget,
   volumeWarning,
@@ -275,10 +274,10 @@ describe('formatos da exportação', () => {
 });
 
 describe('o que exportar: vídeo e áudio, só o vídeo ou só o áudio', () => {
-  it('começa em Vídeo e áudio, com o volume Alto', () => {
+  it('começa em Vídeo e áudio, com o volume Redes sociais', () => {
     expect(DEFAULT_EXPORT_SETTINGS.content).toBe('both');
     expect(DEFAULT_EXPORT_SETTINGS.audioFormat).toBe('mp3');
-    expect(DEFAULT_EXPORT_SETTINGS.volume).toBe('alto');
+    expect(DEFAULT_EXPORT_SETTINGS.volume).toBe('redes');
   });
   it('extensão do arquivo', () => {
     expect(fileExtension('both', 'mp3')).toBe('mp4');
@@ -300,69 +299,57 @@ describe('o que exportar: vídeo e áudio, só o vídeo ou só o áudio', () => 
   it('ffmpeg do Só o áudio: MP3 na taxa pedida ou WAV 16 bits, com o volume quando há medida', () => {
     const mp3 = audioOnlyArgs('/o/x.part', 'mp3', 320_000, null).join(' ');
     expect(mp3).toContain('-c:a libmp3lame -b:a 320k -ar 48000 -f mp3 /o/x.part');
-    expect(mp3).not.toContain('loudnorm');
+    expect(mp3).not.toContain('-af');
     const m: LoudnessMeasure = { input_i: -10, input_tp: -0.5, input_lra: 3, input_thresh: -20, target_offset: 0, target: COMFORT_LUFS };
     const wav = audioOnlyArgs('/o/y.part', 'wav', 320_000, m).join(' ');
-    expect(wav).toContain('-af loudnorm=I=-16:TP=-1:LRA=20:measured_I=-10.00');
+    expect(wav).toContain('-af volume=-2.00dB,');
     expect(wav).toContain('-c:a pcm_s16le -ar 48000 -f wav /o/y.part');
   });
 });
 
-describe('volume ao exportar: Original, Confortável (−16, sobe no máximo 10 dB) e Redes', () => {
+describe('volume ao exportar: Original, Confortável (−12, sobe no máximo 14 dB) e Redes sociais (−9)', () => {
   const measure = (input_i: number): LoudnessMeasure => ({ input_i, input_tp: input_i + 12, input_lra: 4, input_thresh: input_i - 10, target_offset: 0 });
   it('alvo de cada um', () => {
     expect(volumeTarget('original')).toBe(null);
-    expect(volumeTarget('confortavel')).toBe(-16);
-    expect(COMFORT_MAX_BOOST_DB).toBe(10);
-    expect(volumeTarget('redes')).toBe(LOUDNESS_TARGET.I);
+    expect(volumeTarget('confortavel')).toBe(-12);
+    expect(COMFORT_MAX_BOOST_DB).toBe(14);
+    expect(volumeTarget('redes')).toBe(-9);
   });
-  it('Confortável: som alto abaixa até −16, som baixo sobe até −16, mas no máximo 10 dB (o chiado não sobe muito)', () => {
-    expect(loudnessToApply('confortavel', measure(-10))).toMatchObject({ input_i: -10, target: -16 });
-    expect(volumeChangeDb('confortavel', measure(-10))).toBe(-6);
-    // O que saía a −23 (o Confortável de antes) agora sobe 7 dB.
-    expect(loudnessToApply('confortavel', measure(-23))).toMatchObject({ target: -16 });
-    expect(volumeChangeDb('confortavel', measure(-23))).toBe(7);
-    expect(loudnessToApply('confortavel', measure(-26))).toMatchObject({ target: -16 });
-    // O caso do chiado: −34 LUFS. Sobe só 10 dB (vai a −24), não os 18 até o alvo, e não avisa.
-    expect(loudnessToApply('confortavel', measure(-34))).toMatchObject({ input_i: -34, target: -24 });
-    expect(volumeChangeDb('confortavel', measure(-34))).toBe(10);
+  it('o nome antigo do Redes sociais (alto) ainda vale', () => {
+    expect(volumeMode('alto')).toBe('redes');
+    expect(volumeMode('confortavel')).toBe('confortavel');
+    expect(volumeMode('muito alto')).toBe(null);
+  });
+  it('Confortável: som alto abaixa até −12, som baixo sobe até −12, mas no máximo 14 dB (o chiado não sobe muito)', () => {
+    expect(loudnessToApply('confortavel', measure(-8))).toMatchObject({ input_i: -8, target: -12 });
+    expect(volumeChangeDb('confortavel', measure(-8))).toBe(-4);
+    expect(loudnessToApply('confortavel', measure(-26))).toMatchObject({ target: -12 });
+    // O caso do chiado: −34 LUFS. Sobe só 14 dB (vai a −20), não os 22 até o alvo, e não avisa.
+    expect(loudnessToApply('confortavel', measure(-34))).toMatchObject({ input_i: -34, target: -20 });
+    expect(volumeChangeDb('confortavel', measure(-34))).toBe(14);
     expect(volumeWarning('confortavel', measure(-34))).toBeUndefined();
-    // Muito baixo (−60): o alvo −50 fica no intervalo do loudnorm (não vira −14).
-    expect(loudnessToApply('confortavel', measure(-60))).toMatchObject({ target: -50 });
-    expect(loudnormApply(loudnessToApply('confortavel', measure(-60.004))!)).toContain('loudnorm=I=-50:');
-    expect(safeTarget(-71)).toBe(LOUDNESS_TARGET.I);
+    expect(volumeFilter(loudnessToApply('confortavel', measure(-60))!)).toContain('volume=14.00dB,');
   });
-  it('Redes sobe ou abaixa até −14; subir muito avisa que o chiado sobe junto', () => {
-    expect(loudnessToApply('redes', measure(-34))).toMatchObject({ target: -14 });
-    expect(volumeChangeDb('redes', measure(-34))).toBe(20);
-    expect(volumeWarning('redes', measure(-34))).toMatch(/subiu 20 dB.*chiado.*Confortável/);
+  it('Redes sociais sobe ou abaixa até −9; subir muito avisa que o chiado sobe junto', () => {
+    expect(loudnessToApply('redes', measure(-34))).toMatchObject({ target: -9 });
+    expect(volumeChangeDb('redes', measure(-34))).toBe(25);
+    expect(volumeWarning('redes', measure(-34))).toMatch(/subiu 25 dB.*redes sociais.*chiado.*Confortável/);
     expect(volumeWarning('redes', measure(-34), true)).toMatch(/Se o áudio ficou alto/);
-    expect(volumeWarning('redes', measure(-14 - BIG_BOOST_DB + 1))).toBeUndefined();
-    expect(volumeWarning('redes', measure(-8))).toBeUndefined();
+    expect(volumeWarning('redes', measure(-9 - BIG_BOOST_DB + 1))).toBeUndefined();
+    expect(volumeWarning('redes', measure(-6))).toBeUndefined();
   });
   it('Original e sem medida: nada muda', () => {
     expect(loudnessToApply('original', measure(-10))).toBe(null);
     expect(loudnessToApply('redes', null)).toBe(null);
     expect(volumeChangeDb('original', measure(-40))).toBe(0);
   });
-  it('a medida guarda o alvo, e o loudnorm aplica o alvo dela', () => {
-    const json = `{\n"input_i" : "-20.00",\n"input_tp" : "-8.00",\n"input_lra" : "3.00",\n"input_thresh" : "-30.00",\n"target_offset" : "0.10"\n}`;
-    expect(parseLoudness(json, -23)?.target).toBe(-23);
-    expect(parseLoudness(json)?.target).toBeUndefined();
-    expect(loudnessScanArgs(-23).join(' ')).toContain('loudnorm=I=-23:TP=-1:LRA=20:print_format=json');
-    expect(loudnessScanArgs().join(' ')).toContain('loudnorm=I=-14:');
-    // Alvo fora do intervalo vira o das redes.
-    expect(loudnessScanArgs(+3).join(' ')).toContain('loudnorm=I=-14:');
-  });
   it('o que o medidor da tela Áudio diz', () => {
-    expect(loudnessVerdict(-10, 'confortavel')).toBe('6 dB acima do confortável: abaixa ao exportar');
-    expect(loudnessVerdict(-16.5, 'confortavel')).toBe('no volume confortável');
-    expect(loudnessVerdict(-23, 'confortavel')).toBe('7 dB abaixo do confortável: sobe ao exportar');
-    expect(loudnessVerdict(-34, 'confortavel')).toBe('18 dB abaixo do confortável: sobe 10 dB (o máximo)');
-    expect(loudnessVerdict(-14.4, 'redes')).toBe('no volume das redes');
-    expect(loudnessVerdict(-20, 'redes')).toBe('6 dB abaixo das redes');
-    expect(loudnessVerdict(-14, 'alto')).toBe('5 dB abaixo do alto: sobe ao exportar');
-    expect(loudnessVerdict(-9.4, 'alto')).toBe('no volume alto');
+    expect(loudnessVerdict(-6, 'confortavel')).toBe('6 dB acima do confortável: abaixa ao exportar');
+    expect(loudnessVerdict(-12.5, 'confortavel')).toBe('no volume confortável');
+    expect(loudnessVerdict(-19, 'confortavel')).toBe('7 dB abaixo do confortável: sobe ao exportar');
+    expect(loudnessVerdict(-34, 'confortavel')).toBe('22 dB abaixo do confortável: sobe 14 dB (o máximo)');
+    expect(loudnessVerdict(-9.4, 'redes')).toBe('no volume das redes');
+    expect(loudnessVerdict(-14, 'redes')).toBe('5 dB abaixo das redes: sobe ao exportar');
     expect(loudnessVerdict(-20, 'original')).toBe('sai como está');
     expect(loudnessVerdict(null, 'redes')).toBe('');
   });
@@ -393,9 +380,6 @@ describe('argumentos do ffmpeg da tela Exportar', () => {
     expect(parseLoudness(json)).toEqual({ input_i: -27.61, input_tp: -24.53, input_lra: 0, input_thresh: -37.61, target_offset: 0.01 });
     expect(parseLoudness(json.replace('"-27.61"', '"-inf"'))).toBe(null);
     expect(parseLoudness('nada aqui')).toBe(null);
-    expect(loudnormApply({ input_i: -27.61, input_tp: -24.53, input_lra: 0, input_thresh: -37.61, target_offset: 0.01 })).toBe(
-      'loudnorm=I=-14:TP=-1:LRA=20:measured_I=-27.61:measured_TP=-24.53:measured_LRA=0.00:measured_thresh=-37.61:offset=0.01:linear=true:print_format=none,aresample=48000',
-    );
   });
 });
 
@@ -407,7 +391,7 @@ describe('volume no padrão das redes (ffmpeg)', () => {
     return Number(/Integrated loudness:\s*\n\s*I:\s*(-?[\d.]+) LUFS/.exec(r)?.[1]);
   };
 
-  it('mede o som da exportação e acerta para −14 LUFS', async () => {
+  it('mede o som da exportação e acerta para −9 LUFS', async () => {
     // Fala baixinha: seno a −30 dB, 3 s.
     const src = join(dir, 'baixo.mp4');
     execFileSync(FFMPEG, ['-y', '-loglevel', 'error', '-f', 'lavfi', '-i', 'testsrc=size=64x64:rate=30:duration=3', '-f', 'lavfi', '-i', 'sine=frequency=440:duration=3,volume=-30dB', '-shortest', '-c:v', 'libx264', '-pix_fmt', 'yuv420p', '-c:a', 'aac', src]);
@@ -423,17 +407,17 @@ describe('volume no padrão das redes (ffmpeg)', () => {
     expect(measured!.input_i).toBeCloseTo(before, 0);
 
     const out = join(dir, 'normal.mp4');
-    const r = await exportWithAudio(p, out, Buffer.alloc(64 * 64 * 4, 90), { loudness: measured, videoBitrate: 300_000 });
+    const r = await exportWithAudio(p, out, Buffer.alloc(64 * 64 * 4, 90), { loudness: loudnessToApply('redes', measured), videoBitrate: 300_000 });
     expect(r.code).toBe(0);
     expect(r.err).toBe('');
-    expect(Math.abs(lufs(out) - LOUDNESS_TARGET.I)).toBeLessThan(1);
+    expect(Math.abs(lufs(out) - SOCIAL_LUFS)).toBeLessThan(1);
     // A duração e a taxa de amostragem continuam as da exportação.
     const info = spawnSync(FFMPEG, ['-hide_banner', '-i', out], { encoding: 'utf8' }).stderr;
     expect(parseFfmpegProbe(info)!.duration).toBeCloseTo(3, 1);
     expect(info).toMatch(/Audio: aac[^\n]*48000 Hz/);
   }, 60_000);
 
-  it('Confortável de verdade: som muito baixo sobe 10 dB (não até −16)', async () => {
+  it('Confortável de verdade: som muito baixo sobe 14 dB (não até −12)', async () => {
     // Fala com chiado bem baixinha: seno a −30 dB, 3 s (perto de −50 LUFS).
     const src = join(dir, 'muito-baixo.mp4');
     execFileSync(FFMPEG, ['-y', '-loglevel', 'error', '-f', 'lavfi', '-i', 'testsrc=size=64x64:rate=30:duration=3', '-f', 'lavfi', '-i', 'sine=frequency=440:duration=3,volume=-30dB', '-shortest', '-c:v', 'libx264', '-pix_fmt', 'yuv420p', '-c:a', 'aac', src]);
@@ -441,7 +425,7 @@ describe('volume no padrão das redes (ffmpeg)', () => {
       { op: 'addMedia', media: { id: 'm1', path: src, name: 'muito-baixo.mp4', duration: 3, width: 64, height: 64, hasAudio: true } },
       { op: 'addClip', clip: { kind: 'video', id: 'v1', mediaId: 'm1', in: 0, duration: 3 } },
     ]).project;
-    const scan = parseLoudness(await scanLoudness(p, loudnessScanArgs(COMFORT_LUFS)), COMFORT_LUFS);
+    const scan = parseLoudness(await scanLoudness(p, loudnessScanArgs()));
     expect(scan!.input_i).toBeLessThan(COMFORT_LUFS - COMFORT_MAX_BOOST_DB - 5);
     const apply = loudnessToApply('confortavel', scan);
     const out = join(dir, 'confortavel-baixo.mp4');
@@ -450,16 +434,16 @@ describe('volume no padrão das redes (ffmpeg)', () => {
     expect(Math.abs(lufs(out) - (scan!.input_i + COMFORT_MAX_BOOST_DB))).toBeLessThan(1);
   }, 60_000);
 
-  it('Só o áudio de verdade: MP3 e WAV sem imagem; o Confortável abaixa o som alto para −16 LUFS', async () => {
-    // Som alto: o seno padrão (−18 dB) mais 12 dB, 3 s (bem acima de −16 LUFS).
+  it('Só o áudio de verdade: MP3 e WAV sem imagem; o Confortável abaixa o som alto para −12 LUFS', async () => {
+    // Som alto: o seno padrão (−18 dB) mais 12 dB, 3 s (acima de −12 LUFS).
     const src = join(dir, 'alto.mp4');
-    execFileSync(FFMPEG, ['-y', '-loglevel', 'error', '-f', 'lavfi', '-i', 'testsrc=size=64x64:rate=30:duration=3', '-f', 'lavfi', '-i', 'sine=frequency=440:duration=3,volume=12dB', '-shortest', '-c:v', 'libx264', '-pix_fmt', 'yuv420p', '-c:a', 'aac', src]);
+    execFileSync(FFMPEG, ['-y', '-loglevel', 'error', '-f', 'lavfi', '-i', 'testsrc=size=64x64:rate=30:duration=3', '-f', 'lavfi', '-i', 'sine=frequency=440:duration=3,volume=16dB', '-shortest', '-c:v', 'libx264', '-pix_fmt', 'yuv420p', '-c:a', 'aac', src]);
     const p = applyOps(proj(64, 64), [
       { op: 'addMedia', media: { id: 'm1', path: src, name: 'alto.mp4', duration: 3, width: 64, height: 64, hasAudio: true } },
       { op: 'addClip', clip: { kind: 'video', id: 'v1', mediaId: 'm1', in: 0, duration: 3 } },
     ]).project;
-    expect(lufs(src)).toBeGreaterThan(-12);
-    const measured = loudnessToApply('confortavel', parseLoudness(await scanLoudness(p, loudnessScanArgs(COMFORT_LUFS)), COMFORT_LUFS));
+    expect(lufs(src)).toBeGreaterThan(-11);
+    const measured = loudnessToApply('confortavel', parseLoudness(await scanLoudness(p, loudnessScanArgs())));
     expect(measured?.target).toBe(COMFORT_LUFS);
     const files = await sourceFiles(p);
     const span = exportAudioFrames(p, p.settings.fps);
@@ -488,18 +472,41 @@ describe('volume no padrão das redes (ffmpeg)', () => {
   const truePeak = (file: string) =>
     Number(/Peak:\s*(-?[\d.]+) dBFS/.exec(spawnSync(FFMPEG, ['-hide_banner', '-nostats', '-i', file, '-map', '0:a', '-af', 'ebur128=peak=true:framelog=verbose', '-f', 'null', '-'], { encoding: 'utf8' }).stderr)?.[1]);
 
-  it('Alto de verdade: chega a −9 LUFS com os picos segurados', async () => {
+  it('Redes sociais de verdade: chega a −9 LUFS com os picos segurados', async () => {
     const p = spiky('batidas.mp4', 1);
-    const first = parseLoudness(await scanLoudness(p, loudnessScanArgs(LOUD_LUFS)), LOUD_LUFS)!;
+    const first = parseLoudness(await scanLoudness(p, loudnessScanArgs()))!;
     // Só com o ganho, os picos passariam do máximo.
-    expect(first.input_tp + LOUD_LUFS - first.input_i).toBeGreaterThan(1);
-    const m = await fitLimiter(first, LOUD_LUFS, async (g) => parseLoudness(await scanLoudness(p, limiterScanArgs(g))));
+    expect(first.input_tp + SOCIAL_LUFS - first.input_i).toBeGreaterThan(1);
+    const m = await fitLimiter(first, SOCIAL_LUFS, async (g) => parseLoudness(await scanLoudness(p, limiterScanArgs(g))));
     const out = join(dir, 'alto-final.mp4');
-    const r = await exportWithAudio(p, out, Buffer.alloc(64 * 64 * 4, 90), { loudness: loudnessToApply('alto', m), videoBitrate: 300_000 });
+    const r = await exportWithAudio(p, out, Buffer.alloc(64 * 64 * 4, 90), { loudness: loudnessToApply('redes', m), videoBitrate: 300_000 });
     expect(r.err).toBe('');
     expect(r.code).toBe(0);
-    expect(Math.abs(lufs(out) - LOUD_LUFS)).toBeLessThan(1);
+    expect(Math.abs(lufs(out) - SOCIAL_LUFS)).toBeLessThan(1);
     expect(truePeak(out)).toBeLessThan(0);
+  }, 60_000);
+
+  it('Confortável de verdade: chega a −12 LUFS e a parte calma continua calma', async () => {
+    // 6 s calmos e 6 s fortes, com batidas: os picos não cabem só com o ganho.
+    const src = join(dir, 'calmo-e-forte.mp4');
+    const tone = '(0.15+0.85*gte(t,6))*(0.03*sin(2*PI*330*t)+0.3*sin(2*PI*110*t)*exp(-14*mod(t,0.5)))';
+    execFileSync(FFMPEG, ['-y', '-loglevel', 'error', '-f', 'lavfi', '-i', 'testsrc=size=64x64:rate=30:duration=12', '-f', 'lavfi', '-i', `aevalsrc='${tone}':d=12:s=48000`, '-c:v', 'libx264', '-pix_fmt', 'yuv420p', '-c:a', 'aac', '-b:a', '256k', '-ac', '2', src]);
+    const p = applyOps(proj(64, 64), [
+      { op: 'addMedia', media: { id: 'm1', path: src, name: 'calmo-e-forte.mp4', duration: 12, width: 64, height: 64, hasAudio: true } },
+      { op: 'addClip', clip: { kind: 'video', id: 'v1', mediaId: 'm1', in: 0, duration: 12 } },
+    ]).project;
+    const goal = loudnessToApply('confortavel', parseLoudness(await scanLoudness(p, loudnessScanArgs())))!;
+    expect(goal.input_tp + COMFORT_LUFS - goal.input_i).toBeGreaterThan(-1);
+    const m = await fitLimiter(goal, goal.target!, async (g) => parseLoudness(await scanLoudness(p, limiterScanArgs(g))));
+    const out = join(dir, 'calmo-e-forte-final.mp4');
+    const r = await exportWithAudio(p, out, Buffer.alloc(64 * 64 * 4, 90), { loudness: loudnessToApply('confortavel', m), videoBitrate: 300_000 });
+    expect(r.code).toBe(0);
+    expect(Math.abs(lufs(out) - COMFORT_LUFS)).toBeLessThan(1);
+    expect(truePeak(out)).toBeLessThan(0);
+    const mean = (file: string, from: number) =>
+      Number(/mean_volume: (-?[\d.]+) dB/.exec(spawnSync(FFMPEG, ['-hide_banner', '-nostats', '-ss', String(from), '-t', '4', '-i', file, '-map', '0:a', '-af', 'volumedetect', '-f', 'null', '-'], { encoding: 'utf8' }).stderr)?.[1]);
+    // Diferença entre a forte e a calma: no máximo o que o limitador tira dos picos.
+    expect(mean(src, 7) - mean(src, 1) - (mean(out, 7) - mean(out, 1))).toBeLessThan(4);
   }, 60_000);
 
   it('volume dos clipes no máximo: a soma passa de 0 dB e o arquivo do som guarda o pico inteiro', async () => {
@@ -509,14 +516,14 @@ describe('volume no padrão das redes (ffmpeg)', () => {
     expect(truePeak(file)).toBeGreaterThan(3);
   }, 60_000);
 
-  it('Alto: som que cabe no teto não mede de novo, e o ganho extra tem limite', async () => {
+  it('Volume ajustado: som que cabe no teto não mede de novo, e o ganho extra tem limite', async () => {
     const m: LoudnessMeasure = { input_i: -20, input_tp: -15, input_lra: 1, input_thresh: -30, target_offset: 0 };
     let scans = 0;
     const same = async () => (scans++, { ...m, input_i: -14 });
-    expect(await fitLimiter(m, LOUD_LUFS, same)).toMatchObject({ limitGain: 11, target: LOUD_LUFS });
+    expect(await fitLimiter(m, SOCIAL_LUFS, same)).toMatchObject({ limitGain: 11, target: SOCIAL_LUFS });
     expect(scans).toBe(0);
-    expect((await fitLimiter({ ...m, input_tp: 0 }, LOUD_LUFS, same)).limitGain).toBe(11 + LOUD_MAX_EXTRA_DB);
-    expect(LOUD_PEAK_DB).toBeLessThanOrEqual(-2.5); // o AAC passou de 0 dBTP com −1,5
+    expect((await fitLimiter({ ...m, input_tp: 0 }, SOCIAL_LUFS, same)).limitGain).toBe(11 + LIMITER_MAX_EXTRA_DB);
+    expect(PEAK_DB).toBeLessThanOrEqual(-2.5); // o AAC passou de 0 dBTP com −1,5
   });
 
   it('projeto sem som: nada a medir', () => {

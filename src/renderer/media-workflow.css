@@ -69,7 +69,10 @@
 /* Só o som do vídeo: embaixo do +. */
 .media-card .btn.media-sound-button { inset: 50px 10px auto auto; }
 .media-card .btn.media-sound-button:hover { background: rgb(16 21 34 / 94%); border-color: var(--accent); }
-.media-sounds { width: 100%; margin-top: 6px; }
+/* Os botões do alto da Mídia: ícones numa coluna à esquerda e as palavras começando no mesmo lugar. */
+.btn.media-sounds { width: 100%; margin-top: 6px; justify-content: flex-start; gap: 10px; padding: 0 14px; }
+.btn.media-first { height: 40px; margin-top: 0; }
+.media-sounds > svg { flex: none; }
 /* Arquivo que acabou de entrar na Mídia: a lista rola até ele e ele brilha por um instante. */
 .media-card.just-added {
   border-color: var(--accent);

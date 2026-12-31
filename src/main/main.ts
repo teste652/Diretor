@@ -6,7 +6,7 @@ import { stat } from 'node:fs/promises';
 import { constants as osConstants, setPriority } from 'node:os';
 import { basename, dirname, extname, join, resolve } from 'node:path';
 import { Readable } from 'node:stream';
-import { audioOnlyArgs, audioSources, hasAudio, buildFfmpegArgs, exportAudioFrames, fitLimiter, limiterScanArgs, type LoudnessMeasure, loudnessScanArgs, parseFfmpegProbe, parseLoudness, safeTarget } from '../core/export';
+import { audioOnlyArgs, audioSources, hasAudio, buildFfmpegArgs, exportAudioFrames, fitLimiter, limiterScanArgs, type LoudnessMeasure, loudnessScanArgs, loudnessToApply, parseFfmpegProbe, parseLoudness, volumeMode } from '../core/export';
 import { type SpeechMap, compileAudioPlan, duckPaths } from '../core/audio/plan';
 import { mixFileArgs, mixToFfmpeg, type MixRun } from './audioMix';
 import { candidateName } from '../core/exportSettings';
@@ -1197,12 +1197,12 @@ ipcMain.handle('export:freePath', (_e, dir: string, name: string, taken: string[
 });
 
 /**
- * Primeira passada do volume (−14 LUFS das redes ou −16 do Confortável): mede o som que a
- * exportação vai ter. `limiter` (Alto): acha também o ganho que chega ao alvo com os picos segurados. Cancelável pelo mesmo número do pedido. { measure: null } = sem som para ajustar.
+ * Primeira passada do volume: mede o som que a exportação vai ter. Com `mode` (Confortável ou Redes sociais),
+ * acha também o ganho que chega ao volume dele com os picos segurados. Cancelável pelo mesmo número do pedido. { measure: null } = sem som para ajustar.
  */
 const scans = new Map<number, { cancel: () => void }>();
-ipcMain.handle('export:loudness', async (_e, reqId: number, project: Project, fps: number, target?: number, limiter?: boolean) => {
-  const goal = safeTarget(target);
+ipcMain.handle('export:loudness', async (_e, reqId: number, project: Project, fps: number, mode?: unknown) => {
+  const volume = volumeMode(mode) ?? 'original';
   if (!hasAudio(project)) return { measure: null };
   let cancelled = false;
   const ac = new AbortController();
@@ -1216,17 +1216,18 @@ ipcMain.handle('export:loudness', async (_e, reqId: number, project: Project, fp
     let failed = '';
     const scan = async (args: string[]) => {
       if (cancelled) return null;
-      const run = mixToFfmpeg(ffmpegPath(), plan, af.files, span.frame0, span.frames, args, target !== undefined);
+      const run = mixToFfmpeg(ffmpegPath(), plan, af.files, span.frame0, span.frames, args, volume !== 'original');
       mixes.add(run);
       scans.set(reqId, { cancel: () => ((cancelled = true), run.cancel()) });
       const r = await run.done;
       mixes.delete(run);
       if (r.code === -2) cancelled = true;
       else if (r.code !== 0) failed = `Não consegui medir o volume: ${r.stderr.trim().split('\n').slice(-3).join(' ')}`;
-      return r.code === 0 ? parseLoudness(r.stderr, goal) : null;
+      return r.code === 0 ? parseLoudness(r.stderr) : null;
     };
-    let measure = await scan(loudnessScanArgs(goal));
-    if (measure && limiter) measure = await fitLimiter(measure, goal, (gain) => scan(limiterScanArgs(gain)));
+    let measure = await scan(loudnessScanArgs());
+    const goal = loudnessToApply(volume, measure)?.target;
+    if (measure && goal !== undefined) measure = await fitLimiter(measure, goal, (gain) => scan(limiterScanArgs(gain)));
     if (cancelled) return { cancelled: true };
     if (failed) return { error: failed };
     return { measure };
