@@ -77,6 +77,8 @@
   border-radius: 14px; border: 1px solid var(--line); background: var(--panel); box-shadow: 0 10px 30px rgba(0, 0, 0, 0.45);
   -webkit-app-region: no-drag;
 }
+.fmt-in43 { position: relative; }
+.fmt-in43::before { content: ''; position: absolute; inset: 10% 0 auto; height: 43%; background: var(--accent); opacity: 0.75; }
 .fmt-pop-title { font-size: 13.5px; }
 .fmt-pop-grid { display: grid; grid-template-columns: repeat(5, minmax(0, 1fr)); gap: 6px; }
 .fmt-pop .fmt-card { gap: 2px; padding: 8px 4px 6px; }

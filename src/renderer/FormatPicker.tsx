@@ -42,15 +42,28 @@ function AspectBox({ w, h, size = 34 }: { w: number; h: number; size?: number })
   );
 }
 
+/** A proporção como a pessoa vê: o "Curto em 4:3" é um vídeo 9:16 com o quadro 4:3 dentro. */
+const ratioText = (id: string) => (id === '4x3' ? '9:16 com 4:3' : id.replace('x', ':'));
+
+/** O desenho do formato: no "Curto em 4:3", a tela em pé com o quadro 4:3 na parte de cima. */
+function FormatBox({ f, size = 34 }: { f: (typeof PROJECT_FORMATS)[number]; size?: number }) {
+  if (f.id !== '4x3') return <AspectBox w={f.width} h={f.height} size={size} />;
+  return (
+    <span className="fmt-box">
+      <i className="fmt-in43" style={{ width: Math.round((size * 9) / 16), height: size }} />
+    </span>
+  );
+}
+
 /** Os cartões de formato. `onPick(null)` é "Pelo primeiro vídeo". */
 export function FormatChoices({ onPick }: { onPick: (f: (typeof PROJECT_FORMATS)[number] | null) => void }) {
   return (
     <div className="fmt-grid">
       {PROJECT_FORMATS.map((f) => (
         <button key={f.id} className="fmt-card" title={f.hint} onClick={() => onPick(f)} data-testid={`format-${f.id}`}>
-          <AspectBox w={f.width} h={f.height} />
+          <FormatBox f={f} />
           <strong>{f.label}</strong>
-          <span className="hint">{f.id.replace('x', ':')}</span>
+          <span className="hint">{ratioText(f.id)}</span>
         </button>
       ))}
       <button key="auto" className="fmt-card" title="O tamanho segue o primeiro vídeo que você importar." onClick={() => onPick(null)} data-testid="format-auto">
@@ -223,7 +236,7 @@ export function FormatButton() {
   useEffect(() => setFit('fill'), [s.loads]);
   const current = PROJECT_FORMATS.find((f) => sameSize(f, W, H));
   const pick = PROJECT_FORMATS.find((f) => f.id === st.pick && !sameSize(f, W, H)) ?? null;
-  const ratio = formatLabel(W, H);
+  const ratio = current ? ratioText(current.id) : formatLabel(W, H);
   const hasMedia = s.project.clips.some((c) => c.kind === 'video' || c.kind === 'image');
   const go = async (copy: boolean, f: Format) => {
     if (busy) return;
@@ -246,7 +259,7 @@ export function FormatButton() {
         onClick={() => formatMenu.set(!st.open)}
         data-testid="format-btn"
       >
-        <AspectBox w={W} h={H} size={16} />
+        {current ? <FormatBox f={current} size={16} /> : <AspectBox w={W} h={H} size={16} />}
         <span>{ratio}</span>
       </button>
       {st.open && (
@@ -266,9 +279,9 @@ export function FormatButton() {
                   onClick={() => formatMenu.set(true, f.id)}
                   data-testid={`format-pick-${f.id}`}
                 >
-                  <AspectBox w={f.width} h={f.height} size={26} />
+                  <FormatBox f={f} size={26} />
                   <strong>{f.label}</strong>
-                  <span className="hint">{now ? 'agora' : f.id.replace('x', ':')}</span>
+                  <span className="hint">{now ? 'agora' : ratioText(f.id)}</span>
                 </button>
               );
             })}
@@ -303,14 +316,14 @@ export function FormatButton() {
               )}
               <div className="fmt-pop-actions">
                 <button type="button" className="btn primary" disabled={busy} onClick={() => void go(false, pick)} data-testid="format-apply">
-                  Trocar para {pick.id.replace('x', ':')}
+                  Trocar para {ratioText(pick.id)}
                 </button>
                 {s.project.clips.length > 0 && (
                   <button
                     type="button"
                     className="btn"
                     disabled={busy}
-                    title={`Este projeto fica como está (${ratio}) e uma cópia em ${pick.id.replace('x', ':')} abre para você ajustar. As duas ficam na tela Projetos.`}
+                    title={`Este projeto fica como está (${ratio}) e uma cópia em ${ratioText(pick.id)} abre para você ajustar. As duas ficam na tela Projetos.`}
                     onClick={() => void go(true, pick)}
                     data-testid="format-copy"
                   >

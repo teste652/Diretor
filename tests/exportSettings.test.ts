@@ -40,6 +40,7 @@ import {
   candidateName,
   coveredBy,
   DEFAULT_EXPORT_SETTINGS,
+  framePlace,
   estimateAudioBytes,
   estimateAudioSeconds,
   estimateBytes,
@@ -90,9 +91,23 @@ describe('formatos da exportação', () => {
     expect(presetFor(proj(1280, 720))).toBe('youtube');
     expect(presetFor(proj(3840, 2160))).toBe('youtube4k');
     expect(presetFor(proj(1080, 1080))).toBe('custom');
-    // O 4:3 sai no tamanho do projeto, sem faixas.
-    expect(presetFor(proj(1440, 1080))).toBe('custom');
-    expect(outputFormat(proj(1440, 1080, 60), settings({ preset: 'custom' }))).toEqual({ width: 1440, height: 1080, fps: 60 });
+  });
+
+  it('4:3 escolhido: sai no tamanho do Reels, com o quadro em cima (fora das abas) ou no meio', () => {
+    const p = proj(1440, 1080, 60);
+    // Um vídeo 4:3 qualquer, sem o formato escolhido, continua saindo como é.
+    expect(presetFor({ ...p, formatChosen: undefined })).toBe('custom');
+    const q = { ...p, formatChosen: true };
+    expect(presetFor(q)).toBe('vertical');
+    const out = outputFormat(q, settings({ preset: 'vertical' }));
+    expect(out).toEqual({ width: 1080, height: 1920, fps: 60 });
+    const top = fitTransform(1440, 1080, 1080, 1920, framePlace(q, settings({}), out));
+    expect(top).toEqual({ scale: 0.75, x: 0, y: 198 });
+    // Inteiro na metade de cima da tela, e um pouco mais.
+    expect((top.y + 1080 * top.scale) / 1920).toBeLessThan(0.53);
+    expect(fitTransform(1440, 1080, 1080, 1920, framePlace(q, settings({ place: 'middle' }), out)).y).toBe(555);
+    // Projeto deitado comum continua no meio.
+    expect(framePlace(proj(1920, 1080), settings({}), out)).toBe('middle');
   });
 
   it('rascunho rápido: lado menor em 720 (nunca aumenta), e metade dos quadros por segundo acima de 30', () => {

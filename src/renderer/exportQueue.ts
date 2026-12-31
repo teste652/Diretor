@@ -3,7 +3,7 @@
 // entrou na fila (mexer depois não muda o vídeo que já estava esperando).
 import { useSyncExternalStore } from 'react';
 import { VOLUME_MODES } from '../core/export';
-import { blendSpeed, DEFAULT_EXPORT_SETTINGS, type ExportSettings, type Platform } from '../core/exportSettings';
+import { blendSpeed, DEFAULT_EXPORT_SETTINGS, FRAME_PLACES, type ExportSettings, type Platform } from '../core/exportSettings';
 import type { Project } from '../core/model';
 import { notePace, type PaceSample, remainingByPace } from '../core/exportWork';
 import type { ExportLook } from '../core/exportRange';
@@ -81,6 +81,7 @@ function loadPrefs(): ExportPrefs {
       // Mais antigo ainda, só ligado ou desligado: desligado continua como está; ligado vira o padrão.
       else if (saved.loudness === false) base.volume = 'original';
       if (['mp3', 'wav'].includes(saved.audioFormat)) base.audioFormat = saved.audioFormat;
+      if (FRAME_PLACES.includes(saved.place)) base.place = saved.place;
       if (typeof saved.dir === 'string') base.dir = saved.dir;
       if (['tiktok', 'reels', 'shorts'].includes(saved.platform)) base.platform = saved.platform;
       for (const k of ['width', 'height'] as const) if (Number.isFinite(saved[k]) && saved[k] >= 0) base[k] = saved[k];

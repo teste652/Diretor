@@ -6,7 +6,7 @@
 
 import { outerOf, settled } from './attach';
 import { CAPTION_TALL_BASE } from './captions';
-import { coveredBy, fitTransform, type Platform, SAFE_MARGIN, SAFE_ZONE_ALL, SAFE_ZONES, type SafeZone, safeShift } from './exportSettings';
+import { coveredBy, fitTransform, type FramePlace, type Platform, SAFE_MARGIN, SAFE_ZONE_ALL, SAFE_ZONES, type SafeZone, safeShift } from './exportSettings';
 import { type Clip, type Project, type VisualClip } from './model';
 import { matteSources } from './mask';
 import type { Op } from './operations';
@@ -256,8 +256,8 @@ export interface Covered {
 }
 
 /** Textos (títulos e legendas) que a interface da rede cobre, num tempo do meio de cada um. */
-export function coveredTexts(ctx: Ctx2D, project: Project, outW: number, outH: number, platform: Platform): Covered[] {
-  const fit = fitTransform(project.settings.width, project.settings.height, outW, outH);
+export function coveredTexts(ctx: Ctx2D, project: Project, outW: number, outH: number, platform: Platform, place: FramePlace = 'middle'): Covered[] {
+  const fit = fitTransform(project.settings.width, project.settings.height, outW, outH, place);
   const out: Covered[] = [];
   for (const c of project.clips) {
     if (c.kind !== 'title' && c.kind !== 'caption') continue;

@@ -18,6 +18,10 @@ import {
   type ExportSettings,
   fileExtension,
   fitTransform,
+  FRAME_PLACES,
+  framePlace,
+  type FramePlace,
+  isReels43,
   fmtDuration,
   fmtFps,
   fmtSize,
@@ -70,6 +74,12 @@ const CONTENT_CHOICES: { id: ExportContent; label: string; tip: string; icon: ke
   { id: 'both', label: 'Vídeo e áudio', tip: 'O vídeo com o som, como na prévia (MP4).', icon: 'video' },
   { id: 'video', label: 'Só o vídeo', tip: 'Só a imagem, sem som (MP4). Bom para pôr outra trilha depois, em outro programa.', icon: 'mute' },
   { id: 'audio', label: 'Só o áudio', tip: 'Só o som do projeto (fala, música e efeitos, como na mixagem), em MP3 ou WAV.', icon: 'music' },
+];
+
+/** Onde o quadro 4:3 fica no vídeo do tamanho do Reels. */
+const PLACE_CHOICES: { id: FramePlace; label: string; tip: string }[] = [
+  { id: 'top', label: 'Em cima', tip: 'Logo abaixo das abas do app, longe da parte de baixo, onde os comentários abrem.' },
+  { id: 'middle', label: 'No meio', tip: 'No meio da tela, com faixas iguais em cima e embaixo.' },
 ];
 
 /** Volume do som que sai (também na tela Áudio). */
@@ -167,6 +177,7 @@ async function addToQueue(opts: {
       content,
       audioFormat: s.audioFormat,
       ...(s.draft && content !== 'audio' ? { draft: true } : {}),
+      place: framePlace(p, s, fmt),
     },
     estimate:
       content === 'audio'
@@ -200,12 +211,14 @@ export async function exportFromChat(params: Record<string, unknown>, by: 'claud
   const quality = oneOf(params.quality, QUALITIES);
   const content = oneOf(params.content, EXPORT_CONTENTS);
   const audioFormat = oneOf(params.audioFormat, AUDIO_FORMATS);
+  const place = oneOf(params.place, FRAME_PLACES);
   const volume = oneOf(params.volume, VOLUME_MODES);
   if (format === null) return invalid(`format: ${FORMATS.join(', ')}.`);
   if (platform === null) return invalid(`platform: ${PLATFORMS.join(', ')}.`);
   if (quality === null) return invalid(`quality: ${QUALITIES.join(', ')}.`);
   if (content === null) return invalid(`content: ${EXPORT_CONTENTS.join(', ')}.`);
   if (audioFormat === null) return invalid(`audioFormat: ${AUDIO_FORMATS.join(', ')}.`);
+  if (place === null) return invalid(`place: ${FRAME_PLACES.join(', ')}.`);
   if (volume === null) return invalid(`volume: ${VOLUME_MODES.join(', ')}.`);
   if (content === 'audio' && !hasAudio(p)) return { error: 'no_audio', message: 'O projeto não tem som: não há áudio para exportar.' };
   // O FPS é o do projeto, escolhido pela pessoa: a exportação nunca sai em outro.
@@ -236,6 +249,7 @@ export async function exportFromChat(params: Record<string, unknown>, by: 'claud
     quality: quality ?? prefs.quality,
     quickSync: (params.quickSync as boolean | undefined) ?? prefs.quickSync,
     volume: volume ?? legacy ?? prefs.volume,
+    place: place ?? prefs.place,
     draft: params.draft === true,
   };
   const r = await queueExport({ project: p, settings, platform: platform ?? prefs.platform, name: (params.name as string | undefined) ?? p.name, by });
@@ -320,7 +334,10 @@ export function ExportPage() {
   const frames = frameCount(toExport, fmt.fps);
   const seconds = audioOnly ? estimateAudioSeconds(duration, measure) : estimateSeconds(frames, fmt.width, fmt.height, q.speed() ?? DEFAULT_SPEED, measure);
   const bytes = audioOnly ? estimateAudioBytes(duration, prefs.audioFormat, prefs.quality) : estimateBytes(duration, fmt.width, fmt.height, fmt.fps, prefs.quality, sound);
-  const mismatch = !audioOnly && aspectMismatch(W, H, fmt.width, fmt.height);
+  // Projeto 4:3 no tamanho do Reels: as faixas são de propósito, e dá para escolher a altura do quadro.
+  const place = framePlace(project, settings, fmt);
+  const reels43 = !audioOnly && isReels43(project) && fmt.height > fmt.width;
+  const mismatch = !audioOnly && !reels43 && aspectMismatch(W, H, fmt.width, fmt.height);
   // O formato pronto do projeto com a proporção desta saída (para trocar o projeto em vez de sair com faixas).
   const sameRatio = mismatch ? PROJECT_FORMATS.find((f) => Math.abs(f.width / f.height - fmt.width / fmt.height) < 0.01) : undefined;
   const empty = project.clips.length === 0;
@@ -331,9 +348,9 @@ export function ExportPage() {
   const covered = useMemo(
     () => {
       const ctx = tall && !audioOnly ? document.createElement('canvas').getContext('2d') : null;
-      return ctx ? coveredTexts(ctx, project, fmt.width, fmt.height, prefs.platform) : [];
+      return ctx ? coveredTexts(ctx, project, fmt.width, fmt.height, prefs.platform, place) : [];
     },
-    [project, fmt.width, fmt.height, prefs.platform, tall, audioOnly],
+    [project, fmt.width, fmt.height, prefs.platform, tall, audioOnly, place],
   );
   const wav = audioOnly && prefs.audioFormat === 'wav';
   const fixable = covered.filter((w) => w.shiftPx !== null);
@@ -431,6 +448,18 @@ export function ExportPage() {
                 ))}
               </div>
               {preset === 'custom' && <CustomFields project={project} prefs={prefs} />}
+              {reels43 && (
+                <div className="ex-fps" data-testid="export-place">
+                  <h3 className="ex-h">Lugar do 4:3</h3>
+                  <div className="seg" role="radiogroup" aria-label="Lugar do 4:3 na tela do celular">
+                    {PLACE_CHOICES.map((c) => (
+                      <button key={c.id} className={place === c.id ? 'on' : ''} role="radio" aria-checked={place === c.id} title={c.tip} onClick={() => q.setPrefs({ place: c.id })} data-testid={`export-place-${c.id}`}>
+                        {c.label}
+                      </button>
+                    ))}
+                  </div>
+                </div>
+              )}
               <FpsChoice project={project} />
             </>
           )}
@@ -438,7 +467,7 @@ export function ExportPage() {
             {!audioOnly && (
               <div className={`ex-phone-col ${tall ? '' : 'wide'}`}>
                 <h3 className="ex-h">{tall ? 'Como fica no celular' : 'Como fica'}</h3>
-                <PhonePreview project={project} outW={fmt.width} outH={fmt.height} platform={prefs.platform} />
+                <PhonePreview project={project} outW={fmt.width} outH={fmt.height} platform={prefs.platform} place={place} />
               </div>
             )}
             <div className="ex-queue-col">
@@ -681,7 +710,7 @@ function FpsChoice({ project }: { project: Project }) {
 
 const WHERE_TEXT = { topo: 'no alto, embaixo das abas do app', rodapé: 'na faixa de baixo, embaixo do nome e da descrição do post', botões: 'embaixo dos botões da direita' } as const;
 
-function PhonePreview({ project, outW, outH, platform }: { project: Project; outW: number; outH: number; platform: Platform }) {
+function PhonePreview({ project, outW, outH, platform, place }: { project: Project; outW: number; outH: number; platform: Platform; place: FramePlace }) {
   const pb = usePlayback();
   const canvasRef = useRef<HTMLCanvasElement>(null);
   const tall = outH > outW;
@@ -704,7 +733,7 @@ function PhonePreview({ project, outW, outH, platform }: { project: Project; out
       }
       const ctx = cv.getContext('2d');
       if (!ctx) return;
-      const fit = fitTransform(W, H, cw, ch);
+      const fit = fitTransform(W, H, cw, ch, place);
       renderFrame(ctx, project, playback.get().time, { getVideoFrame: (c) => pool.frame(c), getImage: imageGetter(project), colorize, transition, scene3d, effect, scale: fit.scale, offset: { x: fit.x, y: fit.y } });
     };
     draw();
@@ -712,7 +741,7 @@ function PhonePreview({ project, outW, outH, platform }: { project: Project; out
     return () => {
       alive = false;
     };
-  }, [pb.time, project, outW, outH, W, H]);
+  }, [pb.time, project, outW, outH, W, H, place]);
 
   const zone = SAFE_ZONES[platform];
   const pct = (n: number) => `${n * 100}%`;
