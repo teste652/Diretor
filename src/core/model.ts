@@ -16,6 +16,7 @@ import { flattenPath } from './svgPath';
 import { canHaveLayerBlur, canHaveSceneLight, normalizeLayerBlur, normalizeSceneLight, type SceneLight } from './sceneLight';
 import { DEFAULT_VOICE, normalizeVoice, type VoiceSettings } from './audio/voice';
 import { type ClipSoundFx, normalizeSoundFx, soundFxName } from './audio/soundFx';
+import { normalizeEcho, type PhraseEcho } from './audio/echo';
 import { normalizeTone, type SoundTone } from './audio/tone';
 import { normalizeBeats, normalizeForce } from './beats';
 import { evalProp, isShapeProp, isSparseFor, PROPS, readPts, sortedKeyframes } from './properties';
@@ -231,6 +232,8 @@ interface MediaClipBase extends ClipBase {
   soundFx?: ClipSoundFx;
   /** Equalizador e tom do pedaço (src/core/audio/tone.ts). Sem o campo, normal. */
   tone?: SoundTone;
+  /** Eco numa frase: um trecho da fala se repete por baixo do que vem depois (src/core/audio/echo.ts). */
+  echo?: PhraseEcho;
 }
 
 /** Ponto de uma curva de cor: [entrada, saída], de 0 a 1. */
@@ -1499,6 +1502,7 @@ export function normalizeClip(c: any, tracks: Track[], media: MediaItem[], bad: 
     const speed = c.freeze === true && kind === 'video' ? 1 : normalizeSpeed(c.speed ?? 1);
     const soundFx = normalizeSoundFx(c.soundFx, duration);
     const tone = normalizeTone(c.tone);
+    const echo = normalizeEcho(c.echo, duration);
     const mc = {
       ...base,
       mediaId: c.mediaId as string,
@@ -1509,6 +1513,7 @@ export function normalizeClip(c: any, tracks: Track[], media: MediaItem[], bad: 
       ...(speed !== 1 ? { speed } : {}),
       ...(soundFx ? { soundFx } : {}),
       ...(tone ? { tone } : {}),
+      ...(echo ? { echo } : {}),
     };
     if (kind === 'audio') return { ...mc, kind } satisfies AudioClip;
     const color = normalizeColor(c.color);

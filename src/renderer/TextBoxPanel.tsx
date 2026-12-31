@@ -1,3 +1,4 @@
+import { LAST_IN } from '../core/time';
 import { useState } from 'react';
 import { stayPut } from '../core/arrange';
 import type { Clip, TextStyle } from '../core/model';
@@ -26,7 +27,7 @@ export function TextBoxSection({ clip: c, time: t }: { clip: TextClip; time: num
   const [more, setMore] = useState(false);
   const title = c.kind === 'title';
   const on = !!st.background || !!b.stroke;
-  const at = Math.min(c.start + c.duration - 1e-3, Math.max(c.start, t));
+  const at = Math.min(c.start + c.duration - LAST_IN, Math.max(c.start, t));
   /** Muda sem tirar a caixa do lugar (trocar o lado preso, ligar a caixa num título preso na esquerda). */
   const keep = (set: Record<string, unknown>, label: string) => {
     const op = { op: 'updateClip', clipId: c.id, set } as Op;

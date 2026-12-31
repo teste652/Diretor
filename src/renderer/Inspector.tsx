@@ -1,3 +1,4 @@
+import { LAST_IN } from '../core/time';
 import { colorSummary } from '../core/color/grade';
 import { groupMembers, groupOf, isGroup } from '../core/attach';
 import { mapInfo } from '../core/mapInfo';
@@ -84,12 +85,13 @@ import { SPEED_SHAPES, speedShapeOps } from '../core/speedCurves';
 import { kfArea } from './KeyframeArea';
 import { pickSound, replaceSound, SoundLaneField } from './SoundLane';
 import { tipOnce } from './tips';
-import { ClipVolumeSlider } from './ClipVolume';
+import { ClipVolumeSlider, ManySounds } from './ClipVolume';
 import { KeyframeNav } from './KeyframeNav';
 import { cameraOf, EFFECT_PRESETS, effectName, effectPreset, effectTypeLabel, isEffectDate, isEffectTime } from '../core/effects';
 import { effectGallery } from './EffectGallery';
 import { ClickSection, ExtrasSection, LookRow, ShapeSection } from './LookPanel';
 import { EraseSection } from './ErasePanel';
+import { EchoField } from './EchoPanel';
 import { ToneField } from './TonePanel';
 import { BeatsField, WordStartsField } from './BeatsPanel';
 import { SceneZoomSection, SizeLimit } from './ZoomPanel';
@@ -106,9 +108,15 @@ export function Inspector() {
   return (
     <div className="inspector" ref={root}>
       <MultiPanel />
+      <SoundsOnTop />
       <InspectorBody />
     </div>
   );
+}
+
+function SoundsOnTop() {
+  useSession();
+  return <ManySounds time={draftTime(usePlayback().time)} />;
 }
 
 function InspectorBody() {
@@ -315,6 +323,7 @@ function InspectorBody() {
           </div>
           {s.view.media.find((m) => m.id === c.mediaId)?.hasAudio && <SoundFxField clip={c} />}
           {s.view.media.find((m) => m.id === c.mediaId)?.hasAudio && <ToneField clip={c} />}
+          {s.view.media.find((m) => m.id === c.mediaId)?.hasAudio && <EchoField clip={c} />}
           {(c.kind === 'audio' || s.view.media.find((m) => m.id === c.mediaId)?.beats) && <BeatsField clip={c} />}
           <WordStartsField clip={c} />
         </>
@@ -1312,7 +1321,7 @@ export function AnchorField({ clip: c, time: t }: { clip: Extract<Clip, { kind: 
   if (c.kind === 'shape' && (c.shape.type === 'path' || c.group)) return null;
   const pick = (v: string) => {
     const set: Op = { op: 'updateClip', clipId: c.id, set: { anchor: v === 'center' ? null : v } as never };
-    run([set, ...stayPut(session.view, applyOps(session.view, [set]).project, c.id, Math.min(c.start + c.duration - 1e-3, Math.max(c.start, t)))], 'Ponto preso');
+    run([set, ...stayPut(session.view, applyOps(session.view, [set]).project, c.id, Math.min(c.start + c.duration - LAST_IN, Math.max(c.start, t)))], 'Ponto preso');
   };
   return (
     <div className="field">

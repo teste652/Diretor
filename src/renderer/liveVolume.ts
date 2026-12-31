@@ -13,13 +13,19 @@ export interface LiveVolume {
 }
 
 let cur: LiveVolume | null = null;
+/** Com vários sons escolhidos, os outros mudam junto com o que é arrastado. */
+let others = new Map<string, LiveVolume>();
+const of = (clipId: string | undefined): LiveVolume | undefined => (cur && cur.clipId === clipId ? cur : others.get(clipId ?? ''));
 const subs = new Set<() => void>();
 
 export const liveVolume = {
   get: (): LiveVolume | null => cur,
-  set(v: LiveVolume | null): void {
+  /** O volume ao vivo deste pedaço, seja o arrastado ou um que muda junto. */
+  of,
+  set(v: LiveVolume | null, along: LiveVolume[] = []): void {
     if (v === cur) return;
     cur = v;
+    others = new Map(along.map((x) => [x.clipId, x]));
     for (const fn of subs) fn();
   },
   /** Limpa só se quem está ali é este pedaço (e quem arrasta é `from`). */
@@ -36,7 +42,7 @@ export const liveVolume = {
 
 /** O volume ao vivo do pedaço `clipId` (undefined quando ninguém está arrastando o volume dele). */
 export function useLiveVolume(clipId: string | undefined): LiveVolume | undefined {
-  return useSyncExternalStore(liveVolume.subscribe, () => (cur && cur.clipId === clipId ? cur : undefined));
+  return useSyncExternalStore(liveVolume.subscribe, () => of(clipId));
 }
 
 /** O volume ao vivo de qualquer pedaço (para as faixas da tela Áudio, que desenham vários). */

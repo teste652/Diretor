@@ -1,6 +1,7 @@
 // As operações do Prender no 3D do vídeo (glue3d): do pedido (o 3D achado e o que foi marcado) para as mudanças na
 // camada. A conta do lugar fica no src/core/glue.ts.
 
+import { LAST_IN } from './time';
 import { type ClipGlue, type GlueMark, type GluePlan, type SolveData, glueCameraMatrix, gluePoints, glueTime, glueVideo, insideOf, planCorners, planGlue, solveStore } from './glue';
 import { type Layer3DClip, type Project, type VideoClip, findClip, in3D } from './model';
 import type { Op } from './operations';
@@ -153,7 +154,7 @@ export function glueOps(p: Project, o: GlueOp): Op[] {
   if (!('origin' in plan)) return [{ op: 'setGlue', clipId: c.id, glue: plan.glue }, ...only];
   const mark = o.marks![0];
   const n = mark.points.length;
-  const t = clamp(mark.time, c.start, c.start + Math.max(0, c.duration - 1e-3));
+  const t = clamp(mark.time, c.start, c.start + Math.max(0, c.duration - LAST_IN));
   let auto: number[];
   let scale = o.scale ?? evalClipProp(c, 'scale', t);
   let turn = 0;
@@ -179,7 +180,7 @@ function looseAt(p: Project, c: Layer3DClip, at?: number): Record<(typeof PLACE_
   const cam = cameraAt({ ...p, clips: p.clips.filter((x) => x.kind !== 'camera') }, 0);
   const mark = glueTime(p, g, g.ref)?.time ?? c.start;
   const v = glueVideo(p, g, mark);
-  const t = clamp(at ?? mark, c.start, c.start + Math.max(0, c.duration - 1e-3));
+  const t = clamp(at ?? mark, c.start, c.start + Math.max(0, c.duration - LAST_IN));
   const D = cam.world[14];
   const m = v && glueCameraMatrix(p, g, t, cam.focal, D);
   const local = { x: evalClipProp(c, 'x', t), y: evalClipProp(c, 'y', t), rotZ: evalClipProp(c, 'rotZ', t), scale: evalClipProp(c, 'scale', t) };

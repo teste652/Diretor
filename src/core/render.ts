@@ -532,7 +532,7 @@ export function reactionAt(p: Project, c: ShapeClip, t: number, opts?: RenderOpt
   const src = findClip(p, re.to);
   if (!src || src.kind !== 'shape' || src.id === c.id) return null;
   const { to: _to, ...numbers } = re;
-  if (isWave(src)) return t >= src.start && t < src.start + src.duration ? { ...waveCircle(p, src, t, opts?.dragOffset), ...numbers } : null;
+  if (isWave(src)) return isActiveAt(src, t) ? { ...waveCircle(p, src, t, opts?.dragOffset), ...numbers } : null;
   if (src.shape.type !== 'ellipse' || isGroup(src) || in3D(src) || !isActiveAt(src, t)) return null;
   const o = shapeRect(p, src, t, opts?.dragOffset);
   return { x: o.x + o.w / 2, y: o.y + o.h / 2, r: (o.w + o.h) / 4, ...numbers };
@@ -593,7 +593,7 @@ export function waveRingStops(w: WaveClip['wave'], radii: number[], strength: (r
 /** O anel de luz da Onda em círculo, em volta da borda do círculo. Enfraquece conforme o círculo chega ao raio final. */
 function drawWaveRing(ctx: Ctx2D, p: Project, c: WaveClip, t: number, opts: RenderOptions, k: number): void {
   const w = c.wave;
-  if (!w.ring || t < c.start || t >= c.start + c.duration) return;
+  if (!w.ring || !isActiveAt(c, t)) return;
   const o = waveCircle(p, c, t, opts.dragOffset);
   const power = Math.min(1, Math.max(0, evalClipProp(c, 'opacity', t))) * (w.power / 100);
   const ring = waveRingStops(w, waveRadii(p, c, o, t, opts, k), (r) => power * Math.min(1, Math.max(0, 1.15 - (1.1316 * r) / Math.max(1, o.max))));
@@ -838,7 +838,7 @@ export function colorSize(r: { w: number; h: number }, f: { width: number; heigh
 
 /**
  * O clipe aparece no instante `t`? O começo é guardado em milésimos e pode ficar um pouco depois do quadro em que foi
- * posto (a 60 fps, 0,017 s contra 0,01667 s): ele aparece já naquele quadro. As duas pontas têm a mesma folga, em todos
+ * posto (a 60 fps, 0,017 s contra 0,01667 s), e o fim soma dois arredondamentos: ele aparece já naquele quadro. As duas pontas têm a mesma folga, em todos
  * os tipos de clipe (`coversFrame`): os que vêm em seguida não se sobrepõem nem deixam um quadro sem nenhum.
  */
 export function isActiveAt(c: Clip, t: number): boolean {

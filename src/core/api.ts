@@ -48,6 +48,7 @@ export function compactClip(c: Clip, economy: boolean, p?: Project, letters = fa
     if (c.soundFx) out.soundFx = c.soundFx;
     // Equalizador e tom do pedaço (só o que não é o normal).
     if (c.tone) out.tone = c.tone;
+    if (c.echo) out.echo = c.echo;
     // Cor que não é propriedade: o look (pronto ou LUT) e as curvas.
     if (c.kind === 'video' && c.color) out.color = c.color;
     // Transição na emenda do fim (com o vídeo que começa onde este termina).

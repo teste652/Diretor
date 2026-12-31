@@ -184,7 +184,24 @@ describe('projetos gravados com vão de arredondamento', () => {
   });
 });
 
-it('a folga cobre meio milésimo de arredondamento e fica bem abaixo de um quadro', () => {
+it('títulos vizinhos com o começo e a duração arredondados cada um por si: em todo quadro de 20 s, um só', () => {
+  // Como a IA e as ferramentas mandam: cada número vai para o milésimo mais perto, sem olhar o outro.
+  const r2 = (n: number) => Math.round(n * 1000) / 1000;
+  for (const fps of FPS)
+    for (const len of [1, 2, 4, 7]) {
+      const bad: number[] = [];
+      const clips = Array.from({ length: Math.ceil((20 * fps) / len) }, (_, i) => ({ start: r2((i * len) / fps), duration: r2(len / fps) }));
+      for (let k = 0; k < clips.length * len; k++) if (clips.filter((c, i) => Math.abs(i - k / len) < 3 && coversFrame(c, k / fps)).length !== 1) bad.push(k);
+      expect(bad, `${fps} fps, ${len} quadros`).toEqual([]);
+    }
+  // Os casos do vídeo do João Cury.
+  expect(coversFrame({ start: 0.167, duration: 0.067 }, 14 / 60)).toBe(false);
+  expect(coversFrame({ start: 4.967, duration: 4.217 }, 551 / 60)).toBe(false);
+});
+
+it('a folga cobre os arredondamentos e fica bem abaixo de um quadro', () => {
+  expect(coversFrame({ start: 1, duration: 1 }, 1 - 1e-3)).toBe(true);
+  expect(coversFrame({ start: 1, duration: 1 }, 2 - 1e-3)).toBe(false);
   expect(coversFrame({ start: 1, duration: 1 }, 1 - 5e-4)).toBe(true);
   expect(coversFrame({ start: 1, duration: 1 }, 2 - 5e-4)).toBe(false);
   expect(FRAME_SLACK).toBeLessThan(0.1 / 60);

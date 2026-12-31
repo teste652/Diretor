@@ -1732,6 +1732,7 @@ const ClipBlock = memo(function ClipBlock(props: {
         {(c.kind === 'audio' || (c.kind === 'video' && !c.freeze && !c.detachedAudio)) && props.width >= 48 && <FadeHandles clip={c} pps={props.pps} selected={props.selected} />}
         {canHaveVideoFx(c) && c.videoFx && <InnerFx clip={c} kind="video" pps={props.pps} inset={inset} selected={props.selected} />}
         {isMediaClip(c) && c.soundFx && <InnerFx clip={c} kind="sound" pps={props.pps} inset={inset} selected={props.selected} />}
+        {isMediaClip(c) && c.echo && <InnerFx clip={c} kind="echo" pps={props.pps} inset={inset} selected={props.selected} />}
       </div>
       {[...diamonds.values()].map((m) => {
         const t = props.kfDrag && Math.abs(props.kfDrag.t - m.t) < 1e-3 ? m.t + props.kfDrag.dt : m.t;
@@ -2094,7 +2095,7 @@ const fxSecs = (v: number) => `${(Math.round(v * 10) / 10).toFixed(1).replace('.
  * lugar; com o clipe escolhido, as alças nas pontas mudam de onde até onde. Grava ao soltar, num passo de desfazer. O
  * botão direito traz o menu do clipe (trocar ou tirar o efeito).
  */
-function InnerFx({ clip: c, kind, pps, inset, selected }: { clip: Clip; kind: FxKind; pps: number; inset: number; selected: boolean }) {
+function InnerFx({ clip: c, kind, pps, inset, selected }: { clip: Clip; kind: FxKind | 'echo'; pps: number; inset: number; selected: boolean }) {
   const [live, setLive] = useState<[number, number] | null>(null);
   /** `x0`: onde o ponteiro apertou, no conteúdo da linha do tempo (soma a rolagem: o arrasto continua certo quando ela rola). */
   const drag = useRef<{ part: 'move' | 'l' | 'r'; x0: number; a0: number; b0: number; moved: boolean } | null>(null);
@@ -2104,7 +2105,8 @@ function InnerFx({ clip: c, kind, pps, inset, selected }: { clip: Clip; kind: Fx
   const latest = useRef({ follow: (_clientX: number) => {}, range: (): readonly [number, number] | null => null });
   const edgeScroll = useRef(createEdgeScroller(() => scroller.current, () => latest.current.follow(lastX.current), () => latest.current.range())).current;
   useEffect(() => () => edgeScroll.stop(), [edgeScroll]);
-  const fx = kind === 'video' ? (canHaveVideoFx(c) ? c.videoFx : undefined) : isMediaClip(c) ? c.soundFx : undefined;
+  const echo = kind === 'echo' && isMediaClip(c) ? c.echo : undefined;
+  const fx = kind === 'video' ? (canHaveVideoFx(c) ? c.videoFx : undefined) : (echo ?? (isMediaClip(c) ? c.soundFx : undefined));
   if (!fx) return null;
   const dur = c.duration;
   const span = fxSpan(fx, dur);
@@ -2158,17 +2160,21 @@ function InnerFx({ clip: c, kind, pps, inset, selected }: { clip: Clip; kind: Fx
       return;
     }
     if (!d || !v || (Math.abs(v[0] - d.a0) < 1e-6 && Math.abs(v[1] - d.b0) < 1e-6)) return;
-    const set = kind === 'video' ? { videoFx: { from: v[0], to: v[1] } } : { soundFx: { from: v[0], to: v[1] } };
-    run([{ op: 'updateClip', clipId: c.id, set }], kind === 'video' ? 'Trecho do efeito no clipe' : 'Trecho do efeito de som');
+    const at = { from: v[0], to: v[1] };
+    const set = kind === 'video' ? { videoFx: at } : kind === 'echo' ? { echo: at } : { soundFx: at };
+    run([{ op: 'updateClip', clipId: c.id, set }], kind === 'video' ? 'Trecho do efeito no clipe' : kind === 'echo' ? 'Trecho do eco' : 'Trecho do efeito de som');
   };
-  const name = kind === 'video' ? effectName(fx.preset) : soundFxName(fx.preset);
-  const icon = kind === 'video' ? Icon.fx : soundFxPreset(fx.preset)?.icon;
+  const preset = 'preset' in fx ? fx.preset : '';
+  const name = kind === 'video' ? effectName(preset) : kind === 'echo' ? 'Eco na frase' : soundFxName(preset);
+  const icon = kind === 'video' ? Icon.fx : kind === 'echo' ? '🗣️' : soundFxPreset(preset)?.icon;
   const whole = a < 1e-3 && b > dur - 1e-3;
   const where = whole ? 'no clipe inteiro' : `de ${fxSecs(a)} a ${fxSecs(b)} do clipe`;
   const title =
     kind === 'video'
       ? `Efeito ${name} só dentro deste clipe (${where}): o texto por cima fica sem efeito. Arraste o nome para mudar de lugar; com o clipe escolhido, arraste as pontas. Botão direito: trocar ou tirar.`
-      : `Efeito de som ${name} só neste som (${where}). Arraste o nome para mudar de lugar; com o clipe escolhido, arraste as pontas. Botão direito: trocar ou tirar.`;
+      : kind === 'echo'
+        ? `Só este trecho da fala se repete (${where}). Arraste o nome para mudar de lugar; com o clipe escolhido, arraste as pontas. Os números ficam em Propriedades.`
+        : `Efeito de som ${name} só neste som (${where}). Arraste o nome para mudar de lugar; com o clipe escolhido, arraste as pontas. Botão direito: trocar ou tirar.`;
   const width = Math.max(2, (b - a) * pps);
   // As alças das pontas têm a mesma área de pegar dos dois lados (FX_GRIP px, a barrinha à vista fica na beira de
   // fora). No meio do clipe ela passa um pouco para fora do trecho; na borda do clipe ela fica para dentro, depois da
@@ -2192,15 +2198,16 @@ function InnerFx({ clip: c, kind, pps, inset, selected }: { clip: Clip; kind: Fx
     />
   );
   return (
-    <div className={`fx-zone ${kind}${live ? ' live' : ''}${selected ? ' sel' : ''}`} style={{ left: a * pps - inset, width }} data-testid={`fx-zone-${kind}`}>
+    <div className={`fx-zone ${kind === 'echo' ? `sound echo${isMediaClip(c) && c.soundFx ? ' up' : ''}` : kind}${live ? ' live' : ''}${selected ? ' sel' : ''}`} style={{ left: a * pps - inset, width }} data-testid={`fx-zone-${kind}`}>
       {width - nameL - nameR >= 20 && (
-        <span className="fx-zone-name" style={{ right: nameR, maxWidth: `calc(100% - ${nameL + nameR}px)` }} title={title} onPointerDown={down('move')} onPointerMove={move} onPointerUp={up} data-testid={kind === 'sound' ? 'clip-soundfx-tag' : 'clip-videofx-tag'}>
+        <span className="fx-zone-name" style={{ right: nameR, maxWidth: `calc(100% - ${nameL + nameR}px)` }} title={title} onPointerDown={down('move')} onPointerMove={move} onPointerUp={up} data-testid={kind === 'sound' ? 'clip-soundfx-tag' : kind === 'echo' ? 'clip-echo-tag' : 'clip-videofx-tag'}>
           <i>{icon}</i>
           {width >= 70 && <span>{name}</span>}
         </span>
       )}
       {width >= 18 && grip('l')}
       {width >= 18 && grip('r')}
+      {echo && <i className="fx-echo-tail" style={{ width: echo.gap * echo.times * pps }} data-testid="echo-tail" />}
       {live && <span className="fx-zone-tip">{whole ? 'clipe inteiro' : `${fxSecs(a)} a ${fxSecs(b)}`}</span>}
     </div>
   );

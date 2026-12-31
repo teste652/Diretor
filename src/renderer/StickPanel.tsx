@@ -53,6 +53,8 @@ function layerBox(p: Project, c: Clip, t: number): { x0: number; y0: number; x1:
 
 /** Pedaço mínimo a seguir (px do projeto): menor que isso não tem desenho que chegue. */
 const MIN_AREA = 0.09;
+/** Borda mínima (fração do menor lado): num risco curto o giro não sai certo. */
+const MIN_EDGE = 0.05;
 
 /**
  * Segue o pedaço `area` do vídeo (ou o que está embaixo da camada) e, pronto, prende a camada nele: ela fica onde está
@@ -79,7 +81,23 @@ export function startStick(layerId: string, videoId: string, t: number, area?: {
     showToast('Marque um pedaço dentro do quadro.', true);
     return;
   }
-  const job = solving.start(p, v.id, at, [[b.x0, b.y0], [b.x1, b.y0], [b.x1, b.y1], [b.x0, b.y1]], 'surface', { start: c.start - 0.5, end: c.start + c.duration + 0.5 }); // prettier-ignore
+  follow(p, c, v, at, [[b.x0, b.y0], [b.x1, b.y0], [b.x1, b.y1], [b.x0, b.y1]]); // prettier-ignore
+}
+
+/** Prende a camada numa borda reta do vídeo, da ponta `a` à ponta `b` (px do projeto): anda e gira com ela. */
+export function startEdge(layerId: string, videoId: string, t: number, a: [number, number], b: [number, number]): void {
+  const p = session.view;
+  const c = findClip(p, layerId);
+  const v = findClip(p, videoId);
+  if (!c || v?.kind !== 'video') return;
+  if (Math.hypot(b[0] - a[0], b[1] - a[1]) < MIN_EDGE * Math.min(p.settings.width, p.settings.height)) return showToast('Arraste de uma ponta à outra da borda.', true);
+  follow(p, c, v, inside(v, inside(c, t, p.settings.fps), p.settings.fps), [a, b], 'edge');
+}
+
+/** Segue o que foi marcado no instante `at` e, pronto, prende a camada nele. */
+function follow(p: Project, c: Clip, v: VideoClip, at: number, area: [number, number][], model?: 'edge'): void {
+  const layerId = c.id;
+  const job = solving.start(p, v.id, at, area, 'surface', { start: c.start - 0.5, end: c.start + c.duration + 0.5 }, model);
   if ('error' in job) {
     showToast(job.error, true);
     return;
@@ -89,7 +107,7 @@ export function startStick(layerId: string, videoId: string, t: number, area?: {
     if (j.state !== 'done' || stickJobs.get(layerId) !== j.id) return;
     const now = findClip(session.view, layerId);
     // Já presa: troca o caminho e guarda os ajustes. Senão, os keyframes de posição de antes saem (o caminho faz o papel deles).
-    run([{ op: 'pin', clipId: layerId, solveId: j.id, time: at, ...(now && !(now as Layer3DClip).pin && hasPath(now) ? { clear: true } : {}) }], 'Prender no vídeo');
+    run([{ op: 'pin', clipId: layerId, solveId: j.id, time: at, ...(now && !(now as Layer3DClip).pin && hasPath(now) ? { clear: true } : {}) }], model ? 'Prender numa borda' : 'Prender no vídeo');
   });
 }
 
@@ -112,7 +130,10 @@ export function extendStick(layerId: string, step?: string): void {
   // A área inteira dentro do quadro: na beirada ela só anda para dentro.
   const cx = Math.min(p.settings.width - h, Math.max(h, spot[0]));
   const cy = Math.min(p.settings.height - h, Math.max(h, spot[1]));
-  const job = solving.start(p, gap.video.id, gap.at, [[cx - h, cy - h], [cx + h, cy - h], [cx + h, cy + h], [cx - h, cy + h]], 'surface', { start: gap.start, end: gap.end }); // prettier-ignore
+  // Presa numa borda: continua pela mesma borda, onde ela está na ponta do caminho.
+  const ends = pin.solve.edge?.map((q) => pinnedAt(p, { ...pin, at: q }, gap.video, gap.at));
+  const line = ends?.[0] && ends[1] ? ([ends[0], ends[1]] as [number, number][]) : null;
+  const job = solving.start(p, gap.video.id, gap.at, line ?? [[cx - h, cy - h], [cx + h, cy - h], [cx + h, cy + h], [cx - h, cy + h]], 'surface', { start: gap.start, end: gap.end }, line ? 'edge' : undefined); // prettier-ignore
   if ('error' in job) return showToast(job.error, true);
   stickJobs.set(layerId, job.id);
   void job.finished.then((j) => {
@@ -168,7 +189,8 @@ export function StickSection({ clip: c, time: t }: { clip: Clip; time: number })
   if (!v && !pin) return null;
   const id = stickJobs.get(c.id);
   const job = id ? solving.get(id) : undefined;
-  const picking = pick?.layerId === c.id;
+  const picking = pick?.layerId === c.id && !pick.edge;
+  const edging = pick?.layerId === c.id && !!pick.edge;
   // Presa só no quadro do vídeo: nada foi seguido, então não há o que suavizar nem corrigir.
   const framed = isFramePin(pin);
   const change = (o: Omit<Extract<Op, { op: 'pin' }>, 'op' | 'clipId'>, label: string) => run([{ op: 'pin', clipId: c.id, ...o }], label);
@@ -216,6 +238,14 @@ export function StickSection({ clip: c, time: t }: { clip: Clip; time: number })
               data-testid="stick-scene-pick"
             >
               {picking ? 'Clique na prévia… (Esc)' : 'Marcar o lugar'}
+            </button>
+            <button
+              className={`btn small ${edging ? 'on' : ''}`}
+              title="Para uma beirada reta (do celular, da mesa, da porta): arraste na prévia de uma ponta à outra dela. A camada anda e gira com a borda, sempre à mesma distância. Comece num quadro em que a borda aparece inteira"
+              onClick={() => scenePick.set(edging ? null : { layerId: c.id, videoId: v.id, edge: true })}
+              data-testid="stick-scene-edge"
+            >
+              {edging ? 'Risque a borda… (Esc)' : 'Prender numa borda'}
             </button>
             {!pin && (
               <button className="btn small" title="Acompanha só o zoom e a posição do vídeo, sem seguir nada dentro dele" onClick={() => run([{ op: 'pin', clipId: c.id, videoId: v.id, time: inside(c, t, p.settings.fps) }], 'Andar com o zoom do vídeo')} data-testid="stick-scene-frame">
@@ -324,6 +354,10 @@ export function ScenePickOverlay(props: { project: Project; time: number; k: num
     const a = toP(Math.min(b.x0, b.x1), Math.min(b.y0, b.y1));
     const z = toP(Math.max(b.x0, b.x1), Math.max(b.y0, b.y1));
     scenePick.set(null);
+    if (pick.edge) {
+      const [u, w] = [toP(b.x0, b.y0), toP(b.x1, b.y1)];
+      return startEdge(pick.layerId, pick.videoId, props.time, [u.x, u.y], [w.x, w.y]);
+    }
     if (pick.focus) return focusZoomAt(pick.videoId, [(a.x + z.x) / 2, (a.y + z.y) / 2], props.time);
     if (pick.erase) return eraseBoxAt(pick.videoId, pick.erase, props.time, a, z);
     startStick(pick.layerId, pick.videoId, props.time, { x0: a.x, y0: a.y, x1: z.x, y1: z.y });
@@ -349,7 +383,8 @@ export function ScenePickOverlay(props: { project: Project; time: number; k: num
       onPointerUp={finish}
     >
       <rect className="scene-pick-catcher" x={0} y={0} width={props.width} height={props.height} />
-      {box && (
+      {box && pick.edge && <line className="scene-pick-box" x1={box.x0} y1={box.y0} x2={box.x1} y2={box.y1} data-testid="scene-pick-line" />}
+      {box && !pick.edge && (
         <rect
           className="scene-pick-box"
           x={Math.min(box.x0, box.x1)}
@@ -361,7 +396,7 @@ export function ScenePickOverlay(props: { project: Project; time: number; k: num
       )}
       {!box && (
         <text x={props.width / 2} y={24} textAnchor="middle" className="scene-pick-tip">
-          {pick.focus ? 'Clique no lugar que o zoom deve mirar' : pick.erase ? 'Arraste em volta do que apagar' : 'Clique no lugar ou arraste em volta dele'}
+          {pick.edge ? 'Arraste de uma ponta à outra da borda' : pick.focus ? 'Clique no lugar que o zoom deve mirar' : pick.erase ? 'Arraste em volta do que apagar' : 'Clique no lugar ou arraste em volta dele'}
         </text>
       )}
     </svg>
