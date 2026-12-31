@@ -796,6 +796,8 @@ dialog:modal { top: var(--titlebar); }
 .ex-platforms button { height: 28px; font-size: 12.5px; }
 .ex-safe-note { margin: 0; font-size: 11px; text-align: center; }
 .ex-warn { display: flex; flex-direction: column; align-items: flex-start; gap: 8px; margin-top: 10px; padding: 10px 12px; border-radius: 10px; border: 1px solid rgba(255, 212, 138, 0.45); background: rgba(255, 212, 138, 0.08); color: var(--warn); font-size: 12.5px; }
+.thin-line { display: flex; flex-direction: column; align-items: flex-start; gap: 6px; margin: 4px 0 10px; }
+.thin-line .hint { margin: 0; }
 .ex-queue-head { display: flex; align-items: center; justify-content: space-between; gap: 8px; }
 .ex-queue-head .ex-h { margin-bottom: 10px; }
 .ex-queue { display: flex; flex-direction: column; gap: 8px; }

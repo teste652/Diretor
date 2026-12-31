@@ -44,6 +44,7 @@ import {
 import { findClip, PROJECT_FORMATS, PROJECT_FPS, type Project } from '../core/model';
 import { formatMenu } from './FormatPicker';
 import { type Covered, coveredTexts } from '../core/safeArea';
+import { thickenOps, thinLines } from '../core/thinLines';
 import { renderFrame } from '../core/render';
 import { colorize } from './colorPass';
 import { transition } from './transitionPass';
@@ -348,6 +349,7 @@ export function ExportPage() {
   const busy = q.busy();
   const tall = fmt.height > fmt.width;
   const net = PLATFORM_NAMES[prefs.platform];
+  const thinNet = prefs.platform === 'reels' ? 'Instagram' : net;
   const covered = useMemo(
     () => {
       const ctx = tall && !audioOnly ? document.createElement('canvas').getContext('2d') : null;
@@ -355,6 +357,7 @@ export function ExportPage() {
     },
     [project, fmt.width, fmt.height, prefs.platform, tall, audioOnly, place],
   );
+  const thin = useMemo(() => (tall && !audioOnly ? thinLines(project) : []), [project, tall, audioOnly]);
   const wav = audioOnly && prefs.audioFormat === 'wav';
   const fixable = covered.filter((w) => w.shiftPx !== null);
   // Um clique leva os textos da faixa de cima ou de baixo para logo fora dela (Ctrl+Z desfaz).
@@ -574,6 +577,14 @@ export function ExportPage() {
           <p className="hint ex-volume-note" data-testid="export-volume-note">
             {sound ? VOLUME_CHOICES[prefs.volume].note : content === 'video' ? 'Só o vídeo: o arquivo sai sem som.' : 'O projeto não tem som.'}
           </p>
+          {thin.length > 0 && (
+            <div className="ex-warn" title={thin.some((l) => l.moving) ? 'Zoom e movimento pioram o serrilhado. Engrossar ajuda; parada, a linha sai mais limpa ainda.' : 'A rede comprime o vídeo de novo, e linha fina se perde.'} data-testid="export-thin-lines">
+              {thin.some((l) => l.moving) ? `Linhas finas em movimento: devem serrilhar no ${thinNet}.` : `Linhas finas: podem serrilhar no ${thinNet}.`}
+              <button className="btn small ex-fix" onClick={() => run(thickenOps(thin), 'Engrossar as linhas') && showToast('Linhas engrossadas. Ctrl+Z desfaz.')} data-testid="export-thin-fix">
+                Engrossar
+              </button>
+            </div>
+          )}
           <div className="ex-estimate" data-testid="export-estimate" title={q.speed() ? undefined : 'Fica mais certo depois da primeira exportação.'}>
             Tempo estimado: <b>{fmtDuration(seconds)}</b> · Tamanho: <b>~{fmtSize(bytes)}</b>
           </div>

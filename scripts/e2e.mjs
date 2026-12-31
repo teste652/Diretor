@@ -16450,6 +16450,75 @@ await app.close();
   writeFileSync(join(out, 'resultado.json'), JSON.stringify(results, null, 2));
 }
 
+// ---------- Linhas finas em vídeo em pé: nascem com 3 px, também pela IA, e o aviso com o botão Engrossar ----------
+{
+  const pasta = join(out, 'linhas');
+  mkdirSync(pasta, { recursive: true });
+  const ponte = join(out, 'linhas-ponte.json');
+  const appL = await _electron.launch({
+    executablePath: installed ?? electronPath,
+    args: [...(installed ? [] : ['dist/main/main.cjs']), ...(process.platform === 'linux' ? ['--no-sandbox'] : []), '--disable-gpu', '--enable-unsafe-swiftshader'],
+    env: { ...appEnv, DIRETOR_BRIDGE_FILE: ponte, DIRETOR_USER_DATA: join(out, 'linhas-perfil'), DIRETOR_PROJECTS_DIR: join(pasta, 'projetos') },
+  });
+  const pageL = await appL.firstWindow();
+  await appL.evaluate(({ BrowserWindow }) => BrowserWindow.getAllWindows()[0].setContentSize(1536, 820));
+  await pageL.waitForFunction(() => !!window.__diretor);
+  await pageL.evaluate(() => window.__diretor.createNew({ width: 1080, height: 1920 }, 30));
+  const T = (id) => pageL.getByTestId(id);
+  const espessura = () => pageL.evaluate(() => window.__diretor.session.view.clips.find((c) => c.id === 'grade')?.shape.pattern.width);
+  const aviso = (id) => T(id).textContent({ timeout: 5000 }).catch(() => '');
+  // Pela ponte (o caminho da IA): o grid do João Cury, com 1,5 px e zoom lento.
+  const { port, token } = JSON.parse(readFileSync(ponte, 'utf8'));
+  const res = await fetch(`http://127.0.0.1:${port}/rpc`, {
+    method: 'POST',
+    headers: { 'content-type': 'application/json', authorization: `Bearer ${token}` },
+    body: JSON.stringify({
+      method: 'propose_edit',
+      params: {
+        requestId: 'linhas-1',
+        baseRevision: await pageL.evaluate(() => window.__diretor.session.project.revision),
+        title: 'Grid',
+        steps: [
+          {
+            label: 'Grid',
+            ops: [
+              { op: 'addClip', clip: { kind: 'shape', id: 'grade', start: 0, duration: 4, shape: { type: 'rect', width: 1080, height: 1920, color: '#0b1020', pattern: { type: 'grid', color: '#8fc0ff80', size: 90, width: 1.5 } } } },
+              { op: 'setKeyframe', clipId: 'grade', prop: 'scale', t: 0, v: 1 },
+              { op: 'setKeyframe', clipId: 'grade', prop: 'scale', t: 4, v: 1.2 },
+            ],
+          },
+        ],
+      },
+    }),
+  });
+  const pedido = (await res.json()).result;
+  check('linha fina: a que a IA cria em vídeo em pé nasce com 3 px, e a resposta conta', (await espessura()) === 3 && (pedido?.warnings ?? []).some((w) => /3 px/.test(w)), JSON.stringify({ e: await espessura(), pedido }));
+  // A pessoa afina à mão: vale, com o aviso mais forte (tem zoom), e o botão engrossa.
+  await pageL.evaluate(() => {
+    const s = window.__diretor.session;
+    s.dispatch([{ op: 'updateClip', clipId: 'grade', set: { shape: { pattern: { width: 1.5 } } } }]);
+    s.setSelection({ clipIds: ['grade'] });
+  });
+  const forte = await aviso('thin-line-warn');
+  await T('thin-line-warn').scrollIntoViewIfNeeded().catch(() => undefined);
+  await pageL.screenshot({ path: join(out, 'linhas-1-propriedades.png') });
+  await T('thin-line-fix').click();
+  await T('thin-line-warn').waitFor({ state: 'detached', timeout: 5000 }).catch(() => undefined);
+  check('linha fina nas Propriedades: o aviso é mais forte com zoom, e Engrossar resolve', /em movimento: deve serrilhar/.test(forte) && (await espessura()) === 3 && !(await T('thin-line-warn').count()), JSON.stringify({ forte, e: await espessura() }));
+  await pageL.keyboard.press('Control+z');
+  await pageL.evaluate(() => window.__diretor.exportQueue.setPrefs({ platform: 'reels' }));
+  await pageL.keyboard.press('Shift+Digit6');
+  const naTela = await aviso('export-thin-lines');
+  await pageL.screenshot({ path: join(out, 'linhas-2-exportar.png') });
+  const fina = await espessura();
+  await T('export-thin-fix').click();
+  await T('export-thin-lines').waitFor({ state: 'detached', timeout: 5000 }).catch(() => undefined);
+  check('linha fina na tela Exportar: avisa antes de exportar e Engrossar resolve', fina === 1.5 && /devem serrilhar no Instagram/.test(naTela) && (await espessura()) === 3 && !(await T('export-thin-lines').count()), JSON.stringify({ fina, naTela, e: await espessura() }));
+  await pageL.evaluate(() => window.__diretor.flushProjects());
+  await appL.close();
+  writeFileSync(join(out, 'resultado.json'), JSON.stringify(results, null, 2));
+}
+
 // ---------- Relatório do tutorial: Espelhar, o começo do contorno que se desenha e a perspectiva própria ----------
 {
   const appR = await _electron.launch({

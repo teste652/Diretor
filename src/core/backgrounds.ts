@@ -9,6 +9,7 @@
 import type { Op } from './operations';
 import { type PatternType, type Project, type ShapePattern, type ShapeSpec, newId, projectDuration } from './model';
 import { withAlpha } from './textFxRender';
+import { bornWidth } from './thinLines';
 
 type Ctx2D = CanvasRenderingContext2D | OffscreenCanvasRenderingContext2D;
 
@@ -143,6 +144,9 @@ export function backgroundOps(p: Project, s: AddBackgroundSpec): Op[] {
   const at = s.at ?? 0;
   const duration = s.duration ?? backgroundDuration(p, at);
   const shape: Partial<ShapeSpec> = { type: 'rect', width: W, height: H, radius: 0, ...def.shape(colors, u) };
+  // Em vídeo em pé, as linhas nascem na espessura que aguenta a compressão das redes.
+  const pt = shape.pattern;
+  if (pt) shape.pattern = { ...pt, width: bornWidth(p, pt.type, pt.width, pt.size) };
   return [{ op: 'addClip', clip: { kind: 'shape', id: s.id ?? newId('shp'), name: `Fundo: ${def.label}`, start: at, duration, shape, behind: true } }];
 }
 
