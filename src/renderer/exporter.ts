@@ -1,4 +1,4 @@
-import { type AudioFormat, exportDuration, frameCount, type LoudnessMeasure, loudnessToApply, rangeFrameCount, volumeTarget, type VolumeMode, volumeWarning } from '../core/export';
+import { type AudioFormat, exportDuration, frameCount, type LoudnessMeasure, loudnessToApply, rangeFrameCount, type VolumeMode, volumeWarning } from '../core/export';
 import { type ExportLook, nearLook } from '../core/exportRange';
 import { type ExportContent, fitTransform, type FramePlace } from '../core/exportSettings';
 import type { MediaItem, Project, VideoClip } from '../core/model';
@@ -58,7 +58,7 @@ export interface ExportOutput {
   videoBitrate: number;
   audioBitrate: number;
   quickSync: boolean;
-  /** Volume: como está, Confortável (−16 LUFS, sobe no máximo 10 dB), o das redes (−14 LUFS) ou Alto (−9 LUFS, com limitador). */
+  /** Volume: como está, Confortável (−12 LUFS, sobe no máximo 14 dB) ou Redes sociais (−9 LUFS). */
   volume: VolumeMode;
   /** Vídeo e áudio (padrão), só o vídeo (MP4 sem som) ou só o áudio (MP3 ou WAV). */
   content?: ExportContent;
@@ -219,16 +219,15 @@ export async function exportProject(
       if (badErases.length) return { ok: false, error: badErases.join('\n') };
     }
     const fps = out?.fps ?? project.settings.fps;
-    // Volume: mede o som antes (primeira passada) e a exportação aplica um ganho só (no Alto, com limitador).
+    // Volume: mede o som antes (primeira passada) e a exportação aplica um ganho só, com os picos segurados.
     // Só o vídeo sai sem som: nada a medir.
     const mode: VolumeMode = out && out.content !== 'video' ? out.volume : 'original';
-    const target = volumeTarget(mode);
     let loudness: LoudnessMeasure | null = null;
     let loudWarning: string | undefined;
-    if (target !== null) {
+    if (mode !== 'original') {
       progress?.({ frame: 0, total: 1, phase: 'measuring' });
       me.scanId = ++scanSeq;
-      const r = await orCancel(api.exportLoudness(me.scanId, project, fps, target, mode === 'alto'), abort);
+      const r = await orCancel(api.exportLoudness(me.scanId, project, fps, mode), abort);
       me.scanId = null;
       if (signal.cancelled || 'cancelled' in r) return cancelled;
       if ('error' in r) loudWarning = `${r.error} ${audioOnly ? 'O áudio' : 'O vídeo'} saiu com o volume original.`;
