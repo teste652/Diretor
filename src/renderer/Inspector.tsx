@@ -85,7 +85,7 @@ import { SPEED_SHAPES, speedShapeOps } from '../core/speedCurves';
 import { kfArea } from './KeyframeArea';
 import { pickSound, replaceSound, SoundLaneField } from './SoundLane';
 import { tipOnce } from './tips';
-import { ClipVolumeSlider } from './ClipVolume';
+import { ClipVolumeSlider, ManySounds } from './ClipVolume';
 import { KeyframeNav } from './KeyframeNav';
 import { cameraOf, EFFECT_PRESETS, effectName, effectPreset, effectTypeLabel, isEffectDate, isEffectTime } from '../core/effects';
 import { effectGallery } from './EffectGallery';
@@ -108,9 +108,15 @@ export function Inspector() {
   return (
     <div className="inspector" ref={root}>
       <MultiPanel />
+      <SoundsOnTop />
       <InspectorBody />
     </div>
   );
+}
+
+function SoundsOnTop() {
+  useSession();
+  return <ManySounds time={draftTime(usePlayback().time)} />;
 }
 
 function InspectorBody() {

@@ -26,7 +26,7 @@ import { useWaves } from './waves';
 import { LEAVE_CHOICES, MIN_CHOICES, breaths, useBreaths } from './breaths';
 import { type BreathItem, zigzagCut, zigzagTail } from '../core/audio/breathCuts';
 import { toSourceEven as toSource } from '../core/speed';
-import { clampVolume, fmtVolume } from '../core/audio/clipVolume';
+import { chosenSounds, clampVolume, fmtVolume } from '../core/audio/clipVolume';
 import { ClipVolumeSlider } from './ClipVolume';
 import { liveVolume, type LiveVolume, useAnyLiveVolume, useLiveVolume } from './liveVolume';
 import { cursorAnchoredScroll, usePinchZoom } from './pinchZoom';
@@ -377,17 +377,22 @@ function pieceOf(project: Project, selected: string[]): VideoClip | AudioClip | 
  */
 function PieceVolume({ project, selected }: { project: Project; selected: string[] }) {
   const pb = usePlayback();
-  const c = pieceOf(project, selected);
+  const many = chosenSounds(project, selected);
+  const c = many.length > 1 ? many[0] : pieceOf(project, selected);
   if (!c) return null;
   const pts = c.props.volume?.keyframes.length ?? 0;
   return (
     <div className="clip-volume-block" data-testid="piece-volume-block">
-      <h4 title="Só este pedaço. É o mesmo volume da linha amarela e do Volume em Propriedades (tela Editar).">Volume do pedaço</h4>
+      {many.length > 1 ? (
+        <h4 title="Todos sobem ou descem o mesmo tanto: a diferença entre eles fica como está. O número é o do primeiro.">Volume dos {many.length} sons escolhidos</h4>
+      ) : (
+        <h4 title="Só este pedaço. É o mesmo volume da linha amarela e do Volume em Propriedades (tela Editar).">Volume do pedaço</h4>
+      )}
       <p className="clip-volume-name" title={c.name}>
         {c.kind === 'video' ? 'Vídeo' : isVoiceAudio(project, c) ? 'Áudio' : isSoundClip(project, c) ? 'Som' : 'Música'}: {c.name}
         {pts > 0 ? ` · ${pts} ${pts === 1 ? 'ponto' : 'pontos'} (valor no tempo da agulha)` : ''}
       </p>
-      <ClipVolumeSlider clip={c} time={pb.time} testId="piece-volume" />
+      <ClipVolumeSlider clip={c} time={pb.time} testId="piece-volume" points={many.length < 2} />
       <p className="clip-volume-name" data-testid="piece-soundfx">
         Efeito de som: {fxSummary(c.soundFx)}
       </p>
@@ -508,7 +513,7 @@ function VoiceLane({ project, selected }: { project: Project; selected: string[]
       if (!peaks) continue;
       const a = Math.max(c.start, t0);
       const b = Math.min(c.start + c.duration, t1);
-      const vol = liveVol?.clipId === c.id ? liveVol.volume : undefined;
+      const vol = liveVol ? liveVolume.of(c.id)?.volume : undefined;
       out.push({ peaks, src0: toSource(c, a), src1: toSource(c, b), x: (a - t0) * pps, w: (b - a) * pps, gainAt: clipWaveGain(project, c, a, b, vol) });
     }
     return out;
@@ -554,6 +559,11 @@ function VoiceLane({ project, selected }: { project: Project; selected: string[]
             const inMusic = hasMusic && y > 28 + laneH + 5;
             const pool = inMusic ? project.clips.filter((c) => isMusicClip(project, c)) : voicePieces(project);
             const hit = pool.find((c) => t >= c.start && t < c.start + c.duration);
+            if (hit && (e.ctrlKey || e.metaKey || e.shiftKey)) {
+              // Como na linha do tempo: junta ou tira o pedaço da escolha.
+              session.setSelection({ clipIds: selected.includes(hit.id) ? selected.filter((x) => x !== hit.id) : [...selected, hit.id] });
+              return;
+            }
             session.setSelection({ clipIds: hit ? [hit.id] : [] });
             (e.currentTarget as HTMLElement).setPointerCapture(e.pointerId);
           }}
@@ -744,7 +754,7 @@ function MusicLane({ project, pps, t0, t1, left, width, top, height, selected, l
       if (!peaks) continue;
       const a = Math.max(c.start, t0);
       const e = Math.min(c.start + c.duration, t1);
-      const vol = liveVol?.clipId === c.id ? liveVol.volume : undefined;
+      const vol = liveVol ? liveVolume.of(c.id)?.volume : undefined;
       out.push({ peaks, src0: toSource(c, a), src1: toSource(c, e), x: (a - t0) * pps, w: (e - a) * pps, gainAt: clipWaveGain(project, c, a, e, vol) });
     }
     return out;

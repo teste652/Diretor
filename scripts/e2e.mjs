@@ -12990,6 +12990,70 @@ dropIfOk(pedacos, pedOk);
   }, keepBo);
 }
 
+// ---------- Volume de vários sons de uma vez ----------
+{
+  const keepVs = await ev(() => ({ project: window.__diretor.session.project, path: window.__diretor.session.filePath, dirty: window.__diretor.session.dirty, page: window.__diretor.pages.get() }));
+  const bipe = join(out, 'bipe.wav');
+  execFileSync(FFMPEG, ['-y', '-loglevel', 'error', '-f', 'lavfi', '-i', 'sine=660:d=1:r=48000', bipe]);
+  await ev(() => {
+    const s = window.__diretor.session;
+    s.dirty = false;
+    s.load({ ...s.project, clips: [] }, null);
+    window.__diretor.pages.set('editar');
+  });
+  const vsMedia = await ev(async (path) => {
+    await window.__diretor.importPaths([path], { timeline: 'never' });
+    return window.__diretor.session.project.media.find((m) => m.path.endsWith('bipe.wav'))?.id;
+  }, bipe);
+  await ev((mediaId) => {
+    const s = window.__diretor.session;
+    s.dispatch([
+      ...[0, 1, 2].map((i) => ({ op: 'addClip', clip: { kind: 'audio', track: 'sounds', id: `vs${i}`, mediaId, start: i * 1.2, duration: 1 } })),
+      { op: 'setProperty', clipId: 'vs1', prop: 'volume', value: -6 },
+    ]);
+    s.setSelection({ clipIds: [] });
+    window.__diretor.playback.seek(0);
+  }, vsMedia);
+  await settled();
+  const vsVol = () => ev(() => ['vs0', 'vs1', 'vs2'].map((id) => window.__diretor.session.project.clips.find((c) => c.id === id).props.volume?.value ?? 0));
+  const vsInk = () =>
+    ev(() => {
+      const cv = document.querySelector('[data-wave-clip="vs2"] canvas');
+      if (!cv) return -1;
+      const d = cv.getContext('2d').getImageData(0, 0, cv.width, cv.height).data;
+      let lit = 0;
+      for (let i = 3; i < d.length; i += 4) if (d[i] > 0) lit++;
+      return lit / (cv.width * cv.height);
+    });
+  // Clique no primeiro, Ctrl + clique no segundo e Shift + clique no terceiro, como na linha do tempo de verdade.
+  for (const [id, modifiers] of [['vs0', []], ['vs1', ['Control']], ['vs2', ['Shift']]]) await page.click(`.clip[data-clip="${id}"]`, { modifiers }).catch(() => undefined);
+  const vsBox = await page.waitForSelector('[data-testid=multi-sounds]', { timeout: 3000 }).then((e) => e.textContent()).catch(() => '');
+  await untilMs(async () => (await vsInk()) > 0.03, 5000);
+  const vsInk0 = await vsInk();
+  await page.locator('[data-testid=multi-volume-range]').fill('-20').catch(() => undefined);
+  await page.waitForTimeout(150);
+  const vsLive = [await vsInk(), await vsVol()];
+  await page.locator('[data-testid=multi-volume-range]').dispatchEvent('pointerup').catch(() => undefined);
+  await page.waitForTimeout(100);
+  const vsDown = await vsVol();
+  await ev(() => document.activeElement?.blur?.());
+  await page.keyboard.press('Control+z');
+  await page.waitForTimeout(100);
+  const vsUndo = await vsVol();
+  check(
+    'Volume de vários sons: com três escolhidos (clique, Ctrl e Shift), baixar um baixa os três o mesmo tanto, a onda dos outros encolhe já no arraste e um Ctrl+Z desfaz',
+    /3 sons escolhidos/.test(vsBox) && vsInk0 > 0.03 && vsLive[0] < vsInk0 * 0.6 && JSON.stringify([vsLive[1], vsDown, vsUndo]) === '[[0,-6,0],[-20,-26,-20],[0,-6,0]]',
+    JSON.stringify({ vsBox, vsInk0, vsLive, vsDown, vsUndo }),
+  );
+  await ev(({ project, path, dirty, page }) => {
+    window.__diretor.pages.set(page);
+    const s = window.__diretor.session;
+    s.dirty = false;
+    s.load(project, path);
+    s.dirty = dirty || !!path;
+  }, keepVs);
+}
+
 // ---------- Apagar do vídeo: achar os riscos que piscam, marcar um na prévia, ver como era e o MP4 sem eles ----------
 // Na abertura do vídeo do Bruno, duas linhas de luz atravessam a logo por 3 quadros cada. Isso foi tirado por fora, com
 // um programa: agora sai pela tela, com o pedaço refeito pelos quadros limpos de antes e depois.
