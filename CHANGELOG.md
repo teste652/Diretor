@@ -4,6 +4,8 @@ Este arquivo registra mudanças para quem usa o Diretor e para continuar o traba
 
 ## Ainda não publicado
 
+- **Exportação com Quick Sync sem quadros antigos no meio do vídeo.** Em 720×1280 e outros tamanhos com largura e altura múltiplas de 16 (4K também), parte dos quadros podia sair repetida de um momento anterior. Quem exportou nesses tamanhos com o Quick Sync ligado deve exportar de novo.
+  - A prévia preparada de projetos em 4:3, 1:1 e 4:5 tinha o mesmo defeito: esses trechos são preparados de novo sozinhos.
 - **Curto em 4:3: vídeo no tamanho do Reels (9:16) com o quadro 4:3 dentro.** Está no **Novo projeto** e no botão do formato ao lado do nome (era o cartão **Clássico**, que saía em 1440×1080).
   - A edição é no quadro 4:3, e o vídeo sai em 1080×1920, com o resto da tela preto. Na tela **Exportar**, **Lugar do 4:3** deixa o quadro **Em cima** (o padrão) ou **No meio**, e o celular ao lado mostra como fica.
   - Para o arquivo 4:3 puro (1440×1080), escolha **Personalizado** na tela Exportar.

@@ -2,7 +2,7 @@ import { describe, expect, it } from 'vitest';
 import { exportAudioFrames, buildFfmpegArgs } from '../src/core/export';
 import { createProject } from '../src/core/model';
 import { type Op, applyOps } from '../src/core/operations';
-import { calmFor, HEAVY_COST, heavyRanges, nextPart, pieceAt, pieces, quickFps, quickKey, rangeBars, rangeKey, readyRangeAt, renderSize, costOf } from '../src/core/renderCache';
+import { calmFor, HEAVY_COST, heavyRanges, nextPart, pieceAt, pieces, quickFps, quickKey, rangeBars, rangeKey, rangeSignature, readyRangeAt, renderSize, costOf } from '../src/core/renderCache';
 import { base, run, videos } from './fixtures';
 
 const fullHd = () => ({ width: 1920, height: 1080 });
@@ -106,6 +106,12 @@ describe('cache de render: chave do trecho', () => {
     const p = base();
     const q = applyOps(p, [{ op: 'setCanvas', width: 1080, height: 1920 }]).project;
     expect(rangeKey(q, 0, 3)).not.toBe(rangeKey(p, 0, 3));
+  });
+
+  it('só os tamanhos em que o Quick Sync misturava quadros antigos são preparados de novo', () => {
+    const head = (width: number, height: number) => rangeSignature(applyOps(base(), [{ op: 'setCanvas', width, height }]).project, 0, 3);
+    for (const [w, h] of [[1440, 1080], [1080, 1080], [1080, 1350]]) expect(head(w, h)).toContain('"qs":1');
+    for (const [w, h] of [[1920, 1080], [1080, 1920], [3840, 2160]]) expect(head(w, h)).not.toContain('"qs"');
   });
 
   it('trecho pronto que contém o instante', () => {
