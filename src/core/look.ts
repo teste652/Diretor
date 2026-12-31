@@ -58,6 +58,7 @@ export function lookHint(prop: string): string {
   if (prop.startsWith('glass')) return '{"shape":{"glass":{}}}';
   if (prop.startsWith('wave')) return 'uma Onda em círculo: addClip kind "shape" com "wave":{"out":<id>,"in":<id>}';
   if (prop.startsWith('neon')) return '{"style":{"neon":{}}}';
+  if (prop === 'accentColor') return '{"style":{"accent":"#ffd400"}}';
   if (prop === 'textStroke') return '{"style":{"stroke":"#000000"}}';
   if (prop === 'lineBend') return '{"shape":{"points":[[-200,0],[200,0]]}} (uma linha de 2 pontos)';
   if (prop === 'shapeAngle' || prop === 'shapeColor2') return '{"shape":{"color2":"#rrggbb"}}';

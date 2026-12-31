@@ -10,7 +10,10 @@
 // Puro (sem DOM): a prévia, a exportação, o compositor da placa de vídeo, o cache
 // de render e o plano de som leem as mesmas emendas daqui.
 
-import { byLevel, levelPath } from './stack';
+import { clipsEpoch } from './epoch';
+import { rootProject } from './attach';
+import { originalId } from './layerExtras';
+import { byLevel, gatheredPlaces, hasTogether, levelPath } from './stack';
 import { type Clip, type EffectClip, isOffImageTrack, type Project, type VideoClip, type VisualClip } from './model';
 import { FRAME_SLACK, SAME_T } from './time';
 import { shownSource, sourceEnd, speedOf, toSource } from './speed';
@@ -302,7 +305,45 @@ function drawOrder(clips: readonly Clip[]): readonly Clip[] {
 }
 
 export function layersAt(p: Project, t: number, isActive: (c: Clip, t: number) => boolean): Layer[] {
-  const spans = transitionSpans(p);
+  const out = trackLayers(p, t, isActive, transitionSpans(p));
+  const places = drawPlaces(p);
+  if (!places) return out;
+  // Uma camada que não está na conta (não deve acontecer) fica logo depois da anterior.
+  let last: number[] = [-1];
+  return out
+    .map((layer) => {
+      const id = layer.kind === 'transition' ? layer.span.a.id : layer.clip.id;
+      last = places.get(id) ?? places.get(originalId(id)) ?? last;
+      return { layer, at: last };
+    })
+    .sort((a, b) => comparePlaces(a.at, b.at))
+    .map((x) => x.layer);
+}
+
+export const comparePlaces = (a: number[], b: number[]): number => {
+  for (let i = 0; i < Math.min(a.length, b.length); i++) if (a[i] !== b[i]) return a[i] - b[i];
+  return a.length - b.length;
+};
+
+const placesCache = new WeakMap<readonly Clip[], { epoch: number; n: number; tracks: string; places: Map<string, number[]> | null }>();
+/** O lugar de cada camada na ordem de desenho, com os grupos `together` seguidos (null: nenhum grupo assim). */
+export function drawPlaces(p: Project): Map<string, number[]> | null {
+  const root = rootProject(p);
+  const tracks = root.tracks.map((x) => x.id).join('|');
+  const had = placesCache.get(root.clips);
+  if (had && had.epoch === clipsEpoch() && had.n === root.clips.length && had.tracks === tracks) return had.places;
+  let places: Map<string, number[]> | null = null;
+  if (hasTogether(root.clips)) {
+    const all = { ...root, tracks: root.tracks.map((x) => ({ ...x, hidden: false })) };
+    const list = (levels: boolean) => trackLayers(all, 0, () => true, [], levels).flatMap((l) => (l.kind === 'transition' ? [] : [l.clip]));
+    places = gatheredPlaces(root.clips, list(true), list(false));
+  }
+  placesCache.set(root.clips, { epoch: clipsEpoch(), n: root.clips.length, tracks, places });
+  return places;
+}
+
+/** A ordem das faixas (e dos níveis), sem juntar os grupos. */
+function trackLayers(p: Project, t: number, isActive: (c: Clip, t: number) => boolean, spans: TransitionSpan[], levels = true): Layer[] {
   const ordered = drawOrder(p.clips);
   const out: Layer[] = [];
   const added = new Set<TransitionSpan>();
@@ -320,7 +361,7 @@ export function layersAt(p: Project, t: number, isActive: (c: Clip, t: number) =
     front = null;
   };
   // Quem tem nível na frente (src/core/stack.ts) entra depois de todas as faixas, menos as legendas e os efeitos.
-  const pathOf = levelPath(p);
+  const pathOf = levels ? levelPath(p) : () => undefined;
   const raised: { path: number[]; layer: Layer }[] = [];
   let raisedDone = false;
   const raise = () => {

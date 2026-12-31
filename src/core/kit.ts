@@ -149,7 +149,7 @@ export const PIECES: PieceDef[] = [
       { key: 'menor', name: 'Bolinha amarela', x: -390, y: -258, shape: { type: 'ellipse', width: 22, height: 22, color: '#f59e0b' } },
       { key: 'maior', name: 'Bolinha verde', x: -354, y: -258, shape: { type: 'ellipse', width: 22, height: 22, color: '#22c55e' } },
       { key: 'endereco', name: 'Endereço: fundo', x: 30, y: -258, shape: { type: 'rect', width: 620, height: 50, radius: 25, color: '#ffffff' } },
-      { key: 'texto', name: 'Endereço', x: 30, y: -258, text: g.text, size: 26, style: { color: SOFT, fontWeight: 500 } },
+      { key: 'texto', name: 'Endereço', x: 30, y: -258, text: g.text, size: 26, style: { color: SOFT, fontWeight: 600 } },
     ],
   },
   {
@@ -201,7 +201,7 @@ export const PIECES: PieceDef[] = [
       { key: 'icone', name: 'Ícone', x: -298, shape: { type: 'rect', width: 104, height: 104, radius: 26, color: g.color } },
       { key: 'sino', name: 'Sino', x: -298, shape: { type: 'path', d: 'M12 2 C8 2 6 5 6 9 C6 14 3.5 15.5 3.5 17 L20.5 17 C20.5 15.5 18 14 18 9 C18 5 16 2 12 2 Z M9.6 19 A2.5 2.5 0 0 0 14.4 19 Z', width: 48, height: 55, color: '#ffffff' } },
       { key: 'texto', name: 'Título', x: -220, y: -26, text: g.text, size: 40, left: true, style: { color: INK, fontWeight: 700 } },
-      ...(g.text2 ? [{ key: 'texto2', name: 'Mensagem', x: -220, y: 28, text: g.text2, size: 32, left: true, style: { color: SOFT, fontWeight: 500 } }] : []),
+      ...(g.text2 ? [{ key: 'texto2', name: 'Mensagem', x: -220, y: 28, text: g.text2, size: 32, left: true, style: { color: SOFT, fontWeight: 600 } }] : []),
     ],
   },
   {
@@ -213,7 +213,7 @@ export const PIECES: PieceDef[] = [
     parts: (g) => [
       { key: 'fundo', name: 'Fundo', shape: { type: 'rect', width: 820, height: 120, radius: 60, color: g.color }, shadow: card },
       { key: 'lupa', name: 'Lupa', x: -346, shape: { type: 'path', d: LENS, width: 46, height: 46, stroke: SOFT, strokeWidth: 7, hollow: true } },
-      { key: 'texto', name: 'Texto digitado', x: -296, text: g.text, size: 42, left: true, style: { color: INK, fontWeight: 500 }, extra: { textFx: { in: { effect: 'typewriter' } } } },
+      { key: 'texto', name: 'Texto digitado', x: -296, text: g.text, size: 42, left: true, style: { color: INK, fontWeight: 600 }, extra: { textFx: { in: { effect: 'typewriter' } } } },
     ],
   },
   {
@@ -259,7 +259,7 @@ export const PIECES: PieceDef[] = [
       { key: 'fundo', name: 'Fundo', shape: { type: 'rect', width: 620, height: 380, radius: 40, color: '#ffffff' }, shadow: card },
       { key: 'topo', name: 'Topo colorido', y: -84, shape: { type: 'path', d: 'M0 212 L0 40 A40 40 0 0 1 40 0 L580 0 A40 40 0 0 1 620 40 L620 212 Z', width: 620, height: 212, color: g.color } },
       { key: 'texto', name: 'Título', x: -270, y: 70, text: g.text, size: 44, left: true, style: { color: INK, fontWeight: 700 } },
-      ...(g.text2 ? [{ key: 'texto2', name: 'Frase', x: -270, y: 128, text: g.text2, size: 32, left: true, style: { color: SOFT, fontWeight: 500 } }] : []),
+      ...(g.text2 ? [{ key: 'texto2', name: 'Frase', x: -270, y: 128, text: g.text2, size: 32, left: true, style: { color: SOFT, fontWeight: 600 } }] : []),
     ],
   },
 
@@ -289,7 +289,7 @@ export const PIECES: PieceDef[] = [
       // A luz passeia pela borda enquanto o texto é digitado.
       { key: 'fundo', name: 'Vidro', shape: glassy('fosco', { type: 'rect', width: 860, height: 128, radius: 64 }, g.color), keys: { glassLight: [[0, -75, 'easeInOut'], [2.5, 75]] } },
       { key: 'lupa', name: 'Lupa', x: -362, shape: { type: 'path', d: LENS, width: 48, height: 48, stroke: '#ffffff', strokeWidth: 6, hollow: true } },
-      { key: 'texto', name: 'Texto digitado', x: -308, text: g.text, size: 46, left: true, style: { fontWeight: 500 }, extra: { textFx: { in: { effect: 'typewriter' } } } },
+      { key: 'texto', name: 'Texto digitado', x: -308, text: g.text, size: 46, left: true, style: { fontWeight: 600 }, extra: { textFx: { in: { effect: 'typewriter' } } } },
     ],
   },
   {
@@ -304,7 +304,7 @@ export const PIECES: PieceDef[] = [
       { key: 'disco', name: 'Bolinha', x: -208, shape: { type: 'ellipse', width: 92, height: 92, color: '#ffffff' } },
       { key: 'nota', name: 'Nota', x: -210, shape: { type: 'path', d: 'M9 17.5 A3 2.6 0 1 1 7.4 15.2 L7.4 4 L19 2 L19 15 A3 2.6 0 1 1 17.4 12.8 L17.4 6.4 L9 7.9 Z', width: 46, height: 52, color: INK } },
       { key: 'texto', name: 'Música', x: -140, y: g.text2 ? -24 : 0, text: g.text, size: 42, left: true, style: { fontWeight: 700 } },
-      ...(g.text2 ? [{ key: 'texto2', name: 'Artista', x: -140, y: 28, text: g.text2, size: 32, left: true, style: { color: '#ffffffb3', fontWeight: 500 } }] : []),
+      ...(g.text2 ? [{ key: 'texto2', name: 'Artista', x: -140, y: 28, text: g.text2, size: 32, left: true, style: { color: '#ffffffb3', fontWeight: 600 } }] : []),
     ],
   },
 ];

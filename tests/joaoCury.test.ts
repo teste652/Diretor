@@ -125,9 +125,12 @@ describe('Ordem no 3D', () => {
   });
 
   it('com uma camada plana no meio, a segunda cena sabe o que a primeira esconde', () => {
-    expect(scenes(phone(false, true))).toEqual([{ ids: ['corpo'], hide: undefined }, { ids: ['txt'], hide: ['corpo'] }]);
+    // Grupo novo fica junto na ordem e a plana sai do meio; a ordem de antes é a do grupo solto.
+    expect(scenes(phone(false, true))).toEqual([{ ids: ['corpo', 'txt'], hide: undefined }]);
+    const loose = run(phone(false, true), [{ op: 'setGroupLook', clipId: 'g', together: false } as Op]);
+    expect(scenes(loose)).toEqual([{ ids: ['corpo'], hide: undefined }, { ids: ['txt'], hide: ['corpo'] }]);
     // Meio transparente, o corpo não esconde nada.
-    expect(scenes(run(phone(false, true), [{ op: 'setProperty', clipId: 'corpo', prop: 'opacity', value: 0.5 }]))[1].hide).toBeUndefined();
+    expect(scenes(run(loose, [{ op: 'setProperty', clipId: 'corpo', prop: 'opacity', value: 0.5 }]))[1].hide).toBeUndefined();
   });
 
   it('sem sombra e sem plana no meio, uma cena só, como antes', () => {

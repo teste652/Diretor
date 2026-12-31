@@ -13,7 +13,7 @@ import { DUCK_ATTACK, DUCK_HOLD, DUCK_RELEASE, voiceClips } from './audio/plan';
 
 /** A suavização na chave: a curva própria entra com os números (as outras ficam como eram, sem invalidar o cache). */
 const easeKey = (kf: Keyframe): string => (kf.ease === 'custom' && kf.curve ? `custom:${kf.curve.map(r6).join(',')}` : kf.ease) + (kf.even ? '+even' : '');
-import { type TransitionSpan, transitionSpans, visualExtent } from './transitions';
+import { comparePlaces, drawPlaces, type TransitionSpan, transitionSpans, visualExtent } from './transitions';
 import { shapeMoves } from './backgrounds';
 import { needsBackdrop } from './textFx';
 import { hasMorphs, morphStart } from './morph';
@@ -473,7 +473,10 @@ export function rangeSignature(p: Project, a: number, b: number): string {
     ];
   }
   const { width, height, fps } = p.settings;
-  const head = JSON.stringify({ v: RENDER_CACHE_VERSION, w: width, h: height, fps: r6(fps), len: r6(b - a), hv: hiddenVideo, ...(staleFrameSize(width, height) ? { qs: 1 } : {}) });
+  // Os grupos de camadas seguidas mudam a ordem de desenho: a chave leva a ordem do que aparece no trecho.
+  const places = drawPlaces(p);
+  const tg = places && shown.some((c) => (places.get(c.id)?.length ?? 1) > 1) ? shown.map((_, i) => i).sort((x, y) => comparePlaces(places.get(shown[x].id) ?? [], places.get(shown[y].id) ?? []) || x - y) : null;
+  const head = JSON.stringify({ v: RENDER_CACHE_VERSION, w: width, h: height, fps: r6(fps), len: r6(b - a), hv: hiddenVideo, ...(staleFrameSize(width, height) ? { qs: 1 } : {}), ...(tg ? { tg } : {}) });
   return `${head.slice(0, -1)},"clips":[${clips.join(',')}]${dk ? `,"dk":${JSON.stringify(dk)}` : ''}}`;
 }
 

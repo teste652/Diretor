@@ -364,6 +364,7 @@ export const PROPS: PropDef[] = [
   look('letterSpacing', 'Espaço entre letras', ['title'], 'style.letterSpacing', { min: -50, max: 200, step: 0.5 }),
   look('wordSpacing', 'Espaço entre palavras', ['title'], 'style.wordSpacing', { min: -100, max: 500, step: 0.5 }),
   lookColor('textColor', 'Cor do texto', ['title'], 'style.color'),
+  lookColor('accentColor', 'Cor de destaque', ['title'], 'style.accent'),
   look('textStroke', 'Contorno do texto', ['title'], 'style.strokeWidth', { max: 40, step: 0.5 }),
   look('neonPower', 'Força do neon', ['title'], 'style.neon.power', { unit: '%', max: 200, default: 100 }),
   look('neonSize', 'Alcance do neon', ['title'], 'style.neon.size', { unit: '%', min: 25, max: 300, default: 100 }),

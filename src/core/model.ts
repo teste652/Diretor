@@ -27,7 +27,7 @@ import { type EraseItem, normalizeErase } from './erase';
 import { type CutoutTune, normalizeTune } from './cutoutTune';
 import { canHavePerson, type ClipMask, type ClipMatte, dropBrokenShapes, isMaskKind, isPersonMatte, matteSources, normalizeMask, normalizeMatte, personEdgeToFinalPx } from './mask';
 import { type ColorKey, normalizeColorKey } from './colorKey';
-import { canonicalFamily, DEFAULT_FONT } from './fonts';
+import { canonicalFamily, DEFAULT_FONT, weightBefore500 } from './fonts';
 import { type NeonStyle, normalizeNeon } from './neon';
 import { normalizeSpeed, syncSpeed } from './speed';
 import { closeSavedSeams } from './videoSeams';
@@ -706,6 +706,12 @@ export interface GroupSpec {
    */
   clipBy?: string;
   /**
+   * As camadas do grupo ficam seguidas na ordem de desenho, a partir do lugar da que está mais embaixo: o texto de um
+   * cartão não passa por cima do cartão da frente (src/core/stack.ts, `gather`). Os grupos novos (Ctrl+G) nascem assim;
+   * sem ele (os de antes), cada camada fica na ordem da faixa dela.
+   */
+  together?: true;
+  /**
    * Projeto de antes do grupo valer como uma peça só: máscara, molde, sombra, desfoque, mistura, efeito e luz que
    * estavam guardados no grupo e nunca apareceram. Ficam aqui, desligados, para o vídeo abrir igual; o painel do grupo
    * oferece ligar.
@@ -738,7 +744,7 @@ export const GROUP_LOOK_LABEL: Record<GroupLookKey, string> = { mask: 'máscara'
 function normalizeGroup(raw: any): GroupSpec {
   const unused: Record<string, unknown> = {};
   if (raw.unused && typeof raw.unused === 'object') for (const k of GROUP_LOOK_KEYS) if (raw.unused[k] !== undefined && raw.unused[k] !== null) unused[k] = raw.unused[k];
-  return { x: num(raw.x, 0), y: num(raw.y, 0), ...(typeof raw.clipBy === 'string' && raw.clipBy ? { clipBy: raw.clipBy } : {}), ...(Object.keys(unused).length ? { unused } : {}), ...(raw.map && readMapInfo(raw.map) ? { map: readMapInfo(raw.map)! } : {}), ...(raw.chat && readChatInfo(raw.chat) ? { chat: readChatInfo(raw.chat)! } : {}), ...(readGroupSound(raw.sound) ? { sound: readGroupSound(raw.sound)! } : {}) };
+  return { x: num(raw.x, 0), y: num(raw.y, 0), ...(typeof raw.clipBy === 'string' && raw.clipBy ? { clipBy: raw.clipBy } : {}), ...(raw.together === true ? { together: true as const } : {}), ...(Object.keys(unused).length ? { unused } : {}), ...(raw.map && readMapInfo(raw.map) ? { map: readMapInfo(raw.map)! } : {}), ...(raw.chat && readChatInfo(raw.chat) ? { chat: readChatInfo(raw.chat)! } : {}), ...(readGroupSound(raw.sound) ? { sound: readGroupSound(raw.sound)! } : {}) };
 }
 
 /**
@@ -942,6 +948,11 @@ export interface Project {
    * vídeo continuar igual.
    */
   groupPiece?: true;
+  /**
+   * As fontes Inter, Montserrat e Poppins já com o peso 500. Sem ele (projeto de antes), um 500 guardado aparecia no peso
+   * mais perto que existia: ao abrir, ele passa a dizer esse peso, e o texto continua igual.
+   */
+  weight500?: true;
   media: MediaItem[];
   /** Ordem de desenho: do fundo (índice 0) para a frente. */
   tracks: Track[];
@@ -1041,6 +1052,7 @@ export function createProject(name = 'Sem título', format?: { width: number; he
     ...(fps ? { fpsChosen: true } : {}),
     edgePx: 'final',
     groupPiece: true,
+    weight500: true,
     media: [],
     tracks: [
       { id: 'trk_video', kind: 'video', name: 'Vídeo', hidden: false, locked: false, gainDb: 0, muted: false },
@@ -1326,6 +1338,7 @@ export function parseProject(json: unknown): Project {
     ...(p.fpsChosen === true && (settings.fps === 30 || settings.fps === 60) ? { fpsChosen: true } : {}),
     edgePx: 'final',
     groupPiece: true,
+    weight500: true,
     media,
     tracks,
     clips,
@@ -1359,9 +1372,20 @@ export function parseProject(json: unknown): Project {
   for (const c of project.clips) if (c.kind === 'video' && c.props.speed) syncSpeed(c, project.media.find((m) => m.id === c.mediaId)?.duration);
   if (p.edgePx !== 'final') for (const c of project.clips) personEdgeToFinalPx(c);
   if (p.groupPiece !== true) stashGroupLook(project);
+  if (p.weight500 !== true) keepOldWeights(project);
   return project;
 }
 
+
+/** Projeto de antes do peso 500: cada texto guarda o peso que ele de fato mostrava. */
+function keepOldWeights(p: Project): void {
+  for (const c of p.clips) {
+    if (c.kind !== 'title' && c.kind !== 'caption') continue;
+    c.style.fontWeight = weightBefore500(c.style.fontFamily, c.style.fontWeight);
+    if (c.kind === 'title') for (const w of c.words ?? []) if (w.weight !== undefined) w.weight = weightBefore500(c.style.fontFamily, w.weight);
+  }
+  for (const l of p.cover?.layers ?? []) if (l.kind === 'text') l.weight = weightBefore500(l.font, l.weight);
+}
 
 /** As etapas da IA gravadas no projeto: só as que ainda têm algum clipe do projeto. */
 function normalizeAiSteps(raw: unknown, clipIds: Set<string>): AiStepRecord[] {

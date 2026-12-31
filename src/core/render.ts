@@ -55,7 +55,7 @@ import { drawTextFx, type TextPart } from './textFxRender';
 import { letterCount } from './typing';
 import { paintKeyboard } from './keyboard';
 import { hiddenByMorph, morphFrame, morphTravel } from './morphRender';
-import { textWords, type WordStyle } from './words';
+import { colorRuns, textWords, type WordStyle } from './words';
 import { drawNeon, type NeonPass, neonReach } from './neon';
 import { paintLights, paintPattern, type Reaction } from './backgrounds';
 import { drawCameraOsd, type EffectFrame, type EffectLook, effectLook, shineOf } from './effects';
@@ -3165,10 +3165,13 @@ export function drawText(ctx: Ctx2D, c: TitleClip | CaptionClip, L: TextLayout, 
     } else if (s.shadow) shadow();
     lit(() => {
       for (const w of words) {
-        const color = own.get(w.index)?.color ?? (em.has(w.index) && w.index !== L.active ? accent : s.color);
+        const common = em.has(w.index) && w.index !== L.active ? accent : s.color;
         inWord(ctx, s, L.words, w.index, () => {
-          ctx.fillStyle = color;
-          ctx.fillText(w.text, w.x, lineY(w.line));
+          // Letras com cor própria: cada pedaço encosta onde a palavra inteira o põe (com o aperto entre as letras).
+          for (const r of colorRuns(w.text, own.get(w.index))) {
+            ctx.fillStyle = r.color ?? common;
+            ctx.fillText(r.text, r.before ? w.x + ctx.measureText(r.before + r.text).width - ctx.measureText(r.text).width : w.x, lineY(w.line));
+          }
         });
       }
     });

@@ -6,7 +6,7 @@
 import type { CaptionClip, TextStyle, TitleClip } from './model';
 import { inWord, setTextFont, textOutlines, type TextLayout } from './render';
 import type { GlyphFx, TextFxFrame } from './textFx';
-import type { WordStyle } from './words';
+import { letterColor, type WordStyle } from './words';
 import { HOLO_COLORS, type VideoFill } from './textFx';
 import { graphemes } from './typing';
 import { forgetOnCanvasLoss } from './lostCanvases';
@@ -40,6 +40,8 @@ interface Glyph {
   /** Posição entre as letras visíveis e a palavra (−1 nos espaços). */
   i: number;
   word: number;
+  /** Posição dentro da palavra. */
+  at?: number;
   /** Escrita errada, por cima da linha (Errar e corrigir). */
   typo?: boolean;
 }
@@ -105,14 +107,15 @@ export function layoutGlyphs(ctx: Ctx2D, lines: string[], style: TextStyle, tw: 
     const lw = pre[pre.length - 1];
     const x0 = align === 'left' ? -tw / 2 : align === 'right' ? tw / 2 - lw : -lw / 2;
     let prevSpace = true;
+    let at = 0;
     chars.forEach((ch, j) => {
       const space = /\s/.test(ch);
-      if (!space && prevSpace) word++;
+      if (!space && prevSpace) word++, (at = 0);
       prevSpace = space;
       // A letra encosta na direita do espaço dela: o aperto entre duas letras (o "kerning") puxa a segunda para
       // perto da primeira, e a letra desenhada sozinha tem de cair onde a linha inteira a põe.
       const own = space ? pre[j + 1] - pre[j] : heavy ? inWord(ctx, style, words, word, () => prefixWidths(ctx, [ch])[1]) : prefixWidths(ctx, [ch])[1];
-      out.push({ ch, line: li, x: x0 + pre[j + 1] - own, w: own, space, i: space ? -1 : vi++, word: space ? -1 : word });
+      out.push({ ch, line: li, x: x0 + pre[j + 1] - own, w: own, space, i: space ? -1 : vi++, word: space ? -1 : word, at: space ? -1 : at++ });
     });
   });
   return out;
@@ -338,7 +341,7 @@ function paintTextFx(ctx: Ctx2D, c: TitleClip | CaptionClip, L: TextLayout, k: n
     }
   }
   const own = new Map((L.words ?? []).map((w) => [w.i, w]));
-  const colorOf = (g: Glyph, t: GlyphFx): Paint => t.color ?? own.get(g.word)?.color ?? lookFill ?? (em.has(g.word) && g.word !== L.active ? accent : s.color);
+  const colorOf = (g: Glyph, t: GlyphFx): Paint => t.color ?? letterColor(own.get(g.word), g.at ?? -1) ?? lookFill ?? (em.has(g.word) && g.word !== L.active ? accent : s.color);
 
   /** Cada letra no lugar do instante, em `g` (o próprio contexto ou um canvas à parte), com `paint` ou a cor dela. */
   const weighted = !!L.words?.some((w) => w.weight);

@@ -20,9 +20,9 @@ export interface FontDef {
 }
 
 export const FONTS: FontDef[] = [
-  { family: 'Inter', weights: [400, 600, 700, 800, 900], kind: 'sans' },
-  { family: 'Montserrat', weights: [400, 600, 700, 800, 900], kind: 'sans' },
-  { family: 'Poppins', weights: [400, 600, 700, 800], kind: 'sans' },
+  { family: 'Inter', weights: [400, 500, 600, 700, 800, 900], kind: 'sans' },
+  { family: 'Montserrat', weights: [400, 500, 600, 700, 800, 900], kind: 'sans' },
+  { family: 'Poppins', weights: [400, 500, 600, 700, 800], kind: 'sans' },
   { family: 'Bebas Neue', weights: [400], kind: 'display' },
   { family: 'Anton', weights: [400], kind: 'display' },
   { family: 'Oswald', weights: [400, 600, 700], kind: 'display' },
@@ -77,6 +77,14 @@ export function fontWeight(family: string, weight: number): number {
   let best = d.weights[0];
   for (const w of d.weights) if (Math.abs(w - weight) < Math.abs(best - weight) || (Math.abs(w - weight) === Math.abs(best - weight) && w > best)) best = w;
   return best;
+}
+
+/** As fontes que ganharam o peso 500 em 31/dez/2026. */
+const GOT_500 = new Set(['Inter', 'Montserrat', 'Poppins']);
+/** O peso que o texto mostrava antes de a fonte ter o 500 (os outros pesos, e as outras fontes, ficam como estão). */
+export function weightBefore500(family: string, weight: number): number {
+  if (weight <= 400 || weight >= 600 || !GOT_500.has(fontDef(family)?.family ?? '')) return weight;
+  return weight < 500 ? 400 : 600;
 }
 
 /** A lista de fontes do CSS: a embutida com a Inter de reserva (letras que ela não tem); fora da lista, o texto como veio. */

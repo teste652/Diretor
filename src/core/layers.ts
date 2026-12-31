@@ -3,6 +3,7 @@
 
 import { AI_STEPS_MAX, type AiStepRecord, type Clip, type Project, is3D, isSoundTrack } from './model';
 import { comparePaths, levelPath } from './stack';
+import { comparePlaces, drawPlaces } from './transitions';
 import { type Op, touchedClipIds } from './operations';
 
 /**
@@ -47,7 +48,20 @@ export function layerOrder(p: Project): (a: Clip, b: Clip) => number {
   const pathOf = levelPath(p);
   const under = visual.length - 1 - visual.findIndex((t) => t.kind === 'captions');
   const rankOf = (c: Clip) => (pathOf(c) && of(c) > under ? under + 0.5 : of(c));
-  return (a, b) => rankOf(a) - rankOf(b) || (rankOf(a) === under + 0.5 ? comparePaths(pathOf(b)!, pathOf(a)!) : 0) || a.start - b.start || a.id.localeCompare(b.id);
+  const order = (a: Clip, b: Clip) => rankOf(a) - rankOf(b) || (rankOf(a) === under + 0.5 ? comparePaths(pathOf(b)!, pathOf(a)!) : 0) || a.start - b.start || a.id.localeCompare(b.id);
+  const places = drawPlaces(p);
+  if (!places) return order;
+  // As camadas de um grupo de camadas seguidas ficam juntas, no lugar da que está mais embaixo.
+  const heads = new Map<number, Clip>();
+  for (const c of [...p.clips].sort((a, b) => comparePlaces(places.get(a.id) ?? [], places.get(b.id) ?? []))) {
+    const at = places.get(c.id)?.[0];
+    if (at !== undefined && !heads.has(at)) heads.set(at, c);
+  }
+  const headOf = (c: Clip) => heads.get(places.get(c.id)?.[0] ?? -1) ?? c;
+  return (a, b) => {
+    const [x, y] = [headOf(a), headOf(b)];
+    return x === y ? comparePlaces(places.get(b.id) ?? [], places.get(a.id) ?? []) : order(x, y);
+  };
 }
 
 /**
