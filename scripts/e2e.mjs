@@ -8020,7 +8020,8 @@ await ev(() => {
           last = D.previewState.draws;
           g.drawImage(src, 0, 0, 640, 360);
           const d = g.getImageData(0, 0, 640, 360).data;
-          const mid = 320 + 6.4 * (-20 + (40 * p.time) / 3.9);
+          // O lugar da pessoa no quadro desenhado: a cena segue o vídeo, que pode estar longe do relógio num computador ocupado.
+          const mid = 320 + 6.4 * (-20 + (40 * (D.previewState.frame / D.session.view.settings.fps)) / 3.9);
           let over = 0;
           let ink = 0;
           for (let i = 0; i < d.length; i += 4) {

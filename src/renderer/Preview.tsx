@@ -263,6 +263,9 @@ function videosInStep(pool: VideoPool, p: Project, shown: ReturnType<typeof vide
 /** O último acerto fino entre um molde e o vídeo dele (s). */
 let lastTrim = 0;
 
+/** A partir de quanto (s) um vídeo calado longe do som alcança depressa, em vez de aos poucos. */
+const CATCH_UP = 0.05;
+
 /** Quanto antes (s) um molde começa a tocar: o elemento demora uns quadros para sair do lugar. */
 const CUTTER_AHEAD = 0.08;
 
@@ -866,7 +869,8 @@ export function Preview() {
         // Com o som como relógio, o vídeo calado acompanha acelerando ou freando um pouquinho (sem pular quadro). O vídeo
         // que ainda toca o próprio som fica na velocidade certa: mexer nela a cada quadro deixava esse som tremido.
         else if (engineOn && el.muted) {
-          const r = off < 0.03 * k ? base : base * (1 + Math.max(-0.08, Math.min(0.08, diff / k)));
+          // Longe do som (o computador engasgou), alcança depressa: a cena toda anda com o vídeo, e atrasada ela sairia da batida.
+          const r = off < 0.03 * k ? base : off < CATCH_UP * k ? base * (1 + Math.max(-0.08, Math.min(0.08, diff / k))) : catchUpRate(base, diff, dt);
           if (Math.abs(el.playbackRate - r) > 0.005 * base) el.playbackRate = r;
         } else if (Math.abs(el.playbackRate - base) > 1e-3) el.playbackRate = base;
         if (el.paused) void el.play().catch(() => undefined);

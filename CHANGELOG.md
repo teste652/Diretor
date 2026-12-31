@@ -7,6 +7,7 @@ Este arquivo registra mudanças para quem usa o Diretor e para continuar o traba
 - **A prévia tocando agora mostra o mesmo que a exportação.** Um texto animado para seguir algo do vídeo (um celular na mão, por exemplo) parecia sair do lugar com a prévia tocando, mesmo certo no arquivo exportado.
   - O texto andava pelo relógio, e o vídeo mostrava um quadro de antes ou de depois. Agora tudo é desenhado no quadro que o vídeo está mostrando, e só em quadros que existem na exportação.
   - Vale para qualquer animação por cima de vídeo, nos cortes, nas transições, na câmera lenta e com vídeo por cima de vídeo, na tela Editar e na Motion 3D.
+  - Se o computador engasga e o vídeo fica longe do som, a imagem alcança o som em uns 0,3 s (antes, podia levar mais de 1 s).
 - **Volume ao exportar com três escolhas:** Original, Confortável e **Redes sociais**, que agora tem o som do antigo Alto (−9 LUFS) e é o padrão. O Alto saiu; quem usava o Alto continua com o mesmo som.
   - **Confortável** subiu de −16 para −12 LUFS, um pouco abaixo do Redes sociais, e não achata mais o som: quando os picos não cabiam, a parte calma podia sair quase tão alta quanto a forte.
   - **Original** sai igual ao que se ouve na linha do tempo.
