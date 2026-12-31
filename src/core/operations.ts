@@ -95,6 +95,8 @@ import {
   SHAPE_SIZE_MAX,
   SHAPE_TYPES,
   SOLID_BEVEL_MAX,
+  SOLID_ROUND_MAX,
+  COUNTER_STEP_MAX,
   SOLID_DEPTH_MAX,
   dropBrokenMattes,
   dropBrokenParents,
@@ -365,7 +367,7 @@ export type ClipChanges = {
   /** Legenda: o emoji em cima ("" tira). */
   emoji?: string;
   /** Título: o contador (o # do texto vira o número da prop `count`); null tira o contador e o número. */
-  counter?: { decimals?: number } | null;
+  counter?: { decimals?: number; step?: number } | null;
   /** Título: a Posição X é a borda esquerda ou direita do texto (null: o meio). */
   anchor?: ShapeAnchor | null;
   /** Imagem: encaixe no quadro (Preencher, Ajustar ou Original). */
@@ -657,7 +659,7 @@ export type NewClipSpec = {
   words?: WordStyle[];
   emoji?: string;
   /** Título: contador (o # do texto vira o número da prop `count`) e a âncora da Posição X. */
-  counter?: { decimals?: number };
+  counter?: { decimals?: number; step?: number };
   anchor?: ShapeAnchor;
   /** Vídeo: um quadro parado (o do instante `in` do arquivo), sem som, pelo tempo de `duration` (padrão 3 s). */
   freeze?: boolean;
@@ -1186,7 +1188,7 @@ const MATTE_FIELDS = ['clipId', 'mode', 'invert'];
 const SHAPE_KEYS = ['keyboard', 'type', 'width', 'height', 'radius', 'color', 'color2', 'angle', 'radial', 'radialX', 'radialY', 'radialReach', 'color3At', 'stroke', 'strokeWidth', 'hollow', 'blur', 'color3', 'spin', 'pattern', 'lights', 'points', 'smooth', 'bend', 'sCurve', 'd', 'evenodd', 'from', 'to', 'drawStart', 'drawBack', 'tip', 'tail', 'dash', 'gap', 'dashMove', 'linkA', 'linkB', 'glass'];
 const PATTERN_KEYS = ['type', 'color', 'size', 'width', 'moveX', 'moveY', 'fade', 'react'];
 const FX_PICK_KEYS = ['effect', 'duration', 'amount', 'colors', 'soft', ...CURVE_KEYS, ...FX_EXTRA_KEYS, ...TYPING_KEYS];
-const SOLID_KEYS = ['depth', 'bevel', 'material', 'side', 'sideBack', 'drawn'];
+const SOLID_KEYS = ['depth', 'bevel', 'material', 'side', 'sideBack', 'drawn', 'round'];
 /** Campos aceitos em cada operação (além de "op"): um campo com nome errado é recusado, não ignorado. */
 const OP_KEYS: Record<Op['op'], string[]> = {
   addMedia: ['media'],
@@ -1421,9 +1423,10 @@ function validateTitleExtras(kind: ClipKind, f: { counter?: unknown; anchor?: un
   if (kind !== 'title') return push('invalid_param', 'counter vale só para título, e anchor para título e forma.');
   if (f.counter !== undefined && f.counter !== null) {
     const c = f.counter as Record<string, unknown>;
-    if (!isObj(c) || Object.keys(c).some((k) => k !== 'decimals')) push('invalid_param', 'counter deve ser {decimals?} (casas depois da vírgula) ou null.');
+    if (!isObj(c) || Object.keys(c).some((k) => k !== 'decimals' && k !== 'step')) push('invalid_param', 'counter deve ser {decimals?, step?} (casas depois da vírgula; de quanto em quanto o número anda) ou null.');
     else if (c.decimals !== undefined && (!Number.isInteger(c.decimals) || (c.decimals as number) < 0 || (c.decimals as number) > COUNTER_DECIMALS_MAX))
       push('out_of_range', `counter.decimals vai de 0 a ${COUNTER_DECIMALS_MAX}.`);
+    if (isObj(c) && c.step !== undefined && (!isNum(c.step) || c.step < 0 || c.step > COUNTER_STEP_MAX)) push('out_of_range', `counter.step (de quanto em quanto) vai de 0 (sem pular) a ${COUNTER_STEP_MAX}.`);
   }
   if (f.anchor !== undefined && f.anchor !== null && !TEXT_ANCHORS.includes(f.anchor as TextAnchor)) push('invalid_param', 'anchor: left (a Posição X é a borda esquerda do texto), right ou null (o meio).');
 }
@@ -1853,13 +1856,16 @@ function validateTextFx(kind: ClipKind, v: unknown, push: (code: OpError['code']
   }
 }
 
-function validateSolid(v: unknown, push: (code: OpError['code'], m: string) => void): void {
+/** `round`: a borda do volume de agora é arredondada. */
+function validateSolid(v: unknown, round: boolean, push: (code: OpError['code'], m: string) => void): void {
   if (v === undefined || v === null) return;
-  if (!isObj(v)) return push('invalid_param', 'solid deve ser um objeto {depth?, bevel?, material?, side?, sideBack?, drawn?} ou null.');
+  if (!isObj(v)) return push('invalid_param', 'solid deve ser um objeto {depth?, bevel?, material?, side?, sideBack?, drawn?, round?} ou null.');
   for (const k of Object.keys(v)) if (!SOLID_KEYS.includes(k)) push('invalid_param', `solid.${k} não existe (use ${SOLID_KEYS.join(', ')}).`);
   const so = v as Partial<Record<keyof Solid3D, unknown>>;
   if (so.depth !== undefined && (!isNum(so.depth) || so.depth < 0 || so.depth > SOLID_DEPTH_MAX)) push('out_of_range', `solid.depth (profundidade) vai de 0 a ${SOLID_DEPTH_MAX} px.`);
-  if (so.bevel !== undefined && (!isNum(so.bevel) || so.bevel < 0 || so.bevel > SOLID_BEVEL_MAX)) push('out_of_range', `solid.bevel (chanfro) vai de 0 a ${SOLID_BEVEL_MAX} px.`);
+  if (so.round !== undefined && typeof so.round !== 'boolean') push('invalid_param', 'solid.round (borda arredondada) deve ser true ou false.');
+  const edge = so.round === false || (so.round === undefined && !round) ? SOLID_BEVEL_MAX : SOLID_ROUND_MAX;
+  if (so.bevel !== undefined && (!isNum(so.bevel) || so.bevel < 0 || so.bevel > edge)) push('out_of_range', `solid.bevel (${edge === SOLID_ROUND_MAX ? 'raio da borda arredondada' : 'chanfro'}) vai de 0 a ${edge} px${edge === SOLID_ROUND_MAX ? '' : ` (com solid.round true, até ${SOLID_ROUND_MAX})`}.`);
   if (so.drawn !== undefined && typeof so.drawn !== 'boolean') push('invalid_param', 'solid.drawn (manter o desenho do texto) deve ser true ou false.');
   if (so.material !== undefined && !MATERIALS_3D.includes(so.material as Solid3D['material'])) push('invalid_param', `solid.material: ${MATERIALS_3D.join(', ')}.`);
   if (so.side !== undefined && (!isStr(so.side) || (so.side !== '' && !COLOR_RE.test(so.side.trim())))) push('invalid_param', 'solid.side (cor da lateral) deve ser uma cor CSS ou "" (automática).');
@@ -2012,7 +2018,7 @@ function validate3dFields(
   }
   if (f.solid !== undefined) {
     if (!isSolidKind(c.kind)) push('invalid_param', 'solid (volume 3D) vale só para título, forma e imagem.');
-    else validateSolid(f.solid, push);
+    else validateSolid(f.solid, !!(c.id && (findClip(p, c.id) as ShapeClip | undefined)?.solid?.round), push);
   }
 }
 
@@ -4763,7 +4769,7 @@ function withStyle(base: TextStyle, patch: Partial<TextStyle> | undefined): Text
   return out;
 }
 
-const roundSolid = (v: Solid3D): Solid3D => ({ depth: Math.round(v.depth * 10) / 10, bevel: Math.round(v.bevel * 10) / 10, material: v.material, ...(v.side ? { side: v.side } : {}), ...(v.sideBack ? { sideBack: v.sideBack } : {}), ...(v.drawn ? { drawn: true } : {}) });
+const roundSolid = (v: Solid3D): Solid3D => ({ depth: Math.round(v.depth * 10) / 10, bevel: Math.round(v.bevel * 10) / 10, material: v.material, ...(v.side ? { side: v.side } : {}), ...(v.sideBack ? { sideBack: v.sideBack } : {}), ...(v.drawn ? { drawn: true } : {}), ...(v.round ? { round: true } : {}) });
 /** Os tipos de clipe que ganham volume 3D. */
 const isSolidKind = (k: ClipKind) => k === 'title' || k === 'shape' || k === 'image';
 const roundShape = (v: ShapeSpec): ShapeSpec => {

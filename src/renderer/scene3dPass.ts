@@ -30,7 +30,11 @@ import { shapeMoves } from '../core/backgrounds';
 import { shapePolys } from '../core/shapePath';
 import type { ImageClip, Layer3DClip, Material3D, ShapeClip, Solid3D, TitleClip, VideoClip } from '../core/model';
 import { type MaskSet, masksAt } from '../core/mask';
-import { contentStamp, drawText, imageFit, layoutText, maskImage, maskImageKey, paintShape, shapeBleed, textMargin, type VideoFrame, videoFit } from '../core/render';
+import { hexRgb } from '../core/colorKey';
+import { curlAt, splitLoop } from '../core/curl';
+import { type Pt, roundSolid } from '../core/roundSolid';
+import { plainGain, shineBand, type ShineLook, shineNormal } from '../core/shine';
+import { clipFxAt, contentStamp, drawShine, drawText, imageFit, layoutText, maskImage, maskImageKey, paintShape, shapeBleed, textMargin, type VideoFrame, videoFit } from '../core/render';
 import { type Camera3D, type Node3D, type Vec3, project, type Scene3D, apply, multiply, paintOrder } from '../core/scene3d';
 import { textShapes } from './fonts3d';
 import { fontsVersion } from './fonts';
@@ -80,7 +84,7 @@ interface Fx {
   fxMatteK: { value: number };
   /** Tamanho da imagem desenhada (o molde do recorte é lido no pixel da tela). */
   fxSize: { value: THREE.Vector2 };
-  /** O vazio em volta das letras (e da forma) não conta: sem isto, ele escondia a outra camada do mesmo plano. */
+  /** O vazio em volta das letras (e da forma) não conta: abaixo deste alfa, o ponto não existe (nem esconde a outra camada). */
   fxClear: { value: number };
   /** Presa no 3D do vídeo, só aparecendo dentro da superfície: do espaço 3D para os eixos dela e os quatro cantos. */
   fxInOn: { value: number };
@@ -94,15 +98,68 @@ interface Fx {
   fxLine: { value: THREE.Vector3 };
   /** O degradê da lateral: a cor lá no fundo e a espessura (0 = uma cor só). */
   fxBack: { value: THREE.Vector4 };
+  /** Quantos px da camada vale cada unidade da malha. */
+  fxUnit: { value: THREE.Vector2 };
+  /** Imagem curvada (src/core/curl.ts): a direção, quanto vira por px (0 = reta) e a espessura em que a malha está. */
+  fxCurl: { value: THREE.Vector4 };
+  /** A faixa que dobra (px) e quanto a luz marca a curva. */
+  fxCurlAt: { value: THREE.Vector3 };
+  /** Brilho de metal (src/core/shine.ts): a direção da faixa, o meio dela (px) e a força (0 = sem brilho). */
+  fxShine: { value: THREE.Vector4 };
+  /** O desvio do miolo, do brilho em volta e do risco (px), e a distância do risco. */
+  fxShineWide: { value: THREE.Vector4 };
+  /** A cor da luz. */
+  fxShineColor: { value: THREE.Vector3 };
+  /** A força do brilho em volta e a do risco. */
+  fxShinePower: { value: THREE.Vector2 };
 }
 
-const FX_VERT = 'attribute float fxFade;\nvarying float vFxFade;\nvarying vec2 vFxLocal;\nvarying float vFxZ;\nvarying vec3 vFxWorld;\nuniform vec2 fxArc;\nuniform vec3 fxLine;\n';
+const FX_VERT = `attribute float fxFade;
+varying float vFxFade;
+varying vec2 vFxLocal;
+varying float vFxZ;
+varying vec3 vFxWorld;
+varying float vFxTurn;
+varying float vFxFace;
+uniform vec2 fxArc;
+uniform vec3 fxLine;
+uniform vec2 fxUnit;
+uniform vec4 fxCurl;
+uniform vec3 fxCurlAt;
+// A mesma conta do curlPoint (src/core/curl.ts): o caminho pela dobra e o ângulo nele.
+vec3 fxPath(float s) {
+  float a = fxCurl.z * (clamp(s, fxCurlAt.x, fxCurlAt.y) - fxCurlAt.x);
+  float rest = min(s - fxCurlAt.x, 0.0) + max(s - fxCurlAt.y, 0.0);
+  return vec3(sin(a) / fxCurl.z + rest * cos(a), (1.0 - cos(a)) / fxCurl.z + rest * sin(a), a);
+}
+`;
+/** A luz do volume acompanha a dobra. */
+const FX_NORMAL = `#include <beginnormal_vertex>
+  if (fxCurl.z != 0.0) {
+    float fxT = fxPath(dot(position.xy * fxUnit, fxCurl.xy)).z - fxPath(0.0).z;
+    float fxD = dot(objectNormal.xy, fxCurl.xy);
+    objectNormal.xy += (fxD * cos(fxT) - objectNormal.z * sin(fxT) - fxD) * fxCurl.xy;
+    objectNormal.z = fxD * sin(fxT) + objectNormal.z * cos(fxT);
+  }`;
 /** Cada coluna sobe altura·4u(1−u): as pontas ficam no lugar, o meio sobe e as letras continuam em pé. */
 const FX_ARC = `#include <begin_vertex>
   if (fxArc.y != 0.0) {
     float fxU = transformed.x / fxArc.x;
     transformed.y += fxArc.y * (1.0 - fxU * fxU);
   }
+  vFxTurn = 0.0;
+  if (fxCurl.z != 0.0) {
+    float fxS = dot(transformed.xy * fxUnit, fxCurl.xy);
+    vec3 fxP = fxPath(fxS);
+    vec3 fxO = fxPath(0.0);
+    vec2 fxG = fxP.xy - fxO.xy;
+    float fxH = fxCurl.w + transformed.z;
+    vFxTurn = fxP.z - fxO.z;
+    float fxAlong = fxG.x * cos(fxO.z) + fxG.y * sin(fxO.z) - fxH * sin(vFxTurn);
+    transformed.xy += (fxAlong - fxS) * fxCurl.xy / fxUnit;
+    transformed.z = fxG.y * cos(fxO.z) - fxG.x * sin(fxO.z) + fxH * cos(vFxTurn) - fxCurl.w;
+  }
+  vFxFace = abs(normal.z);
   vFxLocal = position.xy;
   vFxZ = position.z;
   vFxFade = fxFade;
@@ -129,6 +186,15 @@ uniform mat4 fxIn;
 uniform vec2 fxInQuad[4];
 uniform vec2 fxInEdge;
 uniform vec4 fxBack;
+uniform vec2 fxUnit;
+uniform vec4 fxCurl;
+uniform vec3 fxCurlAt;
+uniform vec4 fxShine;
+uniform vec4 fxShineWide;
+uniform vec3 fxShineColor;
+uniform vec2 fxShinePower;
+varying float vFxTurn;
+varying float vFxFace;
 varying vec2 vFxLocal;
 varying float vFxZ;
 varying float vFxFade;
@@ -159,7 +225,7 @@ const FX_COLOR = `#include <color_fragment>
 const FX_APPLY = `#include <opaque_fragment>
   {
     float fxA = 1.0 - vFxFade;
-    if (fxClear > 0.5 && gl_FragColor.a < 0.004) discard;
+    if (gl_FragColor.a < fxClear) discard;
     if (fxInOn > 0.5) {
       vec4 fxP = fxIn * vec4(vFxWorld, 1.0);
       fxA *= fxInside(vec2(fxP.x, -fxP.y));
@@ -175,6 +241,21 @@ const FX_APPLY = `#include <opaque_fragment>
     }
     if (fxA < 0.004) discard;
     gl_FragColor.a *= fxA;
+  }`;
+/** Já nos números da tela (como o canvas comum): a luz que marca a curva da imagem e a faixa do brilho. */
+const FX_LIGHT = `#include <colorspace_fragment>
+  if (fxCurl.z != 0.0) {
+    // A luz vem de cima, à esquerda e da frente; reta, a imagem sai com a cor exata.
+    vec2 fxTo = fxCurl.xy * sin(vFxTurn) * (gl_FrontFacing ? -1.0 : 1.0);
+    float fxL = cos(vFxTurn) + dot(fxTo, vec2(-0.55, 0.8));
+    gl_FragColor.rgb = min(gl_FragColor.rgb * mix(1.0, clamp(fxL, 0.3, 1.3), fxCurlAt.z), vec3(1.0));
+  }
+  if (fxShine.w > 0.0) {
+    float fxV = dot(vFxLocal * fxUnit, fxShine.xy) - fxShine.z;
+    vec3 fxQ = vec3(fxV, fxV, fxV + fxShineWide.w) / fxShineWide.xyz;
+    vec3 fxE = exp(-0.5 * fxQ * fxQ);
+    float fxB = min(1.0, fxE.x + fxShinePower.x * fxE.y + fxShinePower.y * fxE.z) * fxShine.w * vFxFace;
+    gl_FragColor.rgb += (1.0 - gl_FragColor.rgb) * fxB * fxShineColor;
   }`;
 
 /**
@@ -200,12 +281,19 @@ function withFx<M extends THREE.Material>(m: M): M {
     fxArc: { value: new THREE.Vector2(1, 0) },
     fxLine: { value: new THREE.Vector3(0, 1, 0) },
     fxBack: { value: new THREE.Vector4(0, 0, 0, 0) },
+    fxUnit: { value: new THREE.Vector2(1, 1) },
+    fxCurl: { value: new THREE.Vector4(1, 0, 0, 0) },
+    fxCurlAt: { value: new THREE.Vector3(0, 0, 0) },
+    fxShine: { value: new THREE.Vector4(0, 0, 0, 0) },
+    fxShineWide: { value: new THREE.Vector4(1, 1, 1, 0) },
+    fxShineColor: { value: new THREE.Vector3(1, 1, 1) },
+    fxShinePower: { value: new THREE.Vector2(0, 0) },
   };
   m.userData.fx = fx;
   m.onBeforeCompile = (shader) => {
     Object.assign(shader.uniforms, fx);
-    shader.vertexShader = FX_VERT + shader.vertexShader.replace('#include <begin_vertex>', FX_ARC).replace('#include <project_vertex>', FX_LINE);
-    shader.fragmentShader = FX_FRAG + shader.fragmentShader.replace('#include <color_fragment>', FX_COLOR).replace('#include <opaque_fragment>', FX_APPLY);
+    shader.vertexShader = FX_VERT + shader.vertexShader.replace('#include <beginnormal_vertex>', FX_NORMAL).replace('#include <begin_vertex>', FX_ARC).replace('#include <project_vertex>', FX_LINE);
+    shader.fragmentShader = FX_FRAG + shader.fragmentShader.replace('#include <color_fragment>', FX_COLOR).replace('#include <opaque_fragment>', FX_APPLY).replace('#include <colorspace_fragment>', FX_LIGHT);
   };
   m.customProgramCacheKey = () => 'diretor-fx';
   return m;
@@ -276,6 +364,8 @@ interface Entry {
   /** O contorno lido da imagem recortada pela máscara, com o carimbo dela (igual, não lê de novo). */
   outlineOf?: { image: object; stamp: number | string; outline: Outline | null };
   sprite: OffscreenCanvas | null;
+  /** A imagem com o brilho de metal pintado. */
+  shine?: OffscreenCanvas;
   /** O texto com volume: pinta o mesmo desenho no tamanho em que o contorno é lido (ver SmallText). */
   small?: SmallText;
   used: number;
@@ -424,6 +514,10 @@ class Scene3DPass {
   private plane = new THREE.PlaneGeometry(1, 1);
   /** O plano em faixas, para o texto que faz curva. */
   private strips = new THREE.PlaneGeometry(1, 1, 128, 1);
+  /** O plano em quadradinhos, para a imagem curvada (a dobra pode ir para qualquer lado). */
+  private grid = new THREE.PlaneGeometry(1, 1, 64, 64);
+  /** Os planos de todos: nunca são liberados com a camada. */
+  private shared = (g: THREE.BufferGeometry): boolean => g === this.plane || g === this.strips || g === this.grid;
   private measure = new OffscreenCanvas(1, 1).getContext('2d')!;
   private guides = new THREE.Group();
   private light: THREE.DirectionalLight | null = null;
@@ -530,7 +624,7 @@ class Scene3DPass {
   private drop(e: Entry): void {
     this.scene.remove(e.group);
     if (e.mesh) {
-      if (e.mesh.geometry !== this.plane && e.mesh.geometry !== this.strips) e.mesh.geometry.dispose();
+      if (!this.shared(e.mesh.geometry)) e.mesh.geometry.dispose();
       for (const m of [e.mesh.material].flat()) m.dispose();
     }
     this.setBody(e, null);
@@ -547,7 +641,7 @@ class Scene3DPass {
     if (old) {
       for (const part of bodyParts(old)) {
         e.group.remove(part);
-        if (part.geometry !== this.plane && part.geometry !== this.strips) part.geometry.dispose();
+        if (!this.shared(part.geometry)) part.geometry.dispose();
         for (const m of [part.material].flat()) m.dispose();
       }
       (old.veils?.face.material as THREE.MeshBasicMaterial | undefined)?.map?.dispose();
@@ -584,16 +678,16 @@ class Scene3DPass {
   }
 
   /** O volume de uma imagem 3D de `fit.w`×`fit.h` px (null: a imagem não tem parte visível). `text`: a chave do desenho de um texto. */
-  private imageBody(e: Entry, image: TexImageSource | OffscreenCanvas, fit: { w: number; h: number }, solid: Solid3D, text?: string): Body | null {
+  private imageBody(e: Entry, image: TexImageSource | OffscreenCanvas, fit: { w: number; h: number }, solid: Solid3D, text?: string, curled = false): Body | null {
     const outline = this.outlineFor(e, image, !solid.side, text);
     if (!outline || !outline.loops.length) return null;
-    const key = JSON.stringify([outline.id, fit.w, fit.h, solid.depth, solid.material, solid.side ?? '', solid.sideBack ?? '']);
+    const key = JSON.stringify([outline.id, fit.w, fit.h, solid.depth, solid.material, solid.side ?? '', solid.sideBack ?? '', ...(curled ? ['curva'] : [])]);
     let b = e.body;
     if (!b || b.key !== key) {
       const fades = outline.fades;
       const wallsOf = (soft: boolean) => {
         const pick = outline.loops.map((_, i) => i).filter((i) => !!fades?.[i].some((x) => x > 0) === soft);
-        const m = sideWalls(pick.map((i) => outline.loops[i]), fit.w, fit.h, solid.depth);
+        const m = sideWalls(pick.map((i) => (curled ? splitLoop(outline.loops[i], 1 / 64) : outline.loops[i])), fit.w, fit.h, solid.depth);
         const geo = new THREE.BufferGeometry();
         geo.setAttribute('position', new THREE.BufferAttribute(m.position, 3));
         geo.setAttribute('normal', new THREE.BufferAttribute(m.normal, 3));
@@ -657,7 +751,7 @@ class Scene3DPass {
   private setMesh(e: Entry, mesh: THREE.Mesh, key: string): void {
     if (e.mesh) {
       e.group.remove(e.mesh);
-      if (e.mesh.geometry !== this.plane && e.mesh.geometry !== this.strips) e.mesh.geometry.dispose();
+      if (!this.shared(e.mesh.geometry)) e.mesh.geometry.dispose();
       for (const m of [e.mesh.material].flat()) m.dispose();
     }
     e.mesh = mesh;
@@ -824,15 +918,21 @@ class Scene3DPass {
   /** [frente, lateral] de um texto ou forma com volume: a lateral na cor escolhida ou na da frente, mais escura. */
   private solidMaterials(color: string, solid: Solid3D): THREE.Material[] {
     const face = new THREE.Color(solidColor(color));
-    // As laterais um pouco mais escuras: o volume aparece mesmo com a luz de frente.
+    // As laterais um pouco mais escuras: o volume aparece mesmo com a luz de frente. (Na borda arredondada a luz já faz
+    // isso, e a peça continua de uma cor só.)
     const { material } = solid;
-    const side = solid.side ? new THREE.Color(solid.side) : face.clone().multiplyScalar(sideShade(material));
+    const side = solid.side ? new THREE.Color(solid.side) : solid.round ? face.clone() : face.clone().multiplyScalar(sideShade(material));
     return [this.lit(face, material), this.fade(this.lit(side, material), solid)];
   }
 
   private extrude(e: Entry, key: string, shapes: THREE.Shape[], solid: Solid3D, color: string, maxBevel: number): THREE.Mesh {
     const { depth, bevel } = solid;
     if (e.mesh && e.key === key) return e.mesh;
+    if (solid.round && bevel > 0 && depth > 0.02) {
+      const mesh = new THREE.Mesh(roundGeometry(shapes, depth, bevel), this.solidMaterials(color, solid));
+      this.setMesh(e, mesh, key);
+      return mesh;
+    }
     const b = Math.max(0, Math.min(bevel, maxBevel));
     const geo = new THREE.ExtrudeGeometry(shapes, {
       depth: Math.max(0.01, depth - b * 2),
@@ -879,6 +979,35 @@ class Scene3DPass {
     return s;
   }
 
+  /** O brilho de metal de dentro do clipe neste instante (null: não tem, ou não é agora). */
+  private shineOf(c: Layer3DClip, scene: Scene3D): ShineLook | null {
+    return clipFxAt(sceneProject(scene), c, scene.time)?.shine ?? null;
+  }
+
+  /**
+   * A imagem (ou o quadro do vídeo) com a faixa do brilho pintada nela, como na camada plana: a faixa segue a textura e
+   * a escolha por cor, e vai junto quando a camada inclina. As larguras são px do quadro, com o Tamanho da camada.
+   */
+  private shineImage(e: Entry, f: VideoFrame, look: ShineLook, fit: { w: number; h: number }, scene: Scene3D, k: number, world: number[]): OffscreenCanvas {
+    const size = sourceSize(f.image as TexImageSource);
+    const zoom = worldScale(world);
+    const crop = f.crop ?? { x: 0, y: 0, w: 1, h: 1 };
+    const plane = { w: fit.w * crop.w, h: fit.h * crop.h };
+    // Do tamanho em que aparece na tela, sem passar do da imagem.
+    const s = Math.min(1, (plane.w * Math.max(0.05, layerMag(world, scene) * k)) / size.w);
+    const w = Math.max(1, Math.round(size.w * s));
+    const h = Math.max(1, Math.round(size.h * s));
+    const cv = e.shine && e.shine.width === w && e.shine.height === h ? e.shine : new OffscreenCanvas(w, h);
+    e.shine = cv;
+    const g = cv.getContext('2d', { willReadFrequently: true })!;
+    g.clearRect(0, 0, w, h);
+    g.imageSmoothingQuality = 'high';
+    g.drawImage(f.image, 0, 0, w, h);
+    const px = w / plane.w / zoom;
+    drawShine(g, look, 0, 0, w, h, px, scene.width * scene.height * px * px);
+    return cv;
+  }
+
   /** A malha de uma camada neste instante (null: ainda sem quadro, sem imagem ou sem fonte). */
   private meshFor(c: Layer3DClip, scene: Scene3D, source: (c: VideoClip | ImageClip) => VideoFrame | null, k: number, world: number[]): THREE.Mesh | null {
     const e = this.entry(c.id);
@@ -886,10 +1015,12 @@ class Scene3DPass {
       const f = source(c);
       if (!f || !f.width || !f.height) return null;
       const fit = c.kind === 'video' ? videoFit(sceneProject(scene), f) : imageFit(sceneProject(scene), f, c.fit);
-      const front = this.texturedPlane(e, `${c.kind}`, f.image as TexImageSource, fit.w, fit.h, f.crop);
+      const light = this.shineOf(c, scene);
+      const lit = light && this.shineImage(e, f, light, fit, scene, k, world);
+      const front = this.texturedPlane(e, `${c.kind}`, lit ?? (f.image as TexImageSource), fit.w, fit.h, f.crop);
       // Imagem com volume: a lateral e o verso; a frente só de um lado (de costas aparece o verso, atrás da espessura).
       const solid = c.kind === 'image' && c.solid && c.solid.depth > 0 ? c.solid : null;
-      this.setBody(e, solid ? this.imageBody(e, f.image as TexImageSource, fit, solid) : null);
+      this.setBody(e, solid ? this.imageBody(e, f.image as TexImageSource, fit, solid, undefined, !!curlAt(c, scene.time, fit.w, fit.h)) : null);
       const mat = front.material as THREE.MeshBasicMaterial;
       const side = e.body ? THREE.FrontSide : THREE.DoubleSide;
       if (mat.side !== side) {
@@ -951,7 +1082,7 @@ class Scene3DPass {
    * A máscara do volume (texto e forma 3D) e o molde do recorte por outra camada nos materiais da malha. `cw`×`ch`:
    * o tamanho da imagem desenhada. Devolve se algum dos dois está ligado (o material precisa ser transparente).
    */
-  private setFx(e: Entry, meshes: THREE.Mesh[], n: Node3D, scene: Scene3D, k: number, cw: number, ch: number, view: View3D | undefined): boolean {
+  private setFx(e: Entry, meshes: THREE.Mesh[], n: Node3D, scene: Scene3D, k: number, cw: number, ch: number, view: View3D | undefined, occluder: boolean): boolean {
     const c = n.clip;
     const mesh = meshes[0];
     // Vídeo, imagem, título plano e forma plana já vêm recortados na imagem: só o volume usa a máscara do shader.
@@ -989,8 +1120,13 @@ class Scene3DPass {
     const inside = !view ? n.inside : undefined;
     // O arco vale em qualquer vista; a curva dos cantos prontos é da imagem, só na câmera da cena.
     const line = !view ? n.line : undefined;
-    const flat = (part: THREE.Mesh) => part.geometry === this.plane || part.geometry === this.strips;
-    for (const part of meshes) if (flat(part)) part.geometry = n.arc || line ? this.strips : this.plane;
+    const curl = curlAt(c, scene.time, mesh.scale.x, mesh.scale.y);
+    const flat = (part: THREE.Mesh) => this.shared(part.geometry);
+    for (const part of meshes) if (flat(part)) part.geometry = curl ? this.grid : n.arc || line ? this.strips : this.plane;
+    // O brilho da forma é calculado ponto a ponto: vale na plana e na com volume (na frente e nas costas dela).
+    const look = c.kind === 'shape' ? this.shineOf(c, scene) : null;
+    const [nx, ny] = look ? shineNormal(look.s) : [0, 0];
+    const band = look && shineBand(look, ...shapeReach(c as ShapeClip, nx, ny), 1 / worldScale(n.world));
     const half = n.arc && c.kind === 'title' ? layoutText(this.measure, sceneProject(scene), { ...c, textFx: undefined }, scene.time).width / 2 : 1;
     // O raio não passa do meio do lado menor.
     const short = inside ? Math.min(...inside.corners.map((a, i) => Math.hypot(a[0] - inside.corners[(i + 1) % 4][0], a[1] - inside.corners[(i + 1) % 4][1]))) / 2 : 0;
@@ -1006,9 +1142,22 @@ class Scene3DPass {
       fx.fxMatteInv.value = matte?.invert ? 1 : 0;
       fx.fxMatteK.value = matte?.strength ?? 1;
       fx.fxSize.value.set(cw, ch);
-      fx.fxClear.value = clear ? 1 : 0;
+      fx.fxClear.value = occluder ? 0.5 : clear ? 0.004 : 0;
       fx.fxInOn.value = inside ? 1 : 0;
       const unit = flat(part);
+      if (unit) fx.fxUnit.value.set(part.scale.x, part.scale.y);
+      else fx.fxUnit.value.set(1, 1);
+      if (curl) {
+        fx.fxCurl.value.set(curl.dir[0], curl.dir[1], curl.bend, part.position.z);
+        fx.fxCurlAt.value.set(curl.from, curl.to, curl.shade);
+      } else fx.fxCurl.value.z = 0;
+      if (look && band) {
+        const rgb = hexRgb(look.s.color) ?? [255, 255, 255];
+        fx.fxShine.value.set(nx, -ny, band.center, look.strength * plainGain(look.s));
+        fx.fxShineWide.value.set(band.core, band.halo, band.streak, band.gap);
+        fx.fxShinePower.value.set(look.s.halo / 100, look.s.streak / 100);
+        fx.fxShineColor.value.set(rgb[0] / 255, rgb[1] / 255, rgb[2] / 255);
+      } else fx.fxShine.value.w = 0;
       fx.fxArc.value.set(half / (unit ? part.scale.x : 1), (n.arc ?? 0) / (unit ? part.scale.y : 1));
       if (line) fx.fxLine.value.set((line[0] / scene.width) * 2 - 1, (line[1] / scene.width) * 2 - 1, (line[2] / scene.height) * 2);
       else fx.fxLine.value.set(0, 1, 0);
@@ -1104,7 +1253,7 @@ class Scene3DPass {
       const shown = new Set<string>();
       const cam = view?.camera ?? scene.camera;
       const drawn: { i: number; parts: THREE.Mesh[]; quad: [Vec3, Vec3, Vec3, Vec3] }[] = [];
-      scene.nodes.forEach((n, i) => {
+      const place = (n: Node3D, i: number, occluder = false) => {
         if (n.opacity <= 0) return;
         const mesh = this.meshFor(n.clip, scene, source, k, n.world);
         if (!mesh) return;
@@ -1114,7 +1263,7 @@ class Scene3DPass {
         e.group.matrixWorldNeedsUpdate = true;
         e.group.visible = true;
         const meshes = e.body ? [mesh, ...bodyParts(e.body)] : [mesh];
-        const fx = this.setFx(e, meshes, n, scene, k, width, height, view);
+        const fx = this.setFx(e, meshes, n, scene, k, width, height, view, occluder);
         if (e.body) {
           // Virando de lado, a frente e o verso escurecem um pouco (de frente, ficam exatamente como a imagem plana).
           const shade = n.clip.kind === 'title' ? 1 : 1 - FACE_SHADE * (1 - facing(n.world, cam.world));
@@ -1159,14 +1308,35 @@ class Scene3DPass {
           m.polygonOffset = true;
           m.polygonOffsetFactor = 0;
           m.polygonOffsetUnits = -i * 4;
+          if (occluder) {
+            m.depthWrite = true;
+            m.colorWrite = false;
+          } else if (!veiled.has(m)) m.colorWrite = true;
         }
-      });
+      };
+      const camera = this.setCamera(cam, scene.width / scene.height, view?.orthoHeight);
+      // Quem só esconde: a distância dela fica guardada, sem cor, e o resto da cena é desenhado por cima disso.
+      const over = scene.occluders ?? [];
+      if (over.length) {
+        over.forEach((n, i) => place(n, i, true));
+        for (const [id, e] of this.entries) if (!shown.has(id)) e.group.visible = false;
+        this.scene.background = null;
+        r.render(this.scene, camera);
+        shown.clear();
+        drawn.length = 0;
+      }
+      scene.nodes.forEach((n, i) => place(n, over.length + i));
       const rank = paintOrder(drawn.map((x) => x.quad), cam, scene.width, scene.height);
       drawn.forEach((x, k) => x.parts.forEach((part) => (part.renderOrder = rank[k])));
       for (const [id, e] of this.entries) if (!shown.has(id)) e.group.visible = false;
       this.setGuides(scene, view);
       this.scene.background = view?.background !== undefined ? new THREE.Color(view.background) : null;
-      r.render(this.scene, this.setCamera(cam, scene.width / scene.height, view?.orthoHeight));
+      r.autoClear = !over.length;
+      try {
+        r.render(this.scene, camera);
+      } finally {
+        r.autoClear = true;
+      }
       // A placa caiu no meio do desenho: o canvas ficou vazio, e a cena sairia sem as letras.
       if (r.getContext().isContextLost()) throw new Error('a placa de vídeo caiu no meio do desenho');
       this.last = 'gl';
@@ -1263,6 +1433,47 @@ const solidColor = (color: string): string => {
   const c = color.trim();
   return /^#[0-9a-f]{8}$/i.test(c) ? c.slice(0, 7) : /^#[0-9a-f]{4}$/i.test(c) ? c.slice(0, 4) : c;
 };
+
+/** O volume com a borda arredondada de cada pedaço do desenho, com a frente no plano da camada. */
+function roundGeometry(shapes: THREE.Shape[], depth: number, radius: number): THREE.BufferGeometry {
+  const position: number[] = [];
+  const normal: number[] = [];
+  const face: number[] = [];
+  const side: number[] = [];
+  const pt = (v: THREE.Vector2): Pt => [v.x, v.y];
+  const vec = (l: Pt[]) => l.map(([x, y]) => new THREE.Vector2(x, y));
+  for (const s of shapes) {
+    const { shape, holes } = s.extractPoints(24);
+    const m = roundSolid(shape.map(pt), holes.map((h) => h.map(pt)), depth, radius, (outer, inner) => THREE.ShapeUtils.triangulateShape(vec(outer), inner.map(vec)));
+    const from = position.length / 3;
+    for (const v of m.position) position.push(v);
+    for (const v of m.normal) normal.push(v);
+    for (const i of m.face) face.push(i + from);
+    for (const i of m.side) side.push(i + from);
+  }
+  const geo = new THREE.BufferGeometry();
+  geo.setAttribute('position', new THREE.Float32BufferAttribute(position, 3));
+  geo.setAttribute('normal', new THREE.Float32BufferAttribute(normal, 3));
+  geo.setIndex([...face, ...side]);
+  geo.addGroup(0, face.length, 0);
+  geo.addGroup(face.length, side.length, 1);
+  return geo;
+}
+
+/** Quanto a camada cresce no espaço 3D (o Tamanho dela vezes o de quem ela segue). */
+const worldScale = (m: number[]): number => Math.max(1e-6, Math.sqrt(Math.hypot(m[0], m[1], m[2]) * Math.hypot(m[4], m[5], m[6])));
+
+/** De onde até onde a forma vai na direção (`nx`, `ny`), a partir do meio dela (px, y para baixo). */
+function shapeReach(c: ShapeClip, nx: number, ny: number): [number, number] {
+  const { type, width: w, height: h, radius } = c.shape;
+  if (type === 'path') {
+    const at = shapePolys(c.shape).flatMap((l) => l.pts.map(([x, y]) => x * nx + y * ny));
+    if (at.length) return [Math.min(...at), Math.max(...at)];
+  }
+  const r = Math.max(0, Math.min(radius, w / 2, h / 2));
+  const half = type === 'ellipse' ? Math.hypot((w / 2) * nx, (h / 2) * ny) : (w / 2 - r) * Math.abs(nx) + (h / 2 - r) * Math.abs(ny) + r;
+  return [-half, half];
+}
 
 /** O projeto da cena (o layoutText precisa do tamanho do quadro e das propriedades do clipe). */
 function sceneProject(scene: Scene3D) {

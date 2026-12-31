@@ -4,6 +4,13 @@ Este arquivo registra mudanças para quem usa o Diretor e para continuar o traba
 
 ## Ainda não publicado
 
+- **Curvar imagem** (nas Propriedades da imagem e no Motion 3D): dobra a imagem como papel, para uma nota de dinheiro voando, uma folha ou uma bandeira. Quanto, direção, lugar, largura e luz da curva se animam com ◆, também dentro de um grupo 3D. Pela IA: `curl`, `curlAngle`, `curlAt`, `curlSize` e `curlShade`.
+- **Contador em passos:** em Contador, **Andar de** faz o número pular de tanto em tanto (100, 200, 300...). O último número aparece sempre certo. Pela IA: `counter.step`.
+- **Borda arredondada no volume 3D** (Motion 3D, texto e forma): a frente desce até a lateral numa curva lisa, com raio de até 1000 px, como a lataria de um carro. Pela IA: `solid.round`.
+- **Brilho de metal no 3D:** a faixa de luz agora aparece nas camadas 3D, acompanha a inclinação e não sai da forma.
+- **O que está atrás de um objeto 3D some de verdade.** Num grupo 3D, um texto com sombra, ou separado do objeto por uma camada plana, continuava aparecendo quando o objeto virava de costas. Trechos 3D já preparados são refeitos uma vez.
+- **Exportar só um trecho digitando o começo e o fim** na tela Exportar, sem precisar marcar antes. Com I e O marcados, os tempos já vêm preenchidos.
+- **Sirene de polícia** nos sons prontos.
 - **Curto em 4:3: vídeo no tamanho do Reels (9:16) com o quadro 4:3 dentro.** Está no **Novo projeto** e no botão do formato ao lado do nome (era o cartão **Clássico**, que saía em 1440×1080).
   - A edição é no quadro 4:3, e o vídeo sai em 1080×1920, com o resto da tela preto. Na tela **Exportar**, **Lugar do 4:3** deixa o quadro **Em cima** (o padrão) ou **No meio**, e o celular ao lado mostra como fica.
   - Para o arquivo 4:3 puro (1440×1080), escolha **Personalizado** na tela Exportar.

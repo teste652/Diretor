@@ -54,12 +54,12 @@ import { imageGetter } from './images';
 import { exportQueue, type QueueItem, remainingSeconds, useExportQueue } from './exportQueue';
 import { previewPool, previewSettled } from './Preview';
 import { copyCredits, creditsOf } from './sounds';
-import { fmtTime, playback, session, useMarks, usePlayback, useSession } from './store';
+import { fmtTime, parseClock, playback, session, useMarks, usePlayback, useSession } from './store';
 import { markedRange } from './timelineLogic';
 import { type ExportLook, projectRange, rangeLook } from '../core/exportRange';
 import { blocksExport, missingDialog, useMissing } from './MissingFiles';
 import { fileWatch } from './fileWatch';
-import { Icon, run, showToast } from './ui';
+import { Icon, run, showToast, TextField } from './ui';
 import { chooseProjectFps } from './projectFps';
 
 /** Nome do formato na fila: "TikTok", "YouTube", "1080×1080". */
@@ -313,10 +313,17 @@ export function ExportPage() {
   useEffect(() => void getQsv().then(setQsv), []);
 
   // Trecho marcado com I e O na tela Editar: dá para exportar só ele (para mandar um pedaço para aprovar).
-  const range = markedRange(useMarks());
+  // Aqui também se digita o começo e o fim: o que foi digitado vale nesta tela e não mexe nas marcas.
+  const marked = markedRange(useMarks());
+  const total = exportDuration(project);
   const [onlyRange, setOnlyRange] = useState(false);
-  const useRange = onlyRange && !!range;
-  const toExport = useMemo(() => (useRange && range ? projectRange(project, range[0], range[1]) : project), [project, useRange, range?.[0], range?.[1]]);
+  const [typed, setTyped] = useState<[number, number] | null>(null);
+  useEffect(() => setTyped(null), [marked?.[0], marked?.[1]]);
+  const [from, to] = typed ?? marked ?? [0, total];
+  const range: [number, number] = [Math.min(from, total), Math.min(to, total)];
+  const toExport = useMemo(() => (onlyRange && range[1] > range[0] ? projectRange(project, range[0], range[1]) : project), [project, onlyRange, range[0], range[1]]);
+  // (O trecho que é o vídeo todo sai como o vídeo todo.)
+  const useRange = toExport !== project;
   // Rascunho rápido: vale só para este clique (não fica guardado, para um vídeo de publicar nunca sair em rascunho sem querer).
   const [draft, setDraft] = useState(false);
   const settings: ExportSettings = { ...prefs, preset, draft: draft && prefs.content !== 'audio' };
@@ -376,8 +383,8 @@ export function ExportPage() {
     if (blocksExport(toExport, audioOnly).length) return missingDialog.set(true);
     if (session.openProposal?.status === 'active' && !confirm('Há um rascunho pendente. A exportação usa só o que já foi aceito. Continuar?')) return;
     const r = await queueExport({
-      project: useRange && range ? projectRange(session.project, range[0], range[1]) : session.project,
-      ...(useRange && range ? { look: rangeLook(session.project, range[0], range[1]) } : {}),
+      project: useRange ? projectRange(session.project, range[0], range[1]) : session.project,
+      ...(useRange ? { look: rangeLook(session.project, range[0], range[1]) } : {}),
       settings,
       platform: prefs.platform,
       name: useRange ? `${name} (trecho)` : name,
@@ -519,13 +526,19 @@ export function ExportPage() {
             ))}
           </div>
           <Switch
-            on={useRange}
-            disabled={!range}
+            on={onlyRange && !empty}
+            disabled={empty}
             onChange={setOnlyRange}
-            label={range ? `Só o trecho marcado (${fmtTime(range[0])} a ${fmtTime(range[1])})` : 'Só um trecho'}
-            note={range ? 'Bom para mandar um pedaço para aprovar. O projeto não muda.' : 'Marque o trecho na tela Editar (I e O, ou Shift+arrastar na régua) para exportar só ele.'}
+            label={marked ? `Só um trecho (marcado: ${fmtTime(marked[0])} a ${fmtTime(marked[1])})` : 'Só um trecho'}
+            note="Bom para mandar um pedaço para aprovar. O projeto não muda."
             testId="export-range"
           />
+          {onlyRange && !empty && (
+            <div className="ex-range">
+              <RangeField label="Começo" value={range[0]} fps={project.settings.fps} onSet={(v) => setTyped([Math.min(v, total), range[1]])} valid={(v) => v < range[1]} testId="export-range-from" />
+              <RangeField label="Fim" value={range[1]} fps={project.settings.fps} onSet={(v) => setTyped([range[0], Math.min(v, total)])} valid={(v) => v > range[0]} testId="export-range-to" />
+            </div>
+          )}
           {!audioOnly && (
             <Switch
               on={draft}
@@ -644,6 +657,25 @@ export function ExportPage() {
         </div>
       </section>
     </div>
+  );
+}
+
+/** Um tempo digitado ("8,5" ou "0:08.50"). O que não dá para usar volta ao de antes, com o motivo. */
+function RangeField(p: { label: string; value: number; fps: number; onSet: (v: number) => void; valid: (v: number) => boolean; testId: string }) {
+  return (
+    <label className="ex-range-field" title="Em segundos (8,5) ou minutos e segundos (1:02,5)">
+      <span>{p.label}</span>
+      <TextField
+        value={fmtTime(p.value, p.fps)}
+        onCommit={(text) => {
+          const v = parseClock(text);
+          if (v === null) return showToast('Não entendi esse tempo: use 8,5 ou 1:02,5.', true);
+          if (!p.valid(v)) return showToast('O fim precisa vir depois do começo.', true);
+          p.onSet(v);
+        }}
+        testId={p.testId}
+      />
+    </label>
   );
 }
 

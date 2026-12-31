@@ -3,7 +3,7 @@
 
 import { setTextInk, setTextSize } from './textWidth';
 import { boxReach, boxContent, boxPad, GROW_TIME, growingSize, paintBox, typedLines } from './textBox';
-import { ANCHOR_SIDE, BLEND_MODES, type CaptionClip, type Clip, type ClipColorKey, canHaveVideoFx, counterText, type EffectClip, findClip, type ImageClip, type ImageFit, type Layer3DClip, type Project, type ShapeClip, type TextStyle, type TitleClip, type VideoClip, type VisualClip, growSide, hasTextBox, in3D, is3D } from './model';
+import { ANCHOR_SIDE, parentOf, BLEND_MODES, type CaptionClip, type Clip, type ClipColorKey, canHaveVideoFx, counterText, type EffectClip, findClip, type ImageClip, type ImageFit, type Layer3DClip, type Project, type ShapeClip, type TextStyle, type TitleClip, type VideoClip, type VisualClip, growSide, hasTextBox, in3D, is3D } from './model';
 import { fxActiveAt, fxSpan } from './clipFx';
 import { evalClipProp, flatTurn, stretchOf } from './properties';
 import { hasColor } from './color/grade';
@@ -316,7 +316,14 @@ export function needsCanvasFrame(p: Project, t: number, items: DrawItem[] = draw
 /** O que se desenha, do fundo para a frente: as camadas planas, as transições e cada grupo seguido de camadas 3D. */
 export type DrawItem =
   | Layer
-  | { kind: 'scene'; clips: Layer3DClip[]; /** Uma camada só, com mistura, luz da cena ou desfoque. */ soft?: boolean }
+  | {
+      kind: 'scene';
+      clips: Layer3DClip[];
+      /** Uma camada só, com mistura, luz da cena ou desfoque. */
+      soft?: boolean;
+      /** Do mesmo grupo 3D, já desenhadas numa cena de antes: não aparecem de novo, mas escondem o que está atrás delas. */
+      hide?: Layer3DClip[];
+    }
   /**
    * Um grupo que vale como uma peça só: as camadas dele se juntam à parte e entram no quadro de uma vez, com a opacidade
    * do grupo e, com `wrap`, a máscara, o molde, o desfoque, a sombra, a mistura e o efeito dele.
@@ -400,7 +407,7 @@ function cutByWaves(p: Project, t: number, items: DrawItem[]): DrawItem[] {
         if (!cuts) run.push(c);
         else {
           flush();
-          out.push(piece({ kind: 'scene', clips: [c], ...(l.soft ? { soft: true } : {}) }, cuts));
+          out.push(piece({ ...l, clips: [c] }, cuts));
         }
       }
       flush();
@@ -704,6 +711,36 @@ function spaceQuad(p: Project, c: Layer3DClip, t: number): [Vec3, Vec3, Vec3, Ve
   return [apply(m, [-w, -h, 0]), apply(m, [w, -h, 0]), apply(m, [w, h, 0]), apply(m, [-w, h, 0])];
 }
 
+/** Marca de uma camada que entra sozinha na cena partida (não é um grupo). */
+const ALONE = '#';
+
+/** Quem está mais para fora na corrente de grupos e camadas 3D que a camada segue (ela mesma, se não segue ninguém). */
+function rootOf(p: Project, c: Layer3DClip): string {
+  let at: Clip = c;
+  const seen = new Set<string>();
+  while (!seen.has(at.id)) {
+    seen.add(at.id);
+    const par: Clip | undefined = parentOf(p, at);
+    if (!par || !is3D(par)) break;
+    at = par;
+  }
+  return at.id;
+}
+/** A camada esconde o que está atrás dela: inteira, sem recorte por outra, mistura nem desfoque. */
+const hides = (c: Layer3DClip, t: number): boolean =>
+  evalClipProp(c, 'opacity', t) >= 0.999 && !blendOp(c) && !('blur' in c && c.blur) && !('matte' in c && c.matte) && !c.glue?.inside && !isGlass(c) && !(c.kind === 'shape' && c.group);
+
+/** Em cada cena de `items` (e de dentro dos grupos), o que do mesmo grupo 3D já foi desenhado antes: `past`. */
+function hideBehind(p: Project, items: DrawItem[], past: Map<string, Layer3DClip[]>): void {
+  for (const l of items) {
+    if (l.kind === 'group') hideBehind(p, l.items, past);
+    else if (l.kind === 'scene') {
+      const hide = [...new Set(l.clips.map((c) => rootOf(p, c)))].flatMap((id) => past.get(id) ?? []);
+      if (hide.length) l.hide = [...hide, ...(l.hide ?? [])];
+    }
+  }
+}
+
 function itemsOf(p: Project, t: number, layers: Layer[], lens: Lens | null): DrawItem[] {
   const out: DrawItem[] = [];
   const put = (c: Layer3DClip) => {
@@ -732,7 +769,9 @@ function itemsOf(p: Project, t: number, layers: Layer[], lens: Lens | null): Dra
       const s = sets.get(f?.id ?? '');
       return s && (s.length > 1 || f?.wrap) ? s : null;
     };
-    if (!list.some(together)) {
+    // A camada com sombra, desfoque ou mistura é desenhada à parte, sem ver a distância das outras: ela também parte a
+    // cena (o número com sombra na tela do celular some quando o celular vira de costas).
+    if (!list.some(together) && (lens || list.length < 2 || !list.some(apartIn3D))) {
       for (const c of list) {
         if (lens) run.push({ c, look: lensLook(p, c, t, lens) });
         else put(c);
@@ -750,7 +789,7 @@ function itemsOf(p: Project, t: number, layers: Layer[], lens: Lens | null): Dra
     });
     // Entre as que tanto faz (não se cobrem), as do mesmo grupo ficam seguidas e as soltas vêm antes de abrir um grupo:
     // menos pedaços para juntar.
-    const setOf = (i: number) => (together(list[i]) ? fadeOf(list[i])!.id : null);
+    const setOf = (i: number) => (together(list[i]) ? fadeOf(list[i])!.id : apartIn3D(list[i]) || isGlass(list[i]) ? `${ALONE}${i}` : null);
     const rank = paintOrder(quads, cam, p.settings.width, p.settings.height, (i, last) => (last !== null && setOf(i) && setOf(i) === setOf(last) ? 2 : setOf(i) ? 0 : 1));
     const sorted = list.map((c, i) => ({ c, r: rank[i] })).sort((a, b) => a.r - b.r);
     // Cada pedaço seguido (as soltas, ou as de um grupo) volta à ordem das camadas: dentro dele, a cena decide quem
@@ -760,13 +799,22 @@ function itemsOf(p: Project, t: number, layers: Layer[], lens: Lens | null): Dra
       const run: Layer3DClip[] = [];
       while (i < sorted.length && setOf(list.indexOf(sorted[i].c)) === id) run.push(sorted[i++].c);
       const inside = list.filter((x) => run.includes(x));
-      if (id) out.push(groupItem(fadeOf(inside[0])!, itemsOf(p, t, inside.map((clip) => ({ kind: 'clip', clip: liftOuter(clip) })), lens)));
+      if (id && !id.startsWith(ALONE)) out.push(groupItem(fadeOf(inside[0])!, itemsOf(p, t, inside.map((clip) => ({ kind: 'clip', clip: liftOuter(clip) })), lens)));
       else for (const c of inside) put(lens ? throughLens(c, lensLook(p, c, t, lens)) : c);
     }
   };
   let in3D: Layer3DClip[] = [];
+  // Uma camada plana no meio parte o grupo 3D em duas cenas: a segunda continua sabendo o que há na primeira.
+  const past = new Map<string, Layer3DClip[]>();
   const close = () => {
+    if (!in3D.length) return;
+    const from = out.length;
     scene(in3D);
+    if (past.size) hideBehind(p, out.slice(from), past);
+    for (const c of in3D) {
+      const id = c.parentId && hides(c, t) ? rootOf(p, c) : null;
+      if (id) past.set(id, [...(past.get(id) ?? []), c]);
+    }
     in3D = [];
   };
   for (const l of fadeGroups(p, t, layers, lens)) {
@@ -2666,10 +2714,11 @@ export function sceneSource(p: Project, t: number, opts: RenderOptions, k: numbe
  */
 /**
  * A cena das camadas 3D `clips` no instante, com o molde de cada camada recortada por outra (do tamanho da imagem da
- * cena, `k` pixels do canvas por pixel do projeto).
+ * cena, `k` pixels do canvas por pixel do projeto). `hide`: as camadas que só escondem o que está atrás delas.
  */
-export function sceneWithMattes(p: Project, t: number, clips: Layer3DClip[], opts: RenderOptions, k: number): Scene3D {
+export function sceneWithMattes(p: Project, t: number, clips: Layer3DClip[], opts: RenderOptions, k: number, hide?: Layer3DClip[]): Scene3D {
   const scene = sceneAt(p, t, clips, undefined, opts.dragOffset, opts.shownTime);
+  if (hide?.length) scene.occluders = sceneAt(p, t, hide, scene.camera, opts.dragOffset, opts.shownTime).nodes;
   if (!opts.scene3d) return scene;
   for (const n of scene.nodes) {
     if (!matteAt(p, n.clip, t)) continue;
@@ -2682,7 +2731,7 @@ export function sceneWithMattes(p: Project, t: number, clips: Layer3DClip[], opt
 /** Uma cena com várias camadas entra inteira no quadro: sem sombra, desfoque nem luz de uma delas. */
 const SCENE = { kind: 'shape', props: {} } as unknown as ShapeClip;
 
-function drawScene(ctx: Ctx2D, p: Project, clips: Layer3DClip[], t: number, opts: RenderOptions, k: number): void {
+function drawScene(ctx: Ctx2D, p: Project, clips: Layer3DClip[], t: number, opts: RenderOptions, k: number, hide?: Layer3DClip[]): void {
   const { width: W, height: H } = p.settings;
   const cw = Math.max(1, Math.round(W * k));
   const ch = Math.max(1, Math.round(H * k));
@@ -2690,7 +2739,9 @@ function drawScene(ctx: Ctx2D, p: Project, clips: Layer3DClip[], t: number, opts
   if (opts.scene3d && clips.length === 1 && isGlass(clips[0]) && glassPass && hasOffscreen()) return drawGlassScene(ctx, p, clips[0], t, opts, k);
   const shoot = (s?: Shot) => {
     const at = s ? { p: s.p, t: s.t, clips: s.clips as Layer3DClip[] } : { p, t, clips };
-    return opts.scene3d?.(sceneWithMattes(at.p, at.t, at.clips, opts, k), cw, ch, sceneSource(p, t, opts, k), k) ?? null;
+    // (No rastro, quem esconde também está no lugar daquele instante.)
+    const over = s && hide ? hide.map((c) => (s.p.clips.find((x) => x.id === c.id) as Layer3DClip | undefined) ?? c) : hide;
+    return opts.scene3d?.(sceneWithMattes(at.p, at.t, at.clips, opts, k, over), cw, ch, sceneSource(p, t, opts, k), k) ?? null;
   };
   const apart = !!opts.scene3d && hasOffscreen();
   const soft = apart && clips.length === 1 && apartIn3D(clips[0]);
@@ -3227,7 +3278,7 @@ export function renderFrame(ctx: Ctx2D, p: Project, t: number, opts: RenderOptio
       continue;
     }
     if (l.kind === 'scene') {
-      drawScene(ctx, p, l.clips, t, opts, k);
+      drawScene(ctx, p, l.clips, t, opts, k, l.hide);
       continue;
     }
     if (l.kind === 'transition') {
@@ -3287,7 +3338,7 @@ function behindTexts(ctx: Ctx2D, items: DrawItem[], opts: RenderOptions, cw: num
 function drawItems(g: Ctx2D, p: Project, items: DrawItem[], t: number, opts: RenderOptions, k: number, level: number): void {
   for (const l of items) {
     if (l.kind === 'group') drawGroup(g, p, l, t, opts, k, level + 1);
-    else if (l.kind === 'scene') drawScene(g, p, l.clips, t, opts, k);
+    else if (l.kind === 'scene') drawScene(g, p, l.clips, t, opts, k, l.hide);
     else if (l.kind === 'clip') drawFlat(g, p, l.clip, t, opts, k);
   }
 }

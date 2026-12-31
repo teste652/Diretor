@@ -29,6 +29,8 @@ import {
   type TitleClip,
   type VideoClip,
   DEFAULT_SOLID,
+  type Solid3D,
+  SOLID_ROUND_MAX,
   clipLabel,
   findClip,
   in3D,
@@ -73,6 +75,7 @@ import { imageGetter, imagePool, isImagePath } from './images';
 import { importImage, importPaths } from './MediaPanel';
 import { onPreviewDrawn, previewPool, togglePlay, liveFrames } from './Preview';
 import { fmtTime, playback, session, usePlayback, useSession } from './store';
+import { CurlSection } from './CurlPanel';
 import { AnchorField, FlipRow, StretchRows } from './Inspector';
 import { LookRow, ShapeSection } from './LookPanel';
 import { ColorField, Icon, NumberField, TextField, run, showToast } from './ui';
@@ -416,6 +419,12 @@ function ResetButton({ clip: c, values, time: t, label }: { clip: Clip; values: 
   );
 }
 
+/** Ligar a borda arredondada já com um raio que se vê; desligar volta ao chanfro pequeno. */
+function roundOn(solid: Solid3D | undefined, on: boolean): Partial<Solid3D> {
+  const depth = solid && solid.depth > 0 ? solid.depth : DEFAULT_SOLID.depth;
+  return { round: on, depth, bevel: on ? Math.max(solid?.bevel ?? 0, Math.round(depth / 2)) : Math.min(solid?.bevel ?? 0, 60) };
+}
+
 function PropsPanel({ project: p, clip: c, time: t }: { project: Project; clip: Clip; time: number }) {
   const [more, setMore] = useState(false);
   const v = (prop: string) => propAtPlayhead(c, prop, t).value;
@@ -502,6 +511,7 @@ function PropsPanel({ project: p, clip: c, time: t }: { project: Project; clip: 
               </div>
               <StretchRows key={c.id} clip={c} time={t} />
               <FlipRow clip={c} />
+              {c.kind === 'image' && !c.behind && <CurlSection key={`curl-${c.id}`} clip={c} time={t} />}
             </>
           )}
           {solidKind && (
@@ -513,12 +523,20 @@ function PropsPanel({ project: p, clip: c, time: t }: { project: Project; clip: 
                   <NumberField value={solid?.depth ?? 0} min={0} max={1000} step={1} digits={0} onCommit={(depth) => setSolid({ depth }, 'Profundidade')} testId="solid-depth" />
                 </div>
                 {c.kind !== 'image' && !(c.kind === 'title' && solid?.drawn) && (
-                  <div className="unit-field labeled" title="Borda arredondada do volume">
-                    <span>Chanfro</span>
-                    <NumberField value={solid?.bevel ?? 0} min={0} max={60} step={1} digits={0} onCommit={(bevel) => setSolid({ bevel }, 'Chanfro')} />
+                  <div className="unit-field labeled" title={solid?.round ? 'Raio da borda arredondada (px)' : 'Corte da borda do volume (px)'}>
+                    <span>{solid?.round ? 'Raio' : 'Chanfro'}</span>
+                    <NumberField value={solid?.bevel ?? 0} min={0} max={solid?.round ? SOLID_ROUND_MAX : 60} step={1} digits={0} onCommit={(bevel) => setSolid({ bevel }, 'Chanfro')} testId="solid-bevel" />
                   </div>
                 )}
               </div>
+              {c.kind !== 'image' && !(c.kind === 'title' && solid?.drawn) && (
+                <label className="row" style={{ gap: 6, margin: '6px 0', alignItems: 'center' }} title="A frente desce até a lateral numa curva lisa, como a lataria de um carro. O Chanfro vira o raio da curva e pode ser bem maior.">
+                  <input type="checkbox" checked={!!solid?.round} onChange={(e) => setSolid(roundOn(solid, e.target.checked), e.target.checked ? 'Borda arredondada' : 'Borda reta')} data-testid="solid-round" />
+                  <span className="hint" style={{ margin: 0 }}>
+                    Borda arredondada
+                  </span>
+                </label>
+              )}
               {c.kind === 'title' && (
                 <label className="row" style={{ gap: 6, margin: '6px 0', alignItems: 'center' }} title="A frente continua com o degradê, o contorno e a animação das letras; o volume sai do contorno. Desligado, a letra vira uma cor só, com chanfro.">
                   <input
