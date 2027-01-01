@@ -313,10 +313,12 @@ if (installed) delete appEnv.DIRETOR_FFMPEG; // o app instalado tem de usar o ff
   await cel.getByTestId('phone-send').click();
   await pc.getByTestId('phone-pill').filter({ hasText: 'A IA está editando' }).waitFor({ timeout: 30_000 });
   // O computador desliga no meio da edição: ao voltar, o pedido começa de novo sozinho, sem ninguém pedir.
-  // Espera o processo acabar: no Windows, aberto antes disso, o Diretor novo acha que já há um aberto e sai.
+  // No Windows, appC.process() é o cmd que abriu o app: derruba o processo principal pelo número dele e espera acabar,
+  // senão o Diretor novo acha que já há um aberto e sai.
+  const principal = await appC.evaluate(() => process.pid);
   const morto = new Promise((r) => appC.process().once('exit', r));
   console.log(t0(), 'pid', appC.process().pid); quem('antes de matar');
-  appC.process().kill('SIGKILL');
+  process.kill(principal, 'SIGKILL');
   await morto;
   console.log(t0(), 'morreu');
   [appC, pc] = await abrir();
