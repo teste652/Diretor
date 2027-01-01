@@ -4,6 +4,7 @@ Este arquivo registra mudanças para quem usa o Diretor e para continuar o traba
 
 ## Ainda não publicado
 
+- **A etiqueta que diz como a prévia está** (“Cópia leve 42%”, “Preparando 1 de 3”) aparecia cortada, só com as primeiras letras, quando a prévia estava estreita. Agora ela desce para baixo do tempo e dá para ler; os outros controles ficam no mesmo lugar.
 - **Vídeo novo começa por duas perguntas,** no resumo do pedido (Completar pedido): **qual estilo usar** e se você quer **fazer o título e a thumb antes**.
   - **Estilo:** aparecem os estilos guardados em Mídia › Estilos. Os que você marcar com **Já vir marcado nos vídeos novos** (na janela Estilos) já vêm escolhidos; dá para trocar, juntar ou ficar sem estilo na hora, e escolher só algumas partes.
   - **Título e thumb:** “Fazer antes” abre a tela Título e thumb e guarda o pedido no chat; “Depois” manda direto. Com o título já escolhido, a pergunta some e o título vai no resumo, para o vídeo cumprir o que ele promete. Não pergunta quando o pedido já fala da thumb.
