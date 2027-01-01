@@ -393,25 +393,48 @@ export function startTimes(spec: FilterSpec, duration: number): number[] {
   return want.filter((t) => t < Math.max(0.1, duration - 0.05));
 }
 
-/** Os quadros do resto: o meio de cada cena depois do começo, espalhados, e os do fim (1 s, 0,5 s e 0,1 s antes de acabar). */
+/** Entre dois quadros do resto a menos disto, não entra mais um (s). */
+const REST_GAP = 1.5;
+
+/**
+ * Os quadros do resto: os do fim (1 s, 0,5 s e 0,1 s antes de acabar) e, no meio, o centro de cada cena depois do começo.
+ * As vagas são poucas, então valem pelo tempo que cobrem: com cenas demais, ficam as mais afastadas umas das outras (e não
+ * uma sim, outra não, o que deixava trechos de vários segundos sem quadro nenhum); com vagas sobrando, entra um quadro no
+ * meio do maior trecho sem quadro, até não haver trecho maior que REST_GAP.
+ */
 export function restTimes(spec: FilterSpec, duration: number, cuts: number[], start: number[]): number[] {
   const max = Math.max(3, Math.min(15, factSetting(spec, 'quadros_resto')?.maximo ?? 14));
   const after = start.length ? Math.max(...start) : 0;
-  const far = (t: number, from: number[]) => from.every((x) => Math.abs(x - t) > 0.3);
+  const far = (t: number, from: number[], by = 0.3) => from.every((x) => Math.abs(x - t) > by);
   const end = [duration - 1, duration - 0.5, duration - 0.1].filter((t) => t > after + 0.3);
-  const bounds = [after, ...cuts.filter((c) => c > after + 0.2 && c < duration - 1.2), Math.max(after, duration - 1.2)];
-  let mids: number[] = [];
-  for (let i = 0; i + 1 < bounds.length; i++) {
-    const [a, b] = [bounds[i], bounds[i + 1]];
-    if (b - a < 0.25) continue;
-    // Cena longa: um quadro a cada uns 4 s, para a progressão não ficar num quadro só.
-    const n = Math.max(1, Math.round((b - a) / 4));
-    for (let k = 0; k < n; k++) mids.push(a + ((k + 0.5) * (b - a)) / n);
-  }
-  mids = mids.filter((t) => far(t, start));
+  const last = Math.max(after, duration - 1.2);
+  const inside = cuts.filter((c) => c > after + 0.2 && c < duration - 1.2).sort((x, y) => x - y);
+  const bounds = [after, ...inside, last];
+  const mids: number[] = [];
+  for (let i = 0; i + 1 < bounds.length; i++) if (bounds[i + 1] - bounds[i] >= 0.25) mids.push((bounds[i] + bounds[i + 1]) / 2);
   const room = Math.max(0, max - end.length);
-  if (mids.length > room) mids = room ? Array.from({ length: room }, (_, i) => mids[Math.round((i * (mids.length - 1)) / Math.max(1, room - 1))]) : [];
-  return [...new Set([...mids, ...end].map((t) => Math.round(t * 100) / 100))].sort((a, b) => a - b);
+  // As pontas do trecho a cobrir: o último quadro do começo e o primeiro do fim.
+  const edges = [after, end[0] ?? duration];
+  const gapTo = (t: number, from: number[]) => Math.min(...from.map((x) => Math.abs(x - t)));
+  const picked: number[] = [];
+  const pool = mids.filter((t) => far(t, start) && far(t, end));
+  while (picked.length < room && pool.length) {
+    let best = 0;
+    for (let i = 1; i < pool.length; i++) if (gapTo(pool[i], [...edges, ...picked]) > gapTo(pool[best], [...edges, ...picked]) + 1e-9) best = i;
+    picked.push(pool.splice(best, 1)[0]);
+  }
+  while (picked.length < room) {
+    const line = [...edges, ...picked].sort((x, y) => x - y);
+    let at = 0;
+    for (let i = 1; i + 1 < line.length; i++) if (line[i + 1] - line[i] > line[at + 1] - line[at] + 1e-9) at = i;
+    if (line[at + 1] - line[at] <= REST_GAP) break;
+    let t = (line[at] + line[at + 1]) / 2;
+    // Em cima de um corte o quadro sai misturado: um pouco depois dele.
+    const cut = inside.find((c) => Math.abs(c - t) < 0.15);
+    if (cut !== undefined) t = cut + 0.2;
+    picked.push(t);
+  }
+  return [...new Set([...picked, ...end].map((t) => Math.round(t * 100) / 100))].sort((x, y) => x - y);
 }
 
 /**
@@ -457,6 +480,7 @@ export const changeText = (c: Pick<MeasuredChange, 'tipo'>): string => CHANGE_WO
 export function filterInstructions(spec: FilterSpec): string {
   const aiNotes = spec.notas.filter((n) => !n.so_o_diretor);
   const typeName = (id: string) => byId(spec.tipos, id)?.nome ?? id;
+  const defined = aiNotes.filter((n) => n.descricao);
   const out = [
     ...spec.pedido,
     '',
@@ -471,6 +495,8 @@ export function filterInstructions(spec: FilterSpec): string {
     'CRITÉRIOS (código, bloco, tipo: critério. Como checar.)',
     ...spec.criterios.map((c) => `- ${c.codigo}, ${c.bloco}, ${typeName(c.tipo)}: ${c.criterio}. Como checar: ${c.como_checar}.${c.segundo_obrigatorio ? '' : ' Vale para o vídeo inteiro: o segundo pode ficar de fora.'}${c.referencia ? ` Referência: ${c.referencia}` : ''}`),
     ...spec.tipos.map((t) => `- ${t.nome}: ${t.descricao}`),
+    // A definição de cada nota, quando o arquivo traz: sem ela, a IA decide sozinha onde acaba "fraco" e começa "faltou".
+    ...(defined.length ? ['', 'NOTAS (nota: quando usar)', ...defined.map((n) => `- ${n.id} (${n.nome}): ${n.descricao}`)] : []),
     '',
     'REGRAS DE JULGAMENTO',
     ...spec.regras_de_julgamento.map((t) => `- ${t}`),
@@ -499,8 +525,11 @@ export interface SheetNote {
   what: string;
 }
 
-/** Teto das instruções na linha de comando da IA: a do Windows inteira tem no máximo 32.767 caracteres. */
-export const INSTRUCTIONS_MAX = 20_000;
+/**
+ * Teto das instruções na linha de comando da IA: a do Windows inteira tem no máximo 32.767 caracteres, e cada aspa e cada
+ * quebra de linha das instruções ocupa mais de um (a folga cobre isso e o resto da linha).
+ */
+export const INSTRUCTIONS_MAX = 24_000;
 
 /**
  * Um arquivo de critérios maior que o teto não cabe na linha de comando: as regras vão então no começo da mensagem, e a
