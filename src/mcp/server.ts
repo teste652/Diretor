@@ -615,13 +615,34 @@ export function createServer(call: typeof callEditor = callEditor): McpServer {
     async (args, extra) => text(await call('get_short_checks', args, extra.signal)),
   );
 
+  server.tool(
+    'suggest_covers',
+    'Acha os melhores quadros do vídeo em pé aberto (Reels, TikTok, Shorts) para a capa: uma folha numerada, já sem a legenda, com o segundo de cada quadro, os títulos que aparecem nele (id e texto) e o que o vídeo diz. São os mesmos que o usuário vê na tela Exportar. Use quando ele pedir uma capa e, sem ele pedir, antes de exportar a versão final de um vídeo curto. Depois faça a capa com create_cover. Com state "pending", chame de novo.',
+    {},
+    async (args, extra) => withImage(await call('suggest_covers', args, extra.signal)),
+  );
+
+  server.tool(
+    'create_cover',
+    'Faz a capa de um vídeo em pé (PNG de 1080x1920): o quadro do vídeo em time, sem a legenda, com uma frase grande por cima. Salva na pasta dos vídeos exportados (nunca sobrescreve) e põe na tela Título e thumb, em camadas que o usuário ajusta. O vídeo não muda. A frase: de 1 a 4 palavras, em 1 ou 2 linhas, em maiúsculas, com o mais forte do vídeo e que faça sentido sozinha ("1 MILHÃO" / "POR MÊS", e não só "MILHÃO"); só o que o vídeo diz ou mostra, nunca número ou promessa inventados. Confira a imagem que volta antes de dizer que terminou.',
+    {
+      time: z.number().min(0).describe('O instante do quadro, em segundos da linha do tempo (o time do suggest_covers, ou outro).'),
+      lines: z.array(z.object({ text: z.string().min(1).max(28), color: z.string().regex(/^#[0-9a-fA-F]{6}$/).optional().describe('Sem isto: a primeira linha branca, as outras amarelas.') })).max(3).optional().describe('A frase, uma linha por item. Sem isto: só o quadro.'),
+      place: z.enum(['cima', 'meio', 'baixo']).optional().describe('Onde a frase fica, sem cobrir o rosto nem o objeto principal (padrão: baixo).'),
+      hide: z.array(z.string().max(256)).max(200).optional().describe('Ids de camadas do projeto que não aparecem na capa (um título que repete a frase ou fica embaixo dela).'),
+      captions: z.boolean().optional().describe('true: deixar a legenda do vídeo no quadro.'),
+      replace: z.boolean().optional().describe('true: trocar a capa que o usuário já tem na tela Título e thumb. Só se ele pedir.'),
+    },
+    async (args, extra) => withImage(await call('create_cover', args, extra.signal)),
+  );
+
   server.tool('editor_status', 'Confere se o editor está aberto; mostra revisão, presets e propriedades animáveis.', {}, async (_args, extra) =>
     text(await call('status', {}, extra.signal)),
   );
 
   server.tool(
     'export_video',
-    'Põe o vídeo na fila de exportação do Diretor (a mesma da tela Exportar). Vai o projeto como está gravado: um rascunho ainda não aceito não entra. content: "both" (padrão: vídeo com som, MP4), "video" (só a imagem, MP4 sem som) ou "audio" (só o som, sem imagem: audioFormat "mp3" ou "wav"; format, platform, width, height e quickSync não contam). format: "vertical" (TikTok, Reels e Shorts, 1080x1920), "youtube" (1920x1080), "youtube4k" (3840x2160) ou "custom" (width e height; o que faltar vem do projeto). Projeto 4:3 (1440x1080): sem format sai em "vertical", com o quadro 4:3 dentro do 1080x1920; place "top" (em cima, para seguir à vista com os comentários abertos) ou "middle" (no meio). Sem format: o que combina com o tamanho do projeto. O FPS é sempre o do projeto (o "fps" do get_context, escolhido pelo usuário): não dá para exportar em outro nem trocar o do projeto. platform (tiktok, reels, shorts) só dá o nome da versão em pé. volume: "redes" (o padrão, Redes sociais: −9 LUFS, alto como uma música lançada, para ouvir no celular), "confortavel" (−12 LUFS, um pouco mais baixo: abaixa o som alto e sobe o baixo no máximo 14 dB, então o chiado não sobe muito) ou "original" (igual à linha do tempo). Nos dois primeiros, um limitador segura os picos. quality, volume, audioFormat, quickSync e name (nome do arquivo, sem extensão): sem eles, valem os da tela Exportar. Nunca sobrescreve: se o nome já existe, o formato entra no nome. A fila roda um arquivo por vez, sozinha, e o Diretor avisa o usuário quando cada um fica pronto. Para vários formatos ("TikTok e YouTube"), chame uma vez por formato. draft: true = rascunho rápido para conferir a montagem (720p, metade dos quadros por segundo quando o projeto passa de 30 fps, sem o Rastro ao andar; o nome ganha "(rascunho)"): use nas exportações de teste de projeto pesado e deixe a exportação cheia só para o vídeo final.',
+    'Põe o vídeo na fila de exportação do Diretor (a mesma da tela Exportar). Vai o projeto como está gravado: um rascunho ainda não aceito não entra. content: "both" (padrão: vídeo com som, MP4), "video" (só a imagem, MP4 sem som) ou "audio" (só o som, sem imagem: audioFormat "mp3" ou "wav"; format, platform, width, height e quickSync não contam). format: "vertical" (TikTok, Reels e Shorts, 1080x1920), "youtube" (1920x1080), "youtube4k" (3840x2160) ou "custom" (width e height; o que faltar vem do projeto). Projeto 4:3 (1440x1080): sem format sai em "vertical", com o quadro 4:3 dentro do 1080x1920; place "top" (em cima, para seguir à vista com os comentários abertos) ou "middle" (no meio). Sem format: o que combina com o tamanho do projeto. O FPS é sempre o do projeto (o "fps" do get_context, escolhido pelo usuário): não dá para exportar em outro nem trocar o do projeto. platform (tiktok, reels, shorts) só dá o nome da versão em pé. volume: "redes" (o padrão, Redes sociais: −9 LUFS, alto como uma música lançada, para ouvir no celular), "confortavel" (−12 LUFS, um pouco mais baixo: abaixa o som alto e sobe o baixo no máximo 14 dB, então o chiado não sobe muito) ou "original" (igual à linha do tempo). Nos dois primeiros, um limitador segura os picos. quality, volume, audioFormat, quickSync e name (nome do arquivo, sem extensão): sem eles, valem os da tela Exportar. Nunca sobrescreve: se o nome já existe, o formato entra no nome. A fila roda um arquivo por vez, sozinha, e o Diretor avisa o usuário quando cada um fica pronto. Para vários formatos ("TikTok e YouTube"), chame uma vez por formato. Antes de exportar a versão final de um vídeo curto em pé, faça também a capa (suggest_covers e create_cover). draft: true = rascunho rápido para conferir a montagem (720p, metade dos quadros por segundo quando o projeto passa de 30 fps, sem o Rastro ao andar; o nome ganha "(rascunho)"): use nas exportações de teste de projeto pesado e deixe a exportação cheia só para o vídeo final.',
     {
       format: z.enum(['vertical', 'youtube', 'youtube4k', 'custom']).optional(),
       platform: z.enum(['tiktok', 'reels', 'shorts']).optional(),

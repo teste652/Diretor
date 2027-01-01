@@ -6,7 +6,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { describe, expect, it, vi } from 'vitest';
 import { buildContext } from '../src/core/api';
-import { COVER_H, COVER_W, coverForContext, coverNotes, ideasPrompt, normalizeCover, parseIdeas, parseTitles, personLayer, personPrompt, placeImage, sceneLayer, scenePrompt, textLayers, youtubeId, type CoverIdea } from '../src/core/cover';
+import { COVER_H, COVER_W, coverForContext, coverNotes, coverTall, phraseLayers, PROFILE_CROP, turnCover, ideasPrompt, normalizeCover, parseIdeas, parseTitles, personLayer, personPrompt, placeImage, sceneLayer, scenePrompt, textLayers, youtubeId, type CoverIdea } from '../src/core/cover';
 import { createProject, parseProject } from '../src/core/model';
 import { EditorSession } from '../src/core/session';
 import { claudeAskArgs, codexArgs, codexImagesDir, codexModelFor } from '../src/main/assistant';
@@ -127,6 +127,46 @@ describe('Codex e Claude sem o conector', () => {
   it('link do YouTube em qualquer formato', () => {
     for (const l of ['https://www.youtube.com/watch?v=dQw4w9WgXcQ&t=3', 'https://youtu.be/dQw4w9WgXcQ?si=1', 'https://www.youtube.com/watch?list=1&v=dQw4w9WgXcQ', 'https://youtube.com/shorts/dQw4w9WgXcQ']) expect(youtubeId(l)).toBe('dQw4w9WgXcQ');
     expect(youtubeId('https://exemplo.com/watch?v=dQw4w9WgXcQ')).toBeNull();
+  });
+});
+
+describe('capa em pé', () => {
+  const measure = (t: string) => t.length * 70;
+  const lines = [{ text: '1 MILHÃO', color: '#ffffff' }, { text: 'POR MÊS', color: '#ffd23f' }];
+  const reels = { width: 1080, height: 1920 };
+  it('vídeo em pé começa em pé; a thumb deitada que já existia continua deitada', () => {
+    expect(coverTall(undefined, reels)).toBe(true);
+    expect(coverTall(undefined, { width: 1920, height: 1080 })).toBe(false);
+    expect(coverTall({ layers: [sceneLayer('/a.png', 0.5625)] }, reels)).toBe(false);
+    expect(coverTall({ tall: true, layers: [] }, { width: 1920, height: 1080 })).toBe(true);
+  });
+  it('a frase cabe inteira no corte do perfil, em qualquer lugar, e só o que sai dele é avisado', () => {
+    for (const place of ['cima', 'meio', 'baixo'] as const) {
+      const l = phraseLayers(lines, place, measure);
+      for (const t of l) {
+        expect(t.y - t.size / 2).toBeGreaterThanOrEqual(PROFILE_CROP.y);
+        expect(t.y + t.size / 2).toBeLessThanOrEqual(PROFILE_CROP.y + PROFILE_CROP.h);
+      }
+      expect(coverNotes({ layers: l }, true).every((n) => n.ok)).toBe(true);
+      expect(coverNotes({ layers: [{ ...l[0], y: 130 }] }, true).some((n) => !n.ok && /cortado no perfil/.test(n.text))).toBe(true);
+    }
+  });
+  it('virar de em pé para deitada mantém os lugares, e o cenário cobre tudo', () => {
+    const tall = [sceneLayer('/a.png', 16 / 9, true), ...phraseLayers(lines, 'baixo', measure)];
+    expect(tall[0]).toMatchObject({ x: 540, y: 960, w: 1080 });
+    const wide = turnCover(tall, true, false);
+    expect(wide[0]).toMatchObject({ x: 960, y: 540, w: 1920 });
+    expect(wide[1].y / COVER_H).toBeCloseTo(tall[1].y / COVER_W, 2);
+    expect(turnCover(wide, false, true)[0]).toMatchObject({ x: 540, y: 960, w: 1080 });
+  });
+  it('o quadro do vídeo e a faixa escura ficam gravados no projeto', () => {
+    const scene = { ...sceneLayer('/a.png', 16 / 9, true), still: { at: 2.5, hide: ['leg1'] } };
+    const c = { tall: true, layers: [scene, ...phraseLayers(lines, 'baixo', measure)] };
+    expect(normalizeCover(JSON.parse(JSON.stringify(c)))).toEqual(c);
+  });
+  it('o pedido do cenário e o das ideias falam em 9:16', () => {
+    expect(scenePrompt(parseIdeas(JSON.stringify({ ideas: [idea()] }))[0], true)).toMatch(/em pé, na proporção 9:16/);
+    expect(ideasPrompt({ theme: 'x', title: 'y', person: 'sem', hasReference: false, tall: true })).toMatch(/CAPA EM PÉ/);
   });
 });
 

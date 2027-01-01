@@ -217,6 +217,7 @@ export function listProjects(): ProjectCard[] {
     const meta = e.meta ?? { name: basename(e.path).replace(/\.diretor\.json$|\.json$/i, ''), width: 0, height: 0, fps: 0, duration: 0 };
     const thumb = e.thumbAt && existsSync(thumbPath(e.id)) ? thumbPath(e.id) : null;
     cards.push({
+      id: e.id,
       path: e.path,
       ...meta,
       fps: meta.fps ?? 0,

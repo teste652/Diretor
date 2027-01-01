@@ -33,6 +33,8 @@ const LONG = new Set([
   'add_style',
   // Montar (ou baixar), medir e avaliar um vídeo curto pelo filtro.
   'check_short_video',
+  // Olhar o vídeo em muitos instantes para achar a capa, e desenhar a escolhida no tamanho cheio.
+  'suggest_covers', 'create_cover',
   // Abrir outro projeto: espera a pessoa responder na tela.
   'open_project',
 ]);

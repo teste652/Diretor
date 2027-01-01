@@ -261,6 +261,7 @@ describe('formatos da exportação', () => {
     expect(candidateName('Vídeo do dia', 'YouTube', 1)).toBe('Vídeo do dia.mp4');
     expect(candidateName('Vídeo do dia', 'YouTube', 2)).toBe('Vídeo do dia (YouTube).mp4');
     expect(candidateName('Vídeo do dia', 'YouTube', 3)).toBe('Vídeo do dia (YouTube 2).mp4');
+    expect(candidateName('Viagem - capa', undefined, 2, 'png')).toBe('Viagem - capa (2).png');
     expect(candidateName('Vídeo do dia', undefined, 2)).toBe('Vídeo do dia (2).mp4');
     // Só o vídeo: "sem som" no nome; Só o áudio: a extensão do som, numerado como no Windows.
     expect(candidateName('Vídeo do dia', 'TikTok sem som', 2)).toBe('Vídeo do dia (TikTok sem som).mp4');

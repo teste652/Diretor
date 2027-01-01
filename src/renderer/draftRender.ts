@@ -97,7 +97,7 @@ const active = (j: DraftJob): boolean => j.state === 'waiting' || j.state === 'r
 export const projectKey = (p: Project, opts: { fps: number; start: number; end: number }): string => print([p, opts.fps, opts.start, opts.end]);
 
 /** FNV-1a do JSON, sem o número da revisão. */
-function print(value: unknown): string {
+export function print(value: unknown): string {
   const text = JSON.stringify(value, (k, v) => (k === 'revision' ? undefined : v));
   let h = 0x811c9dc5;
   for (let i = 0; i < text.length; i++) {

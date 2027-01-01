@@ -1,0 +1,96 @@
+// Uma Cloudflare de mentira para os testes: a API que o Diretor usa para pôr a caixa do celular no ar, e a própria caixa,
+// rodando o arquivo que o Diretor mandou (dist/phone/worker.js) com um R2 na memória.
+import { mkdtempSync, writeFileSync } from 'node:fs';
+import { createServer } from 'node:http';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import { pathToFileURL } from 'node:url';
+
+/** O R2 na memória, com o pedaço da API que a caixa usa. */
+export function memoryBucket() {
+  const files = new Map();
+  const bytes = async (v) => (v == null ? new Uint8Array() : new Uint8Array(await new Response(v).arrayBuffer()));
+  return {
+    files,
+    head: async (k) => (files.has(k) ? { size: files.get(k).length } : null),
+    get: async (k, o) => {
+      const f = files.get(k);
+      if (!f) return null;
+      const part = o?.range ? f.subarray(o.range.offset, o.range.offset + o.range.length) : f;
+      return { size: f.length, body: new Response(part).body, text: async () => new TextDecoder().decode(part) };
+    },
+    put: async (k, v) => void files.set(k, await bytes(v)),
+    delete: async (k) => void [k].flat().forEach((x) => files.delete(x)),
+    list: async ({ prefix = '', limit = 1000 }) => {
+      const keys = [...files.keys()].filter((k) => k.startsWith(prefix)).sort();
+      return { objects: keys.slice(0, limit).map((key) => ({ key, size: files.get(key).length })), truncated: keys.length > limit, cursor: '' };
+    },
+  };
+}
+
+const bodyOf = async (req) => {
+  const parts = [];
+  for await (const c of req) parts.push(c);
+  return Buffer.concat(parts);
+};
+const listen = (fn) =>
+  new Promise((ok) => {
+    const s = createServer((req, res) => fn(req, res).catch((e) => (res.writeHead(500), res.end(String(e?.stack ?? e)))));
+    s.listen(0, '127.0.0.1', () => ok({ server: s, url: `http://127.0.0.1:${s.address().port}` }));
+  });
+
+/** token: o que a API aceita. r2: o R2 já está ativo na conta. */
+export async function fakeCloudflare({ token = 'token-de-teste', r2 = true, accounts = [{ id: 'conta1', name: 'Conta de teste' }] } = {}) {
+  const bucket = memoryBucket();
+  const state = { token, r2, accounts, bucketMade: false, subdomain: null, script: null, enabled: false, uploads: 0, calls: [], bucket };
+  let env = null;
+
+  const box = await listen(async (req, res) => {
+    if (!state.script || !state.enabled) return res.writeHead(404).end('sem caixa');
+    const body = req.method === 'GET' || req.method === 'HEAD' ? undefined : await bodyOf(req);
+    const r = await state.script.fetch(new Request(`http://${req.headers.host}${req.url}`, { method: req.method, headers: req.headers, body: body?.length ? body : undefined }), env);
+    // O navegador do teste não está em https: o cookie perde o Secure só aqui.
+    const headers = Object.fromEntries([...r.headers].map(([k, v]) => [k, k === 'set-cookie' ? v.replace('; Secure', '') : v]));
+    res.writeHead(r.status, headers);
+    res.end(Buffer.from(await r.arrayBuffer()));
+  });
+
+  const api = await listen(async (req, res) => {
+    const path = req.url.replace(/^\/client\/v4/, '').split('?')[0];
+    const raw = await bodyOf(req);
+    state.calls.push(`${req.method} ${path}`);
+    const send = (status, result, error) => {
+      res.writeHead(status, { 'content-type': 'application/json' });
+      res.end(JSON.stringify({ success: !error, errors: error ? [error] : [], messages: [], result: result ?? null }));
+    };
+    if (req.headers.authorization !== `Bearer ${state.token}`) return send(403, null, { code: 9109, message: 'Invalid access token' });
+    if (path === '/accounts') return send(200, state.accounts);
+    const at = /^\/accounts\/(\w+)(\/.*)$/.exec(path);
+    if (!at || !state.accounts.some((a) => a.id === at[1])) return send(404, null, { code: 7003, message: 'Could not route' });
+    const op = `${req.method} ${at[2]}`;
+    if (op.includes('/r2/') && !state.r2) return send(403, null, { code: 10042, message: 'Please enable R2 through the Cloudflare Dashboard.' });
+    if (op === 'POST /r2/buckets') {
+      if (state.bucketMade) return send(409, null, { code: 10004, message: 'The bucket you tried to create already exists, and you own it.' });
+      state.bucketMade = true;
+      return send(200, { name: JSON.parse(raw).name });
+    }
+    if (/^DELETE \/r2\/buckets\//.test(op)) return bucket.files.size ? send(409, null, { code: 10008, message: 'The bucket you tried to delete is not empty.' }) : ((state.bucketMade = false), send(200, {}));
+    if (op === 'GET /workers/subdomain') return state.subdomain ? send(200, { subdomain: state.subdomain }) : send(404, null, { code: 10007, message: 'This account does not have a workers.dev subdomain.' });
+    if (op === 'PUT /workers/subdomain') return (state.subdomain = JSON.parse(raw).subdomain), send(200, { subdomain: state.subdomain });
+    if (/^PUT \/workers\/scripts\/[\w-]+$/.test(op)) {
+      const form = await new Response(raw, { headers: { 'content-type': req.headers['content-type'] } }).formData();
+      const meta = JSON.parse(await new Response(form.get('metadata')).text());
+      const file = join(mkdtempSync(join(tmpdir(), 'caixa-')), 'worker.mjs');
+      writeFileSync(file, Buffer.from(await form.get(meta.main_module).arrayBuffer()));
+      env = Object.fromEntries(meta.bindings.map((b) => [b.name, b.type === 'r2_bucket' ? bucket : b.text]));
+      state.script = (await import(pathToFileURL(file).href)).default;
+      state.uploads += 1;
+      return send(200, {});
+    }
+    if (/^POST \/workers\/scripts\/[\w-]+\/subdomain$/.test(op)) return (state.enabled = JSON.parse(raw).enabled), send(200, {});
+    if (/^DELETE \/workers\/scripts\/[\w-]+$/.test(op)) return (state.script = null), (state.enabled = false), send(200, {});
+    return send(404, null, { code: 7003, message: `Could not route ${op}` });
+  });
+
+  return { ...state, state, apiUrl: `${api.url}/client/v4`, boxUrl: box.url, bucket, close: () => (api.server.close(), box.server.close()) };
+}

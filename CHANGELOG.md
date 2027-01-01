@@ -4,6 +4,17 @@ Este arquivo registra mudanças para quem usa o Diretor e para continuar o traba
 
 ## Ainda não publicado
 
+- **Diretor no celular** (tela Projetos › **Celular**): de qualquer lugar, veja os projetos, assista ao vídeo como está e marque o que mudar. A IA edita no computador e o vídeo novo volta para o celular. No celular é um site leve, sem nada para instalar e sem edição.
+  - **Pedidos:** **Marcar aqui** põe uma marcação numerada no segundo em que o vídeo está; **Pedido geral** vale para o vídeo todo, com um estilo guardado se quiser. A resposta vem marcação por marcação, com o que não deu para fazer.
+  - **Editar sozinho:** ligado, a IA faz os pedidos sem cartão, roteiro nem pergunta, quando ninguém está mexendo no Diretor. Desligado, eles esperam o **Fazer agora**. Com ele ligado, o Claude de fora também abre projetos sem perguntar quando o Diretor está parado há 2 minutos.
+  - **Versões:** o projeto é guardado antes e depois de cada pedido, e um toque no celular volta para uma versão anterior. Se a edição para no meio (o uso do Claude acabou, o computador desligou), o projeto volta ao de antes e o pedido continua na fila.
+  - **Computador sempre pronto:** com o Editar sozinho, o Diretor não deixa o computador dormir na tomada e abre junto com o Windows. Uma atualização espera o pedido terminar.
+  - **Por onde passa:** por uma conta da própria pessoa na Cloudflare (Workers e R2, plano grátis), que o Diretor configura sozinho com um código. O computador só faz conexões de saída, e o celular entra por um QR code que vale uma vez. Os vídeos leves somam no máximo 8 GB (o grátis vai até 10): os mais antigos saem sozinhos.
+- **Capa para vídeos curtos:** num vídeo em pé, a tela Exportar mostra sozinha até quatro capas tiradas dos momentos mais bonitos do próprio vídeo, sem a legenda. Escolha uma e clique em **Baixar capa** (PNG ou JPG, 1080×1920). Não usa IA nem gasta o plano.
+  - **Com frase, pela IA:** com um clique, a IA escolhe três quadros e escreve uma frase curta e grande em cada um, só com o que o vídeo diz.
+  - **Ajustar** abre a capa na tela Título e thumb, que agora tem **Em pé** e **Deitada**: mude a frase, a cor, o lugar e a faixa escura de trás, e tire ou ponha de volta cada texto do vídeo que aparece no quadro. Criar a capa do zero com a IA também funciona em pé.
+  - **Corte do perfil** mostra o que o Instagram esconde na grade do perfil, e a tela avisa quando a frase fica cortada lá.
+  - Pela IA: `suggest_covers` mostra os quadros e `create_cover` grava a capa, sem trocar a que você já montou.
 - **A etiqueta que diz como a prévia está** (“Cópia leve 42%”, “Preparando 1 de 3”) aparecia cortada, só com as primeiras letras, quando a prévia estava estreita. Agora ela desce para baixo do tempo e dá para ler; os outros controles ficam no mesmo lugar.
 - **Vídeo novo começa por duas perguntas,** no resumo do pedido (Completar pedido): **qual estilo usar** e se você quer **fazer o título e a thumb antes**.
   - **Estilo:** aparecem os estilos guardados em Mídia › Estilos. Os que você marcar com **Já vir marcado nos vídeos novos** (na janela Estilos) já vêm escolhidos; dá para trocar, juntar ou ficar sem estilo na hora, e escolher só algumas partes.

@@ -16,10 +16,15 @@ import {
   personPrompt,
   placeImage,
   sceneLayer,
+  coverTall,
+  phraseLayers,
   scenePrompt,
+  sizeOf,
   textLayers,
   titlesPrompt,
+  turnCover,
 } from '../core/cover';
+import { type CoverDesign, coverScript, parseDesigns, PHRASE_RULES, phrasePrompt, without } from '../core/coverPicks';
 import { type AnsweredBy, chosenModelLabel, cleanPref, codexOptions, effortLabel, isCodexModelId, type ModelOption, type ModelPref, MODELS } from '../shared/aiModels';
 import { chat } from './chat';
 import type { DiretorApi } from '../preload/preload';
@@ -29,7 +34,7 @@ import { renderStill } from './frameImage';
 import { playback, session } from './store';
 import { run, showToast } from './ui';
 
-export type CoverJob = 'titulos' | 'ideias' | 'cena' | 'pessoa' | 'recorte';
+export type CoverJob = 'frases' | 'titulos' | 'ideias' | 'cena' | 'pessoa' | 'recorte';
 export interface CoverError {
   job: CoverJob;
   kind: AiKind;
@@ -78,6 +83,8 @@ const set = (patch: Partial<StudioState>) => {
 
 export const setCover = (patch: { [K in keyof Cover]?: Cover[K] | null }, label: string): boolean => run([{ op: 'setCover', set: patch }], label);
 const cover = (): Cover => session.project.cover ?? {};
+/** A capa deste projeto é em pé? */
+export const isTall = (): boolean => coverTall(session.project.cover, session.project.settings);
 const picked = (): CoverIdea | undefined => (cover().pick === undefined ? undefined : cover().ideas?.[cover().pick!]);
 
 /**
@@ -123,7 +130,7 @@ async function put(path: string, make: (ar: number) => CoverImage, label: string
 }
 
 async function cutAndPlace(path: string): Promise<boolean> {
-  return job<{ path: string }>('recorte', 'codex', () => window.diretor!.coverCutout(path), (r) => put(r.path, (ar) => personLayer(r.path, ar, picked()?.person?.side ?? 'centro'), 'Pessoa da thumb'));
+  return job<{ path: string }>('recorte', 'codex', () => window.diretor!.coverCutout(path), (r) => put(r.path, (ar) => personLayer(r.path, ar, picked()?.person?.side ?? 'centro', isTall()), 'Pessoa da thumb'));
 }
 
 export const studio = {
@@ -195,7 +202,7 @@ export const studio = {
       'ideias',
       kind,
       async (id) => {
-        const r = await studio.ask('capa', { id, kind, instructions: IDEA_RULES, text: ideasPrompt({ theme: c.theme ?? '', title: c.title ?? '', person, hasReference: !!c.reference }), reference: c.reference });
+        const r = await studio.ask('capa', { id, kind, instructions: IDEA_RULES, text: ideasPrompt({ theme: c.theme ?? '', title: c.title ?? '', person, hasReference: !!c.reference, tall: isTall() }), reference: c.reference });
         return 'text' in r && !parseIdeas(r.text, person).length ? { error: 'A IA respondeu de um jeito que não entendi. Tente de novo.' } : r;
       },
       (r) => {
@@ -215,9 +222,9 @@ export const studio = {
     // A foto é escolhida antes: depois disso a pessoa pode sair de perto.
     const photo = own ? await window.diretor!.coverPick('Escolher a foto da pessoa') : null;
     await fontsReady();
-    const texts = textLayers(idea, (text) => measureText({ text, font: 'Montserrat', weight: 900, size: 100 }).w);
+    const texts = textLayers(idea, measure, isTall());
     const bg: [string, string] = [idea.colors[0], darker(idea.colors[0])];
-    if (!setCover({ pick: index, bg, layers: texts }, `Ideia: ${idea.name}`)) return;
+    if (!setCover({ tall: isTall(), pick: index, bg, layers: texts }, `Ideia: ${idea.name}`)) return;
     if (photo && !(await cutAndPlace(photo))) return;
     if (!state.cli?.codex) return showToast('Sem o Codex, crie as imagens no ChatGPT com “Copiar pedido” e traga aqui.', false, { ms: 7000 });
     if (!(await studio.makeScene())) return;
@@ -227,7 +234,7 @@ export const studio = {
   makeScene(): Promise<boolean> {
     const idea = picked();
     if (!idea) return Promise.resolve(false);
-    return job<{ path: string }>('cena', 'codex', (id) => window.diretor!.coverImage({ id, prompt: scenePrompt(idea), name: `${session.project.name} cenário` }), (r) => put(r.path, (ar) => sceneLayer(r.path, ar), 'Cenário da thumb'));
+    return job<{ path: string }>('cena', 'codex', (id) => window.diretor!.coverImage({ id, prompt: scenePrompt(idea, isTall()), name: `${session.project.name} cenário` }), (r) => put(r.path, (ar) => sceneLayer(r.path, ar, isTall()), 'Cenário da thumb'));
   },
 
   async makePerson(): Promise<boolean> {
@@ -241,7 +248,7 @@ export const studio = {
   copyPrompt(role: 'scene' | 'person'): void {
     const idea = picked();
     if (!idea) return;
-    void navigator.clipboard.writeText(role === 'scene' ? scenePrompt(idea) : personPrompt(idea)).then(
+    void navigator.clipboard.writeText(role === 'scene' ? scenePrompt(idea, isTall()) : personPrompt(idea)).then(
       () => showToast('Pedido copiado: cole no ChatGPT, baixe a imagem e use “Trazer”.'),
       () => showToast('Não consegui copiar.', true),
     );
@@ -252,21 +259,75 @@ export const studio = {
     const path = await window.diretor!.coverPick(role === 'scene' ? 'Escolher o cenário' : role === 'person' ? 'Escolher a foto da pessoa' : 'Escolher a imagem');
     if (!path) return;
     if (role === 'person') return void (await cutAndPlace(path));
-    if (role === 'scene') return put(path, (ar) => sceneLayer(path, ar), 'Cenário da thumb');
+    if (role === 'scene') return put(path, (ar) => sceneLayer(path, ar, isTall()), 'Cenário da thumb');
     const id = `img${Date.now().toString(36)}`;
-    await put(path, (ar) => ({ id, kind: 'image', path, ar, w: Math.min(700, 700 / ar), x: 960, y: 540, rot: 0, shadow: 40, outline: 0, outlineColor: '#ffffff', sat: 100, light: 100 }), 'Imagem na thumb');
+    const size = sizeOf(isTall());
+    await put(path, (ar) => ({ id, kind: 'image', path, ar, w: Math.min(700, 700 / ar), x: size.w / 2, y: size.h / 2, rot: 0, shadow: 40, outline: 0, outlineColor: '#ffffff', sat: 100, light: 100 }), 'Imagem na thumb');
   },
 
   /** O quadro da agulha como cenário: a thumb combina com o vídeo porque é o vídeo. */
-  async fromVideo(): Promise<void> {
+  fromVideo: (): Promise<void> => studio.still(playback.get().time, []),
+
+  /** O quadro do vídeo no instante `at`, sem as camadas `hide`, como cenário. */
+  async still(at: number, hide: string[]): Promise<void> {
+    const scene = await keepStill(at, hide);
+    if (scene) setCover({ layers: placeImage(cover().layers ?? [], scene) }, 'Quadro do vídeo na capa');
+  },
+
+  /** Deitada (YouTube) ou em pé (Reels, TikTok e Shorts): o que já está montado vai junto. */
+  turn(tall: boolean): void {
+    const from = isTall();
+    if (from === tall) return;
+    const layers = cover().layers;
+    setCover({ tall, ...(layers ? { layers: turnCover(layers, from, tall) } : {}) }, tall ? 'Capa em pé' : 'Thumb deitada');
+  },
+
+  /** Uma capa sugerida vira a capa do projeto, em camadas: o quadro do vídeo e a frase. */
+  async useTile(t: CoverTile): Promise<boolean> {
+    const scene = await keepStill(t.at, t.hide, true);
+    return !!scene && setCover({ tall: true, pick: null, layers: [scene, ...phrase(t)] }, 'Capa do vídeo');
+  },
+
+  /** Salva a capa sugerida onde a pessoa escolher, sem mexer na capa do projeto. */
+  async saveTile(t: CoverTile): Promise<string | null> {
+    const file = await window.diretor!.frameChoosePath(`${fileName(session.project.name || 'vídeo')} - capa.png`);
+    if (!file) return null;
+    const r = await studio.writeTile(t, file);
+    if ('error' in r) return (showToast(r.error, true), null);
+    showToast(`Capa salva: ${r.path.split(/[\\/]/).pop()}`);
+    return r.path;
+  },
+
+  async writeTile(t: CoverTile, file: string): Promise<{ path: string } | { error: string }> {
     try {
-      const png = await renderStill(session.project, playback.get().time);
-      const r = await window.diretor!.coverKeep(`${session.project.name} quadro`, new Uint8Array(await png.arrayBuffer()));
-      if ('path' in r) await put(r.path, (ar) => sceneLayer(r.path, ar), 'Quadro do vídeo na thumb');
-      else if ('error' in r) showToast(r.error, true);
+      const img = await createImageBitmap(await renderStill(without(session.project, t.hide), t.at));
+      await fontsReady();
+      const png = await bake((g) => drawCover(g, undefined, phrase(t), sizeOf(true), { image: img, ar: img.height / img.width }), true);
+      img.close();
+      return await window.diretor!.frameWrite(file, png);
     } catch (e) {
-      showToast(e instanceof Error ? e.message : String(e), true);
+      return { error: e instanceof Error ? e.message : String(e) };
     }
+  },
+
+  /** A IA vê os melhores quadros, escolhe três e escreve a frase de cada um. */
+  async suggestPhrases(sheet: Uint8Array, frames: readonly { t: number; titles: { id: string; text: string }[] }[]): Promise<CoverDesign[] | null> {
+    const kind = state.writer;
+    const project = session.project;
+    let made: CoverDesign[] | null = null;
+    await job<{ text: string; by: AnsweredBy }>(
+      'frases',
+      kind,
+      async (id) => {
+        const r = await studio.ask('capa', { id, kind, instructions: PHRASE_RULES, text: phrasePrompt(frames, coverScript(project), project.cover?.title), jpeg: sheet });
+        return 'text' in r && !parseDesigns(r.text, frames).length ? { error: 'A IA respondeu de um jeito que não entendi. Tente de novo.' } : r;
+      },
+      (r) => {
+        made = parseDesigns(r.text, frames);
+        set({ answered: { by: r.by, loads: session.loads, what: 'frases' } });
+      },
+    );
+    return made;
   },
 
   async referenceFromLink(link: string): Promise<boolean> {
@@ -287,21 +348,56 @@ export const studio = {
       showToast(`Não encontrei esta imagem da thumb: ${missing.path}`, true, { ms: 6000 });
       return null;
     }
-    const name = (c.title || session.project.name || 'thumb').replace(/[\\/:*?"<>|]+/g, ' ').replace(/\s+/g, ' ').trim();
-    const file = await window.diretor!.frameChoosePath(`${name} - thumb.jpg`);
+    const tall = isTall();
+    const name = fileName((!tall && c.title) || session.project.name || 'thumb');
+    const file = await window.diretor!.frameChoosePath(tall ? `${name} - capa.png` : `${name} - thumb.jpg`);
     if (!file) return null;
-    const canvas = new OffscreenCanvas(1920, 1080);
-    drawCover(canvas.getContext('2d')!, c.bg, layers);
-    const png = await canvas.convertToBlob({ type: 'image/png' });
-    const r = await window.diretor!.frameWrite(file, new Uint8Array(await png.arrayBuffer()));
+    const r = await window.diretor!.frameWrite(file, await bake((g) => drawCover(g, c.bg, layers, sizeOf(tall)), tall));
     if ('error' in r) {
       showToast(r.error, true);
       return null;
     }
-    showToast('Thumb salva.');
+    showToast(tall ? 'Capa salva.' : 'Thumb salva.');
     return r.path;
   },
 };
+
+/** Uma capa sugerida: um instante do vídeo, sem algumas camadas, e a frase (se tiver). */
+export interface CoverTile {
+  at: number;
+  hide: string[];
+  lines?: CoverDesign['lines'];
+  place?: CoverDesign['place'];
+}
+
+export const measure = (text: string): number => measureText({ text, font: 'Montserrat', weight: 900, size: 100 }).w;
+export const phrase = (t: Pick<CoverTile, 'lines' | 'place'>) => (t.lines?.length ? phraseLayers(t.lines, t.place ?? 'baixo', measure) : []);
+const fileName = (s: string) => s.replace(/[\\/:*?"<>|]+/g, ' ').replace(/\s+/g, ' ').trim();
+
+async function bake(draw: (g: OffscreenCanvasRenderingContext2D) => void, tall: boolean): Promise<Uint8Array> {
+  const { w, h } = sizeOf(tall);
+  const canvas = new OffscreenCanvas(w, h);
+  draw(canvas.getContext('2d')!);
+  return new Uint8Array(await (await canvas.convertToBlob({ type: 'image/png' })).arrayBuffer());
+}
+
+/** Guarda o quadro do vídeo na pasta das thumbs e devolve a camada dele (null: não deu, e a pessoa já foi avisada). */
+async function keepStill(at: number, hide: string[], tall = isTall()): Promise<CoverImage | null> {
+  const loads = session.loads;
+  try {
+    const png = await renderStill(without(session.project, hide), at);
+    const r = await window.diretor!.coverKeep(`${session.project.name} quadro`, new Uint8Array(await png.arrayBuffer()));
+    if (!('path' in r)) throw new Error('error' in r ? r.error : 'Não consegui guardar o quadro.');
+    const ar = await ratio(r.path);
+    if (session.loads !== loads) return null;
+    if (!ar) throw new Error('Não consegui abrir o quadro do vídeo.');
+    // O quadro já sai com a cor do vídeo: nada de reforçar.
+    return { ...sceneLayer(r.path, ar, tall), sat: 100, still: { at, hide } };
+  } catch (e) {
+    showToast(e instanceof Error ? e.message : String(e), true);
+    return null;
+  }
+}
 
 /** A mesma cor, mais escura: o fundo escurece nas beiradas e o meio salta. */
 function darker(hex: string): string {

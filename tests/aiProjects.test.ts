@@ -16,7 +16,7 @@ const { MAX_BODY, startBridge } = await import('../src/main/bridge');
 afterAll(() => rmSync(root, { recursive: true, force: true }));
 
 const card = (name: string, path = `/p/${name}.json`): ProjectCard => ({
-  path, name, width: 1080, height: 1920, fps: 60, duration: 12.34567, updatedAt: new Date(2026, 11, 25, 14, 3).getTime(), thumb: null, thumbAt: 0, missing: false, managed: true,
+  id: 'p1', path, name, width: 1080, height: 1920, fps: 60, duration: 12.34567, updatedAt: new Date(2026, 11, 25, 14, 3).getTime(), thumb: null, thumbAt: 0, missing: false, managed: true,
 });
 
 describe('projetos para a IA', () => {

@@ -15929,6 +15929,176 @@ await app.close();
   writeFileSync(join(out, 'resultado.json'), JSON.stringify(results, null, 2));
 }
 
+// ---------- Capa do vídeo curto: os melhores momentos na tela Exportar, a frase pela IA, a capa em pé editável e o Claude de fora ----------
+{
+  const pasta = join(out, 'capa-curta');
+  mkdirSync(pasta, { recursive: true });
+  // Três cenas: uma quase preta (não serve de capa), uma colorida e uma com desenho; ou filmagens de verdade, para as fotos.
+  const reais = process.env.DIRETOR_TESTE_CENAS?.split(',');
+  const cenas = reais ?? ['color=0x030303:size=360x640:rate=30', 'testsrc2=size=360x640:rate=30', 'mandelbrot=size=360x640:rate=30:start_scale=1.2'].map((fonte, i) => {
+    const f = join(pasta, `cena${i + 1}.mp4`);
+    execFileSync(FFMPEG, ['-y', '-loglevel', 'error', '-f', 'lavfi', '-i', fonte, '-t', '2', '-c:v', 'libx264', '-preset', 'ultrafast', '-pix_fmt', 'yuv420p', f]);
+    return f;
+  });
+  const logQ = join(pasta, 'ia.jsonl');
+  const ponteQ = join(pasta, 'ponte.json');
+  const appQ = await _electron.launch({
+    executablePath: installed ?? electronPath,
+    args: [...(installed ? [] : ['dist/main/main.cjs']), ...(process.platform === 'linux' ? ['--no-sandbox'] : []), '--disable-gpu', '--enable-unsafe-swiftshader', ...(process.env.DIRETOR_TESTE_FOTOS ? ['--force-device-scale-factor=2'] : [])],
+    env: { ...appEnv, DIRETOR_BRIDGE_FILE: ponteQ, DIRETOR_USER_DATA: join(pasta, 'perfil'), DIRETOR_PROJECTS_DIR: join(pasta, 'projetos'), DIRETOR_IA_LOG: logQ },
+  });
+  const pageQ = await appQ.firstWindow();
+  await appQ.evaluate(({ BrowserWindow }) => BrowserWindow.getAllWindows()[0].setContentSize(1536, 820));
+  await pageQ.waitForFunction(() => !!window.__diretor);
+  const T = (id) => pageQ.getByTestId(id);
+  const foto = (n) => pageQ.screenshot({ path: join(out, `capa-curta-${n}.png`) });
+  const capa = () => pageQ.evaluate(() => window.__diretor.session.project.cover ?? {});
+  const pronto = () => pageQ.waitForFunction(() => ['ready', 'error'].includes(document.querySelector('[data-testid=cover-picks]')?.dataset.state), null, { timeout: 60_000 });
+  const medida = (f) => /Video: (\w+).*?(\d+x\d+)/.exec(spawnSync(FFMPEG, ['-hide_banner', '-i', f], { encoding: 'utf8' }).stderr)?.slice(1).join(' ');
+  await T('projects-new').click();
+  await T('new-project').getByTestId('format-9x16').click();
+  await pageQ.waitForFunction(() => window.__diretor.projects.isOpen());
+  const erro = await pageQ.evaluate(async ([files, desde]) => {
+    const d = window.__diretor;
+    const ops = [];
+    for (const [i, f] of files.entries()) {
+      const info = await window.diretor.probeMedia(f);
+      ops.push({ op: 'addMedia', media: { id: `m${i}`, path: f, name: info.name, duration: info.duration, width: info.width, height: info.height, hasAudio: false } }, { op: 'addClip', clip: { kind: 'video', id: `v${i}`, mediaId: `m${i}`, start: i * 2, duration: 2, in: 0 } });
+    }
+    // A legenda palavra por palavra feita com títulos, e um título de verdade, que é da cena.
+    ['DÁ', 'PRA', 'CONHECER', 'A', 'EUROPA', 'POR'].forEach((text, i) => ops.push({ op: 'addClip', clip: { kind: 'title', id: `leg${i}`, text, start: i, duration: 0.95 } }));
+    ops.push({ op: 'addClip', clip: { kind: 'title', id: 'preco', text: 'R$ 9.990', start: desde, duration: 6 - desde } }, { op: 'setProperty', clipId: 'preco', prop: 'y', value: 420 });
+    const r = d.session.dispatch(ops);
+    return r.ok ? null : r.message;
+  }, [cenas, reais ? 0 : 2]);
+  if (erro) throw new Error(`Capa do vídeo curto: ${erro}`);
+  await T('export-top').click();
+  await T('export-cover').waitFor({ timeout: 10_000 });
+  await foto('0-procurando');
+  await pronto();
+  await pageQ.waitForTimeout(200);
+  await foto('1-exportar');
+  const sugeridas = await pageQ.locator('.cv-tile img').evaluateAll((l) => l.map((i) => i.closest('button').title));
+  const tempos = sugeridas.map((t) => Number(/em ([\d,]+) s/.exec(t)?.[1].replace(',', '.')));
+  check(
+    'Capa: a tela Exportar acha sozinha os melhores momentos do vídeo em pé, sem IA e sem o trecho preto',
+    tempos.length >= 2 && tempos.length <= 4 && (!!reais || tempos.every((t) => t >= 2)) && !existsSync(logQ),
+    JSON.stringify(tempos),
+  );
+  const salvar = (file) => appQ.evaluate(({ dialog }, f) => void (dialog.showSaveDialog = async () => ({ canceled: false, filePath: f })), file);
+  const gravou = async (file) => {
+    for (let i = 0; i < 80 && !existsSync(file); i++) await pageQ.waitForTimeout(250);
+    return existsSync(file) ? medida(file) : 'sem arquivo';
+  };
+  const simples = join(pasta, 'capa simples.png');
+  await salvar(simples);
+  const semEscolha = await T('cover-pick-save').isDisabled();
+  await T('cover-tile-quadro1').click();
+  await T('cover-pick-save').click();
+  const m1 = await gravou(simples);
+  check('Capa: escolher um momento e Baixar grava um PNG de 1080×1920, sem mexer no projeto', semEscolha && m1 === 'png 1080x1920' && !(await capa()).layers, m1);
+
+  // A frase, pela IA: ela vê os quadros sem a legenda, com o id do título que é da cena.
+  await T('cover-pick-ask').click();
+  await T('cover-tile-frase1').waitFor({ timeout: 20_000 });
+  await pageQ.waitForFunction(() => !document.querySelector('[data-testid=cover-job]'));
+  await pageQ.waitForTimeout(1200);
+  await foto('2-frases');
+  const pedido = JSON.parse(readFileSync(logQ, 'utf8').trim().split('\n').at(-1));
+  check(
+    'Capa com frase: a IA recebe uma folha com os quadros, os títulos da cena com o id e o que o vídeo diz',
+    pedido.images === 1 && /preco = "R\$ 9\.990"/.test(pedido.text) && !/leg\d =/.test(pedido.text) && /CONHECER/.test(pedido.text) && (await pageQ.locator('[data-testid^=cover-tile-frase]').count()) === 3,
+    pedido.text.slice(0, 400),
+  );
+  await T('cover-tile-frase1').click();
+  await T('cover-pick-use').click();
+  await T('cover-canvas').waitFor({ timeout: 20_000 });
+  await pageQ.waitForTimeout(800);
+  await foto('3-ajustar');
+  const c1 = await capa();
+  const cena = c1.layers?.find((l) => l.id === 'cena');
+  const legendas = ['leg0', 'leg1', 'leg2', 'leg3', 'leg4', 'leg5'];
+  check(
+    'Ajustar abre a capa em pé em camadas: o quadro do vídeo sem a legenda e uma linha da frase em cada camada',
+    c1.tall === true && c1.layers.map((l) => l.id).join() === 'cena,frase1,frase2' && existsSync(cena.path) && legendas.every((l) => cena.still.hide.includes(l)) && c1.layers[1].text === 'EUROPA' && (await pageQ.evaluate(() => window.__diretor.pages.get())) === 'capa',
+    JSON.stringify(c1.layers?.map((l) => [l.id, l.x, l.y, l.size ?? l.w])),
+  );
+  // O título da cena sai do quadro e volta.
+  await T('cover-layer-cena').click();
+  const tinha = cena.still.hide.includes('preco');
+  await T('cover-still-preco').click();
+  await pageQ.waitForFunction((antes) => window.__diretor.session.project.cover.layers[0].still.hide.includes('preco') !== antes, tinha, { timeout: 20_000 });
+  await pageQ.waitForTimeout(500);
+  const c2 = await capa();
+  await T('cover-grid').click();
+  await foto('4-corte-do-perfil');
+  check('Capa: um texto do vídeo sai do quadro (ou volta) com um clique, e a frase fica onde estava', c2.layers[0].path !== cena.path && JSON.stringify(c2.layers.slice(1)) === JSON.stringify(c1.layers.slice(1)), JSON.stringify([tinha, c2.layers[0].still.hide.length]));
+  // Arrastar a frase para o alto: o aviso do corte do perfil aparece.
+  const q = await T('cover-canvas').boundingBox();
+  const ponto = (x, y) => [q.x + (x / 1080) * q.width, q.y + (y / 1920) * q.height];
+  const f1 = c2.layers[1];
+  const avisoAntes = await T('cover-notes').innerText();
+  await pageQ.mouse.move(...ponto(f1.x, f1.y));
+  await pageQ.mouse.down();
+  await pageQ.mouse.move(...ponto(f1.x, 130), { steps: 5 });
+  await pageQ.mouse.up();
+  const avisoDepois = await T('cover-notes').innerText();
+  const yAlto = (await capa()).layers[1].y;
+  await T('cover-canvas').press('Control+z');
+  check('Capa em pé: arrastar funciona, e o texto que some no corte do perfil do Instagram é avisado', /inteiro no perfil/.test(avisoAntes) && /cortado no perfil/.test(avisoDepois) && Math.abs(yAlto - 130) < 12, JSON.stringify({ avisoAntes, avisoDepois, yAlto }));
+  const pronta = join(pasta, 'capa pronta.jpg');
+  await salvar(pronta);
+  await T('cover-save').click();
+  const m2 = await gravou(pronta);
+  check('Baixar capa grava a capa em pé montada (1080×1920)', /mjpeg 1080x1920/.test(m2), m2);
+  // Deitada e de volta: as camadas vão junto, e a tela deitada é a de sempre.
+  await T('cover-wide').click();
+  await T('cover-titles').waitFor({ timeout: 5000 });
+  const deitada = await capa();
+  await T('cover-tall').click();
+  const voltou = await capa();
+  check('Em pé e Deitada: as camadas vão junto, e o quadro cobre tudo nos dois', deitada.tall === false && deitada.layers[0].w >= 1920 && voltou.tall === true && voltou.layers[0].w >= 1080 && voltou.layers.length === 3, JSON.stringify([deitada.layers[0], voltou.layers[0]].map((l) => [l.x, l.y, l.w])));
+
+  // O Claude de fora: vê os quadros e faz a capa num arquivo, sem trocar a que já está na tela.
+  const cliQ = new Client({ name: 'e2e-capa', version: '1' });
+  await cliQ.connect(new StdioClientTransport({ command: process.execPath, args: [resolve('dist/mcp/server.cjs')], env: { ...process.env, DIRETOR_BRIDGE_FILE: ponteQ } }));
+  const ferramenta = async (name, args = {}) => {
+    const r = await cliQ.callTool({ name, arguments: args });
+    return { ...JSON.parse(r.content[0].text), imagens: r.content.filter((x) => x.type === 'image').map((x) => x.data) };
+  };
+  await pageQ.evaluate((dir) => window.__diretor.exportQueue.setPrefs({ dir }), pasta);
+  let ve = await ferramenta('suggest_covers');
+  for (let i = 0; i < 6 && ve.state === 'pending'; i++) ve = await ferramenta('suggest_covers');
+  const antesMcp = JSON.stringify(await capa());
+  const feita = await ferramenta('create_cover', { time: ve.frames?.[0]?.time ?? 3, lines: [{ text: 'EUROPA' }, { text: 'POR R$ 9.990', color: '#FFD23F' }], place: 'baixo', hide: ['preco'] });
+  const errada = await ferramenta('create_cover', { time: 99 });
+  const intacta = JSON.stringify(await capa()) === antesMcp;
+  const trocada = await ferramenta('create_cover', { time: 3, replace: true });
+  check(
+    'Claude de fora: suggest_covers mostra os quadros numerados e create_cover grava a capa, sem trocar a da pessoa (só com replace) nem sobrescrever o arquivo',
+    ve.state === 'ready' && ve.imagens.length === 1 && ve.frames.length >= 2 && feita.state === 'ready' && feita.onScreen === false && medida(feita.file) === 'png 1080x1920' && feita.imagens.length === 1 && errada.error === 'invalid_param' && intacta && trocada.onScreen === true && trocada.file !== feita.file && (await capa()).layers.length === 1,
+    JSON.stringify({ ve: ve.frames ?? ve, feita: { ...feita, imagens: feita.imagens.length }, errada: errada.error, intacta, trocada: [trocada.onScreen, trocada.file] }),
+  );
+  await cliQ.close();
+  // Meia tela: nada sai para o lado, nas duas telas.
+  await appQ.evaluate(({ BrowserWindow }) => BrowserWindow.getAllWindows()[0].setContentSize(960, 780));
+  await pageQ.waitForTimeout(400);
+  await foto('5-estreita');
+  const sobra1 = await pageQ.evaluate(() => [...document.querySelectorAll('.cover-page .scroll')].map((e) => e.scrollWidth - e.clientWidth));
+  await T('export-top').click();
+  await pronto();
+  await foto('6-exportar-estreita');
+  const sobra2 = await pageQ.evaluate(() => [...document.querySelectorAll('.export-page .scroll')].map((e) => e.scrollWidth - e.clientWidth));
+  check('Capa: em meia tela nada fica cortado para o lado', [...sobra1, ...sobra2].every((n) => n <= 1), JSON.stringify([sobra1, sobra2]));
+  // Vídeo deitado: a tela Exportar não fala de capa em pé.
+  await pageQ.evaluate(() => window.__diretor.session.dispatch([{ op: 'setFormat', width: 1920, height: 1080 }]));
+  await pageQ.waitForTimeout(200);
+  check('Capa: vídeo deitado não mostra a capa em pé na tela Exportar', (await T('export-cover').count()) === 0, JSON.stringify(await pageQ.evaluate(() => window.__diretor.session.project.settings)));
+  await pageQ.evaluate(() => window.__diretor.flushProjects());
+  await appQ.close();
+  writeFileSync(join(out, 'resultado.json'), JSON.stringify(results, null, 2));
+}
+
 // ---------- Melhores momentos (Shift+8): ler um vídeo do YouTube, escolher os trechos, levar ao projeto e o Claude de fora ----------
 {
   const pasta = join(out, 'momentos');
@@ -17682,6 +17852,213 @@ await app.close();
     check(`corte em 355,366667 s a 60 fps (${nome}): o quadro do corte mostra o clipe novo`, letras === 'A'.repeat(10) + 'N'.repeat(14), JSON.stringify({ letras, error: r.error }));
   }
   await appJ.close();
+  writeFileSync(join(out, 'resultado.json'), JSON.stringify(results, null, 2));
+}
+
+// ---------- O Diretor no celular: ligar a conta, o QR code, pedir, a IA editar sozinha, o vídeo leve e a volta ----------
+// A Cloudflare é de mentira (scripts/caixa-simulada.mjs), mas roda o programa que o Diretor manda de verdade para ela.
+{
+  const { fakeCloudflare } = await import('./caixa-simulada.mjs');
+  const nuvem = await fakeCloudflare({ r2: false });
+  const dados = join(out, 'celular-perfil');
+  const pasta = join(out, 'celular-projetos');
+  const iaCel = join(out, 'celular-ia.jsonl');
+  const envC = { ...appEnv, DIRETOR_BRIDGE_FILE: join(out, 'celular-ponte.json'), DIRETOR_USER_DATA: dados, DIRETOR_PROJECTS_DIR: pasta, DIRETOR_IA_LOG: iaCel, DIRETOR_CELULAR_API: nuvem.apiUrl, DIRETOR_CELULAR_CAIXA: nuvem.boxUrl, DIRETOR_CELULAR_MS: '500' };
+  const token = 'token-de-teste-com-tamanho-certo';
+  nuvem.state.token = token;
+  const abrir = async () => {
+    const a = await _electron.launch({
+      executablePath: installed ?? electronPath,
+      args: [...(installed ? [] : ['dist/main/main.cjs']), ...(process.platform === 'linux' ? ['--no-sandbox'] : []), '--disable-gpu', '--enable-unsafe-swiftshader'],
+      env: envC,
+    });
+    const p = await a.firstWindow();
+    await p.waitForFunction(() => !!window.__diretor?.phoneStudio?.get().info);
+    // Ninguém espera dois minutos no teste.
+    await p.evaluate(() => Object.assign(window.__diretor.phoneTimes, { sameProject: 300, otherProject: 300, retryLimit: 1500, retryHiccup: 1000 }));
+    return [a, p];
+  };
+  let [appC, pc] = await abrir();
+  const novo = async (name) => {
+    await pc.evaluate(() => window.__diretor.createNew({ id: '9x16', label: 'x', hint: '', width: 360, height: 640 }, 30));
+    const r = await pc.evaluate(
+      ([path, name]) =>
+        window.__diretor.session.dispatch([
+          { op: 'renameProject', name },
+          { op: 'addMedia', media: { id: 'v', path, name: 'video.mp4', duration: 6, width: 1280, height: 720, hasAudio: true } },
+          { op: 'addClip', clip: { kind: 'video', id: 'v1', mediaId: 'v', start: 0, duration: 3, in: 0 } },
+        ]),
+      [src, name],
+    );
+    if (!r.ok) throw new Error(JSON.stringify(r));
+    await pc.evaluate(() => window.__diretor.flushProjects());
+    await pc.evaluate(() => window.__diretor.updateThumb(true));
+  };
+  await novo('Primeiro');
+  await novo('Segundo');
+  await pc.evaluate(() => window.__diretor.showProjects());
+
+  // Ligar a conta: o R2 ainda desligado diz o que falta; depois liga.
+  await pc.getByTestId('phone-open').click();
+  await pc.getByTestId('phone-token').fill(token);
+  await pc.getByTestId('phone-connect').click();
+  const semR2 = await pc.getByTestId('phone-error').textContent({ timeout: 15_000 });
+  await pc.screenshot({ path: join(out, 'celular-1-ligar.png') });
+  nuvem.state.r2 = true;
+  await pc.getByTestId('phone-connect').click();
+  await pc.getByTestId('phone-alone').waitFor({ timeout: 30_000 });
+  const cfg = readFileSync(join(dados, 'celular', 'config.json'), 'utf8');
+  check('celular: a conta liga, e sem o R2 diz o que falta', /R2/.test(semR2) && nuvem.state.uploads === 1 && nuvem.state.enabled && /^diretor-/.test(nuvem.state.subdomain ?? ''), JSON.stringify({ semR2, uploads: nuvem.state.uploads, sub: nuvem.state.subdomain, cfg: cfg.length }));
+  const regioes = await pc.getByTestId('phone-dialog').evaluate((d) => [d, ...d.querySelectorAll('button')].map((el) => getComputedStyle(el).getPropertyValue('-webkit-app-region')));
+  await pc.getByTestId('phone-pair').click();
+  const link = await pc.getByTestId('phone-qr').getAttribute('data-url');
+  await pc.screenshot({ path: join(out, 'celular-2-qr.png') });
+
+  // O celular: uma janela à parte, do tamanho da tela do A03, só com o site.
+  // O celular é outro aparelho: fica num processo à parte, que não cai quando o Diretor é derrubado.
+  const celMain = join(out, 'celular-aparelho.cjs');
+  writeFileSync(celMain, "const { app } = require('electron');\napp.setPath('userData', process.env.APARELHO);\napp.on('window-all-closed', () => undefined);\n");
+  const aparelho = await _electron.launch({ executablePath: electronPath, args: [celMain, ...(process.platform === 'linux' ? ['--no-sandbox'] : []), '--disable-gpu', '--enable-unsafe-swiftshader'], env: { ...appEnv, APARELHO: join(out, 'celular-aparelho') } });
+  const abrirCelular = async (url) => {
+    const quando = aparelho.waitForEvent('window');
+    await aparelho.evaluate(({ BrowserWindow }, u) => void new BrowserWindow({ width: 360, height: 720, useContentSize: true, webPreferences: { partition: 'persist:celular', sandbox: true, backgroundThrottling: false } }).loadURL(u), url);
+    return quando;
+  };
+  let cel = await abrirCelular(link);
+  await cel.getByTestId('phone-project').first().waitFor({ timeout: 20_000 });
+  // O QR code some quando o celular entra.
+  const entrou = await pc.getByTestId('phone-qr').waitFor({ state: 'detached', timeout: 15_000 }).then(() => true, () => false);
+  await pc.getByTestId('phone-alone').click();
+  await pc.waitForFunction(() => window.__diretor.phoneStudio.get().info.alone);
+  await pc.screenshot({ path: join(out, 'celular-3-ligado.png') });
+  await pc.getByTestId('phone-close').click();
+  const nomes = await cel.evaluate(() => [...document.querySelectorAll('[data-testid=phone-project] b')].map((b) => b.textContent));
+  check('celular: o QR code liga o celular, que mostra os projetos', entrou && nomes.includes('Primeiro') && nomes.includes('Segundo') && regioes.every((r) => r === 'no-drag'), JSON.stringify({ entrou, nomes, regioes: [...new Set(regioes)] }));
+
+  const naTela = (texto, ms = 90_000) => cel.getByTestId('phone-result').filter({ hasText: texto }).waitFor({ timeout: ms }).then(() => true, () => false);
+  const marcar = async (at, text) => {
+    await cel.evaluate((t) => void (document.querySelector('video').currentTime = t), at);
+    await cel.waitForFunction((t) => Math.abs(document.querySelector('video').currentTime - t) < 0.05, at);
+    await cel.getByTestId('phone-mark').click();
+    await cel.getByTestId('phone-mark-text').fill(text);
+    await cel.getByTestId('phone-mark-save').click();
+  };
+  const estado = () => pc.evaluate(() => ({ nome: window.__diretor.session.project.name, aberto: window.__diretor.projects.isOpen(), titulos: window.__diretor.session.project.clips.filter((c) => c.kind === 'title').map((c) => [c.text, Math.round(c.start * 10) / 10]), etiquetas: (window.__diretor.session.project.tags ?? []).length, suja: window.__diretor.session.dirty }));
+  const primeiro = () => cel.getByTestId('phone-project').filter({ hasText: 'Primeiro' });
+
+  // Sem vídeo ainda: o celular pede, e o Diretor gera sem trocar o projeto que está aberto.
+  await primeiro().click();
+  await cel.getByTestId('phone-make-video').click();
+  await cel.getByTestId('phone-work').waitFor();
+  const gerou = await naTela('Versão 1 pronta');
+  const antes = await estado();
+  await cel.getByTestId('phone-more').click();
+  await cel.getByTestId('phone-video').waitFor();
+  const leve = await cel.waitForFunction(() => document.querySelector('video').videoWidth && { w: document.querySelector('video').videoWidth, h: document.querySelector('video').videoHeight, d: document.querySelector('video').duration }, null, { timeout: 15_000 }).then((h) => h.jsonValue());
+  check('celular: o vídeo leve é gerado sem abrir o projeto e toca no celular', gerou && antes.nome === 'Segundo' && leve.w === 360 && leve.h === 640 && Math.abs(leve.d - 3) < 0.2, JSON.stringify({ gerou, antes, leve }));
+
+  // Duas marcações e um pedido geral: a IA abre o projeto, edita e manda a versão nova, sem ninguém aceitar nada.
+  await marcar(2, 'impossível de fazer');
+  await marcar(1, 'põe um título aqui');
+  await cel.getByTestId('phone-general').click();
+  await cel.getByTestId('phone-general-text').fill('Deixa mais rápido');
+  await cel.getByTestId('phone-general-save').click();
+  await cel.screenshot({ path: join(out, 'celular-4-marcas.png') });
+  await cel.getByTestId('phone-send').click();
+  await pc.getByTestId('phone-pill').waitFor({ timeout: 20_000 });
+  await pc.screenshot({ path: join(out, 'celular-5-editando.png') });
+  const pronta = await naTela('Versão 2 pronta');
+  const respostas = await cel.getByTestId('phone-result').innerText();
+  const depois = await estado();
+  await cel.screenshot({ path: join(out, 'celular-6-pronto.png') });
+  const ia = readFileSync(iaCel, 'utf8').trim().split('\n').map((l) => JSON.parse(l));
+  const feito = ia.find((l) => l.celular);
+  check(
+    'celular: a IA edita sozinha, sem cartão nem roteiro, e responde marcação por marcação',
+    pronta && depois.nome === 'Primeiro' && JSON.stringify(depois.titulos) === '[["PEDIDO 1",1]]' && depois.etiquetas === 0 && feito?.roteiro === 'skipped' && feito.etiquetas?.length === 2 && /Pus o título PEDIDO 1/.test(respostas) && /Não deu: isso faz parte do vídeo gravado/i.test(respostas) && /Deixei como está/.test(respostas),
+    JSON.stringify({ pronta, depois, feito, respostas }),
+  );
+
+  // Um toque volta para a versão de antes.
+  await cel.getByTestId('phone-back-version').click();
+  const voltou = await naTela('Versão 1 pronta');
+  const v1 = await estado();
+  check('celular: um toque volta para a versão de antes', voltou && v1.nome === 'Primeiro' && v1.titulos.length === 0 && !v1.suja, JSON.stringify({ voltou, v1 }));
+  await cel.getByTestId('phone-more').click();
+
+  // O uso do Claude acaba no meio: o projeto volta ao de antes, o celular avisa, e a fila continua lá depois de reabrir o Diretor.
+  await cel.getByTestId('phone-video').waitFor();
+  await marcar(1, 'limite-teste');
+  await pc.evaluate(() => void (window.__diretor.phoneTimes.retryLimit = 3_600_000));
+  await cel.getByTestId('phone-send').click();
+  const avisou = await cel.getByTestId('phone-work').filter({ hasText: 'O uso do Claude acabou' }).waitFor({ timeout: 60_000 }).then(() => true, () => false);
+  const limpo = await estado();
+  const metade = JSON.parse(readFileSync(iaCel, 'utf8').trim().split('\n').pop()).celular?.steps?.[0]?.status;
+  // O que a pessoa faz no computador enquanto o pedido espera continua lá na tentativa seguinte (que também para no limite).
+  const tentativa = () => pc.evaluate(() => window.__diretor.phoneStudio.get().info.tasks[0].job.retryAt ?? 0);
+  const primeira = await tentativa();
+  await pc.evaluate(async () => {
+    window.__diretor.session.dispatch([{ op: 'addClip', clip: { kind: 'title', id: 'meu', text: 'MEU', start: 2, duration: 1 } }]);
+    await window.__diretor.flushProjects();
+    window.__diretor.phoneStudio.now(window.__diretor.phoneStudio.get().info.tasks[0].job.id);
+  });
+  await pc.waitForFunction((t) => (window.__diretor.phoneStudio.get().info.tasks[0].job.retryAt ?? 0) > t && !window.__diretor.phoneStudio.get().current, primeira, { timeout: 60_000 });
+  const meu = await estado();
+  check('celular: o que foi mexido no computador enquanto o pedido esperava não se perde', JSON.stringify(meu.titulos) === '[["MEU",2]]' && meu.etiquetas === 0, JSON.stringify(meu));
+  await pc.evaluate(async () => {
+    window.__diretor.session.dispatch([{ op: 'removeClip', clipId: 'meu' }]);
+    await window.__diretor.flushProjects();
+    await window.diretor.phoneCurrent(window.__diretor.phoneStudio.get().info.tasks[0].job.project, 1);
+  });
+  await cel.close();
+  await appC.close();
+  [appC, pc] = await abrir();
+  const fila = await pc.evaluate(() => window.__diretor.phoneStudio.get().info.tasks.map((t) => [t.projectName, t.job.step]));
+  await pc.getByTestId('phone-open').click();
+  await pc.screenshot({ path: join(out, 'celular-7-fila.png') });
+  await pc.getByTestId('phone-queue').getByText('Tirar').click();
+  await pc.waitForFunction(() => !window.__diretor.phoneStudio.get().info.tasks.length);
+  check('celular: sem uso do Claude, nada fica pela metade e o pedido espera na fila, mesmo reabrindo o Diretor', metade === 'accepted' && avisou && limpo.titulos.length === 0 && JSON.stringify(fila) === '[["Primeiro","limit"]]', JSON.stringify({ metade, avisou, limpo, fila }));
+
+  // Parar no computador: o projeto fica como era.
+  await pc.getByTestId('phone-close').click();
+  cel = await abrirCelular(nuvem.boxUrl);
+  await primeiro().click();
+  await cel.getByTestId('phone-more').click({ timeout: 10_000 });
+  await cel.getByTestId('phone-video').waitFor();
+  await marcar(1, 'devagar-teste');
+  await cel.getByTestId('phone-send').click();
+  await pc.getByTestId('phone-pill').filter({ hasText: 'A IA está editando' }).waitFor({ timeout: 30_000 });
+  // O computador desliga no meio da edição: ao voltar, o pedido começa de novo sozinho, sem ninguém pedir.
+  // No Windows, appC.process() é o cmd que abriu o app: derruba o processo principal pelo número dele e espera acabar,
+  // senão o Diretor novo acha que já há um aberto e sai.
+  // Com as etiquetas do pedido já gravadas no arquivo.
+  await pc.evaluate(() => window.__diretor.flushProjects());
+  const principal = await appC.evaluate(() => process.pid);
+  const morto = new Promise((r) => appC.process().once('exit', r));
+  process.kill(principal, 'SIGKILL');
+  await morto;
+  [appC, pc] = await abrir();
+  const retomou = await pc.getByTestId('phone-pill').filter({ hasText: 'A IA está editando' }).waitFor({ timeout: 30_000 }).then(() => true, () => false);
+  cel = await abrirCelular(nuvem.boxUrl);
+  await primeiro().click();
+  check('celular: desligado no meio de um pedido, o Diretor recomeça ele sozinho ao abrir', retomou);
+  await pc.getByTestId('phone-stop').click();
+  const parou = await naTela('O pedido não deu certo', 30_000);
+  const parado = await estado();
+  check('celular: Parar no computador encerra o pedido e nada muda no projeto', parou && parado.titulos.length === 0 && parado.etiquetas === 0, JSON.stringify({ parou, parado }));
+
+  // Desligar: a nuvem fica vazia, e o celular não entra mais.
+  await pc.evaluate(() => window.__diretor.showProjects());
+  await pc.getByTestId('phone-open').click();
+  await pc.getByTestId('phone-off').click();
+  await pc.getByTestId('phone-off-ok').click();
+  await pc.getByTestId('phone-token').waitFor({ timeout: 15_000 });
+  check('celular: desligar apaga tudo da nuvem', nuvem.bucket.files.size === 0 && !nuvem.state.bucketMade && !nuvem.state.script, JSON.stringify({ sobra: [...nuvem.bucket.files.keys()] }));
+  await cel.close();
+  await aparelho.close();
+  await appC.close();
+  nuvem.close();
   writeFileSync(join(out, 'resultado.json'), JSON.stringify(results, null, 2));
 }
 

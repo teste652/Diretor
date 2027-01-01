@@ -70,6 +70,8 @@ import { createNew, flush as flushProjects, initProjects, openProject, projects,
 import { defaultFps } from './projectFps';
 import { ProjectsButton, ProjectsPage, SaveState } from './ProjectsPage';
 import { initAppUpdate } from './appUpdate';
+import { initPhone, phoneStudio, phoneTimes } from './phoneStudio';
+import { PhonePill } from './PhoneDialog';
 import { UpdateButton } from './UpdateButton';
 import { timelineView } from './timelineView';
 import { PreviewDivider, TimelineDivider, useEditorPanels, type CompactPanel } from './EditorPanels';
@@ -180,6 +182,8 @@ export function App() {
   useEffect(() => initProjects(), []);
   // Depois do initProjects: ao abrir depois de uma atualização, reabre o projeto em que a pessoa estava.
   useEffect(() => initAppUpdate(), []);
+  // Os pedidos do celular: a fila anda com a pessoa longe do computador.
+  useEffect(() => initPhone(), []);
   // Os downloads avisam o andamento em qualquer tela (a aba mostra quantos estão baixando).
   useEffect(() => initDownloads(), []);
   // Arquivo da Mídia trocado por outro com o mesmo nome: conferido ao abrir o projeto e ao voltar para a janela.
@@ -485,6 +489,7 @@ export function App() {
     {/* Fora do editor (que fica sem foco atrás da tela Projetos): a janela de formatos e os avisos valem nas duas. */}
     <NewProjectModal />
     <OpenRequestCard />
+    <PhonePill />
     <MissingFilesHost onRemove={removeMediaFromProject} />
     <ToastHost />
     </>
@@ -498,7 +503,7 @@ const placeOnScreen = (id: string, t: number) => {
   const c = settled(p, findClip(p, id)!, t).c;
   return { x: evalClipProp(c, 'x', t), y: evalClipProp(c, 'y', t), scale: evalClipProp(c, 'scale', t), rotZ: evalClipProp(c, 'rotZ', t) };
 };
-window.__diretor = { moments, styles, shortFilter, session, playback, placeOnScreen, maskBoxing, groupClipping, shadowKeeping, gpuBusyCheck, maskCropping, matteSharing, lumaMatte, softMask, saveFrameImage, fileWatch, missingFiles, relinkMedia, voice, autoCaptions, loadStt, importPaths, exportProject, cancelExport, exportQueue, queueExport, saveNow, saveCopy, openProject, projects, chatRooms, createNew, showProjects, flushProjects, refreshProjects, updateThumb, addCaptionAtPlayhead, previewSettled, pages, proxies, previewPool, renderCache, previewState, compareCompositors, waves, colorActions, transitionPass, effectPass, motionActions, scene3dPass, imagePool, tracking, solving, edgeTracking, edgeChecks, cutouts, erases, timelineView, marks, loopPlay, downloads, downloadsActions: { analyze: analyzeLink, enqueueCurrent, cancel: cancelDownload, retry: retryDownload, switchQuality, updateSettings: updateDownloadSettings } };
+window.__diretor = { phoneStudio, phoneTimes, moments, styles, shortFilter, session, playback, placeOnScreen, maskBoxing, groupClipping, shadowKeeping, gpuBusyCheck, maskCropping, matteSharing, lumaMatte, softMask, saveFrameImage, fileWatch, missingFiles, relinkMedia, voice, autoCaptions, loadStt, importPaths, exportProject, cancelExport, exportQueue, queueExport, saveNow, saveCopy, openProject, projects, chatRooms, createNew, showProjects, flushProjects, refreshProjects, updateThumb, addCaptionAtPlayhead, previewSettled, pages, proxies, previewPool, renderCache, previewState, compareCompositors, waves, colorActions, transitionPass, effectPass, motionActions, scene3dPass, imagePool, tracking, solving, edgeTracking, edgeChecks, cutouts, erases, timelineView, marks, loopPlay, downloads, downloadsActions: { analyze: analyzeLink, enqueueCurrent, cancel: cancelDownload, retry: retryDownload, switchQuality, updateSettings: updateDownloadSettings } };
 
 /**
  * As áreas (Título e thumb, Melhores momentos, Mídia e Baixar e Editar). Dentro do Editar, ao lado dele, os modos: Áudio, Cor e Motion

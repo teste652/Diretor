@@ -67,6 +67,24 @@ if (codex ? !argv.some((a) => a.startsWith('mcp_servers.')) : !valueOf('--mcp-co
     copyFileSync(from, join(dir, 'exec-1.png'));
     end('pronto');
   }
+  // Capa do vídeo curto: a frase em cima de três quadros da folha; a primeira tira o título que repete o preço.
+  if (/^A imagem é uma folha com/.test(ask)) {
+    const n = Number(/folha com (\d+)/.exec(ask)[1]);
+    const ids = [...ask.matchAll(/(\w+) = "/g)].map((m) => m[1]);
+    const linha = (text, color = '#ffffff') => ({ text, color });
+    end(
+      'Aqui vão:\n```json\n' +
+        JSON.stringify({
+          covers: [
+            { frame: 1, lines: [linha('EUROPA'), linha('POR R$ 9.990', '#FFD23F')], place: 'baixo', hide: ids.slice(0, 1), why: 'O preço responde a dúvida de quem sonha com a viagem.' },
+            { frame: Math.min(2, n), lines: [linha('DÁ PRA'), linha('CONHECER', '#FFD23F')], place: 'cima', hide: ['não existe'], why: 'A promessa em duas palavras.' },
+            { frame: Math.min(3, n), lines: [linha('SUA EUROPA')], place: 'meio', hide: [], why: 'Fala com a pessoa.' },
+            { frame: 99, lines: [linha('FORA DA FOLHA')], place: 'baixo', hide: [] },
+          ],
+        }) +
+        '\n```',
+    );
+  }
   // Meu estilo: arruma nas partes o que a pessoa escreveu; ao acrescentar, devolve uma linha repetida (que não pode entrar duas vezes).
   if (/^O que a pessoa escreveu sobre o próprio estilo:/.test(ask)) {
     if (/Já está guardado/.test(ask)) end(JSON.stringify({ summary: 'Sons marcando as viradas, movimento com desfoque, 3D e legenda amarela.', musica: ['Usar riser antes das viradas'], textos: ['Usar legenda amarela nas palavras fortes'], colors: [{ hex: '#ffd400', role: 'legenda' }] }));
@@ -250,7 +268,33 @@ const tool = async (name, args = {}) => {
 const exporting = /\bexporta/i.test(text);
 const ctx = exporting ? null : await tool('get_context');
 const clipId = ctx?.selection?.[0]?.id;
-if (exporting) {
+if (/^\[Pedido feito pelo celular/.test(text)) {
+  // O pedido do celular: lê o projeto, põe um título em cada marcação (ou o que a marcação manda), e termina com uma linha
+  // para cada uma. "limite-teste": o uso da assinatura acabou no meio, com uma edição já feita.
+  const conferir = async (ops) => {
+    await tool('create_visual_reference', { frames: [{ time: 0, layers: [] }] });
+    await tool('preview_visual_edit', { baseRevision: ctx.revision, times: [0], ops });
+  };
+  if (/limite-teste/.test(text)) {
+    const ops = [{ op: 'addClip', clip: { kind: 'title', id: 'metade', text: 'METADE', start: 0, duration: 1 } }];
+    await conferir(ops);
+    const p = await tool('propose_edit', { requestId: randomUUID(), baseRevision: ctx.revision, title: 'Pela metade', summary: '', steps: [{ label: 'Metade', ops }] });
+    if (process.env.DIRETOR_IA_LOG) appendFileSync(process.env.DIRETOR_IA_LOG, JSON.stringify({ celular: p }) + '\n');
+    finish(false, "You've hit your session limit · resets 3pm");
+    process.exit(1);
+  }
+  if (/devagar-teste/.test(text)) await new Promise((r) => setTimeout(r, 60_000));
+  const marcas = [...text.matchAll(/^(\d+)\. Em [\d:]+ \(([\d.]+) s\), "Celular \d+": (.*)$/gm)].map((m) => ({ n: Number(m[1]), at: Number(m[2]), text: m[3] }));
+  // Um roteiro, como a IA às vezes manda mesmo sem precisar: não pode segurar a edição.
+  const board = await tool('propose_storyboard', { title: 'Plano', scenes: [{ start: 0, end: 2, title: 'Um', what: 'Título' }] });
+  const ok = marcas.filter((m) => !/impossível/.test(m.text));
+  const steps = ok.map((m) => ({ label: `Marca ${m.n}`, ops: [{ op: 'addClip', clip: { kind: 'title', text: `PEDIDO ${m.n}`, start: m.at, duration: 1 } }] }));
+  if (steps.length) await conferir(steps.flatMap((s) => s.ops));
+  const p = steps.length ? await tool('propose_edit', { requestId: randomUUID(), baseRevision: ctx.revision, title: 'Pedido do celular', summary: '', steps }) : {};
+  if (process.env.DIRETOR_IA_LOG) appendFileSync(process.env.DIRETOR_IA_LOG, JSON.stringify({ celular: p, roteiro: board.status, etiquetas: ctx.etiquetas }) + '\n');
+  say(['Pronto.', ...marcas.map((m) => (/impossível/.test(m.text) ? `${m.n}: NÃO DEU: isso faz parte do vídeo gravado` : `**${m.n}**: Pus o título PEDIDO ${m.n}`)), ...(/^Pedido para o vídeo todo/m.test(text) ? ['Geral: Deixei como está'] : [])].join('\n'));
+  finish(true);
+} else if (exporting) {
   const a = await tool('export_video', { format: 'vertical', platform: 'tiktok' });
   const b = await tool('export_video', { format: 'youtube' });
   const ok = !!(a.queued && b.queued);
