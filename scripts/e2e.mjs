@@ -13382,6 +13382,9 @@ dropIfOk(pedacos, pedOk);
   // Prévia parada: mexendo, o quadro sai em menos pixels (a prévia na tela é menor que o projeto); parou, sai inteiro.
   await ev(() => window.__diretor.playback.seek(3));
   await settled();
+  // A linha do tempo acabou de mudar de altura: se o palco ainda se ajusta, um desenho rápido chega depois do settled
+  // e o inteiro vem 220 ms atrás dele. Espera esse inteiro antes de começar a mexer.
+  await page.waitForFunction(() => window.__diretor.previewState.scale === 1 && document.querySelector('[data-testid=preview-canvas]').width === 1920, null, { timeout: 5000 }).catch(() => {});
   const exactBefore = await ev(() => ({ scale: window.__diretor.previewState.scale, w: document.querySelector('[data-testid=preview-canvas]').width }));
   await ev(() => void window.__diretor.session.dispatch([{ op: 'setProperty', clipId: 'nav-0', prop: 'x', value: 120 }]));
   await frames2();
