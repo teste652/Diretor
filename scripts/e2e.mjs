@@ -15929,6 +15929,176 @@ await app.close();
   writeFileSync(join(out, 'resultado.json'), JSON.stringify(results, null, 2));
 }
 
+// ---------- Capa do vídeo curto: os melhores momentos na tela Exportar, a frase pela IA, a capa em pé editável e o Claude de fora ----------
+{
+  const pasta = join(out, 'capa-curta');
+  mkdirSync(pasta, { recursive: true });
+  // Três cenas: uma quase preta (não serve de capa), uma colorida e uma com desenho; ou filmagens de verdade, para as fotos.
+  const reais = process.env.DIRETOR_TESTE_CENAS?.split(',');
+  const cenas = reais ?? ['color=0x030303:size=360x640:rate=30', 'testsrc2=size=360x640:rate=30', 'mandelbrot=size=360x640:rate=30:start_scale=1.2'].map((fonte, i) => {
+    const f = join(pasta, `cena${i + 1}.mp4`);
+    execFileSync(FFMPEG, ['-y', '-loglevel', 'error', '-f', 'lavfi', '-i', fonte, '-t', '2', '-c:v', 'libx264', '-preset', 'ultrafast', '-pix_fmt', 'yuv420p', f]);
+    return f;
+  });
+  const logQ = join(pasta, 'ia.jsonl');
+  const ponteQ = join(pasta, 'ponte.json');
+  const appQ = await _electron.launch({
+    executablePath: installed ?? electronPath,
+    args: [...(installed ? [] : ['dist/main/main.cjs']), ...(process.platform === 'linux' ? ['--no-sandbox'] : []), '--disable-gpu', '--enable-unsafe-swiftshader', ...(process.env.DIRETOR_TESTE_FOTOS ? ['--force-device-scale-factor=2'] : [])],
+    env: { ...appEnv, DIRETOR_BRIDGE_FILE: ponteQ, DIRETOR_USER_DATA: join(pasta, 'perfil'), DIRETOR_PROJECTS_DIR: join(pasta, 'projetos'), DIRETOR_IA_LOG: logQ },
+  });
+  const pageQ = await appQ.firstWindow();
+  await appQ.evaluate(({ BrowserWindow }) => BrowserWindow.getAllWindows()[0].setContentSize(1536, 820));
+  await pageQ.waitForFunction(() => !!window.__diretor);
+  const T = (id) => pageQ.getByTestId(id);
+  const foto = (n) => pageQ.screenshot({ path: join(out, `capa-curta-${n}.png`) });
+  const capa = () => pageQ.evaluate(() => window.__diretor.session.project.cover ?? {});
+  const pronto = () => pageQ.waitForFunction(() => ['ready', 'error'].includes(document.querySelector('[data-testid=cover-picks]')?.dataset.state), null, { timeout: 60_000 });
+  const medida = (f) => /Video: (\w+).*?(\d+x\d+)/.exec(spawnSync(FFMPEG, ['-hide_banner', '-i', f], { encoding: 'utf8' }).stderr)?.slice(1).join(' ');
+  await T('projects-new').click();
+  await T('new-project').getByTestId('format-9x16').click();
+  await pageQ.waitForFunction(() => window.__diretor.projects.isOpen());
+  const erro = await pageQ.evaluate(async ([files, desde]) => {
+    const d = window.__diretor;
+    const ops = [];
+    for (const [i, f] of files.entries()) {
+      const info = await window.diretor.probeMedia(f);
+      ops.push({ op: 'addMedia', media: { id: `m${i}`, path: f, name: info.name, duration: info.duration, width: info.width, height: info.height, hasAudio: false } }, { op: 'addClip', clip: { kind: 'video', id: `v${i}`, mediaId: `m${i}`, start: i * 2, duration: 2, in: 0 } });
+    }
+    // A legenda palavra por palavra feita com títulos, e um título de verdade, que é da cena.
+    ['DÁ', 'PRA', 'CONHECER', 'A', 'EUROPA', 'POR'].forEach((text, i) => ops.push({ op: 'addClip', clip: { kind: 'title', id: `leg${i}`, text, start: i, duration: 0.95 } }));
+    ops.push({ op: 'addClip', clip: { kind: 'title', id: 'preco', text: 'R$ 9.990', start: desde, duration: 6 - desde } }, { op: 'setProperty', clipId: 'preco', prop: 'y', value: 420 });
+    const r = d.session.dispatch(ops);
+    return r.ok ? null : r.message;
+  }, [cenas, reais ? 0 : 2]);
+  if (erro) throw new Error(`Capa do vídeo curto: ${erro}`);
+  await T('export-top').click();
+  await T('export-cover').waitFor({ timeout: 10_000 });
+  await foto('0-procurando');
+  await pronto();
+  await pageQ.waitForTimeout(200);
+  await foto('1-exportar');
+  const sugeridas = await pageQ.locator('.cv-tile img').evaluateAll((l) => l.map((i) => i.closest('button').title));
+  const tempos = sugeridas.map((t) => Number(/em ([\d,]+) s/.exec(t)?.[1].replace(',', '.')));
+  check(
+    'Capa: a tela Exportar acha sozinha os melhores momentos do vídeo em pé, sem IA e sem o trecho preto',
+    tempos.length >= 2 && tempos.length <= 4 && (!!reais || tempos.every((t) => t >= 2)) && !existsSync(logQ),
+    JSON.stringify(tempos),
+  );
+  const salvar = (file) => appQ.evaluate(({ dialog }, f) => void (dialog.showSaveDialog = async () => ({ canceled: false, filePath: f })), file);
+  const gravou = async (file) => {
+    for (let i = 0; i < 80 && !existsSync(file); i++) await pageQ.waitForTimeout(250);
+    return existsSync(file) ? medida(file) : 'sem arquivo';
+  };
+  const simples = join(pasta, 'capa simples.png');
+  await salvar(simples);
+  const semEscolha = await T('cover-pick-save').isDisabled();
+  await T('cover-tile-quadro1').click();
+  await T('cover-pick-save').click();
+  const m1 = await gravou(simples);
+  check('Capa: escolher um momento e Baixar grava um PNG de 1080×1920, sem mexer no projeto', semEscolha && m1 === 'png 1080x1920' && !(await capa()).layers, m1);
+
+  // A frase, pela IA: ela vê os quadros sem a legenda, com o id do título que é da cena.
+  await T('cover-pick-ask').click();
+  await T('cover-tile-frase1').waitFor({ timeout: 20_000 });
+  await pageQ.waitForFunction(() => !document.querySelector('[data-testid=cover-job]'));
+  await pageQ.waitForTimeout(1200);
+  await foto('2-frases');
+  const pedido = JSON.parse(readFileSync(logQ, 'utf8').trim().split('\n').at(-1));
+  check(
+    'Capa com frase: a IA recebe uma folha com os quadros, os títulos da cena com o id e o que o vídeo diz',
+    pedido.images === 1 && /preco = "R\$ 9\.990"/.test(pedido.text) && !/leg\d =/.test(pedido.text) && /CONHECER/.test(pedido.text) && (await pageQ.locator('[data-testid^=cover-tile-frase]').count()) === 3,
+    pedido.text.slice(0, 400),
+  );
+  await T('cover-tile-frase1').click();
+  await T('cover-pick-use').click();
+  await T('cover-canvas').waitFor({ timeout: 20_000 });
+  await pageQ.waitForTimeout(800);
+  await foto('3-ajustar');
+  const c1 = await capa();
+  const cena = c1.layers?.find((l) => l.id === 'cena');
+  const legendas = ['leg0', 'leg1', 'leg2', 'leg3', 'leg4', 'leg5'];
+  check(
+    'Ajustar abre a capa em pé em camadas: o quadro do vídeo sem a legenda e uma linha da frase em cada camada',
+    c1.tall === true && c1.layers.map((l) => l.id).join() === 'cena,frase1,frase2' && existsSync(cena.path) && legendas.every((l) => cena.still.hide.includes(l)) && c1.layers[1].text === 'EUROPA' && (await pageQ.evaluate(() => window.__diretor.pages.get())) === 'capa',
+    JSON.stringify(c1.layers?.map((l) => [l.id, l.x, l.y, l.size ?? l.w])),
+  );
+  // O título da cena sai do quadro e volta.
+  await T('cover-layer-cena').click();
+  const tinha = cena.still.hide.includes('preco');
+  await T('cover-still-preco').click();
+  await pageQ.waitForFunction((antes) => window.__diretor.session.project.cover.layers[0].still.hide.includes('preco') !== antes, tinha, { timeout: 20_000 });
+  await pageQ.waitForTimeout(500);
+  const c2 = await capa();
+  await T('cover-grid').click();
+  await foto('4-corte-do-perfil');
+  check('Capa: um texto do vídeo sai do quadro (ou volta) com um clique, e a frase fica onde estava', c2.layers[0].path !== cena.path && JSON.stringify(c2.layers.slice(1)) === JSON.stringify(c1.layers.slice(1)), JSON.stringify([tinha, c2.layers[0].still.hide.length]));
+  // Arrastar a frase para o alto: o aviso do corte do perfil aparece.
+  const q = await T('cover-canvas').boundingBox();
+  const ponto = (x, y) => [q.x + (x / 1080) * q.width, q.y + (y / 1920) * q.height];
+  const f1 = c2.layers[1];
+  const avisoAntes = await T('cover-notes').innerText();
+  await pageQ.mouse.move(...ponto(f1.x, f1.y));
+  await pageQ.mouse.down();
+  await pageQ.mouse.move(...ponto(f1.x, 130), { steps: 5 });
+  await pageQ.mouse.up();
+  const avisoDepois = await T('cover-notes').innerText();
+  const yAlto = (await capa()).layers[1].y;
+  await T('cover-canvas').press('Control+z');
+  check('Capa em pé: arrastar funciona, e o texto que some no corte do perfil do Instagram é avisado', /inteiro no perfil/.test(avisoAntes) && /cortado no perfil/.test(avisoDepois) && Math.abs(yAlto - 130) < 12, JSON.stringify({ avisoAntes, avisoDepois, yAlto }));
+  const pronta = join(pasta, 'capa pronta.jpg');
+  await salvar(pronta);
+  await T('cover-save').click();
+  const m2 = await gravou(pronta);
+  check('Baixar capa grava a capa em pé montada (1080×1920)', /mjpeg 1080x1920/.test(m2), m2);
+  // Deitada e de volta: as camadas vão junto, e a tela deitada é a de sempre.
+  await T('cover-wide').click();
+  await T('cover-titles').waitFor({ timeout: 5000 });
+  const deitada = await capa();
+  await T('cover-tall').click();
+  const voltou = await capa();
+  check('Em pé e Deitada: as camadas vão junto, e o quadro cobre tudo nos dois', deitada.tall === false && deitada.layers[0].w >= 1920 && voltou.tall === true && voltou.layers[0].w >= 1080 && voltou.layers.length === 3, JSON.stringify([deitada.layers[0], voltou.layers[0]].map((l) => [l.x, l.y, l.w])));
+
+  // O Claude de fora: vê os quadros e faz a capa num arquivo, sem trocar a que já está na tela.
+  const cliQ = new Client({ name: 'e2e-capa', version: '1' });
+  await cliQ.connect(new StdioClientTransport({ command: process.execPath, args: [resolve('dist/mcp/server.cjs')], env: { ...process.env, DIRETOR_BRIDGE_FILE: ponteQ } }));
+  const ferramenta = async (name, args = {}) => {
+    const r = await cliQ.callTool({ name, arguments: args });
+    return { ...JSON.parse(r.content[0].text), imagens: r.content.filter((x) => x.type === 'image').map((x) => x.data) };
+  };
+  await pageQ.evaluate((dir) => window.__diretor.exportQueue.setPrefs({ dir }), pasta);
+  let ve = await ferramenta('suggest_covers');
+  for (let i = 0; i < 6 && ve.state === 'pending'; i++) ve = await ferramenta('suggest_covers');
+  const antesMcp = JSON.stringify(await capa());
+  const feita = await ferramenta('create_cover', { time: ve.frames?.[0]?.time ?? 3, lines: [{ text: 'EUROPA' }, { text: 'POR R$ 9.990', color: '#FFD23F' }], place: 'baixo', hide: ['preco'] });
+  const errada = await ferramenta('create_cover', { time: 99 });
+  const intacta = JSON.stringify(await capa()) === antesMcp;
+  const trocada = await ferramenta('create_cover', { time: 3, replace: true });
+  check(
+    'Claude de fora: suggest_covers mostra os quadros numerados e create_cover grava a capa, sem trocar a da pessoa (só com replace) nem sobrescrever o arquivo',
+    ve.state === 'ready' && ve.imagens.length === 1 && ve.frames.length >= 2 && feita.state === 'ready' && feita.onScreen === false && medida(feita.file) === 'png 1080x1920' && feita.imagens.length === 1 && errada.error === 'invalid_param' && intacta && trocada.onScreen === true && trocada.file !== feita.file && (await capa()).layers.length === 1,
+    JSON.stringify({ ve: ve.frames ?? ve, feita: { ...feita, imagens: feita.imagens.length }, errada: errada.error, intacta, trocada: [trocada.onScreen, trocada.file] }),
+  );
+  await cliQ.close();
+  // Meia tela: nada sai para o lado, nas duas telas.
+  await appQ.evaluate(({ BrowserWindow }) => BrowserWindow.getAllWindows()[0].setContentSize(960, 780));
+  await pageQ.waitForTimeout(400);
+  await foto('5-estreita');
+  const sobra1 = await pageQ.evaluate(() => [...document.querySelectorAll('.cover-page .scroll')].map((e) => e.scrollWidth - e.clientWidth));
+  await T('export-top').click();
+  await pronto();
+  await foto('6-exportar-estreita');
+  const sobra2 = await pageQ.evaluate(() => [...document.querySelectorAll('.export-page .scroll')].map((e) => e.scrollWidth - e.clientWidth));
+  check('Capa: em meia tela nada fica cortado para o lado', [...sobra1, ...sobra2].every((n) => n <= 1), JSON.stringify([sobra1, sobra2]));
+  // Vídeo deitado: a tela Exportar não fala de capa em pé.
+  await pageQ.evaluate(() => window.__diretor.session.dispatch([{ op: 'setFormat', width: 1920, height: 1080 }]));
+  await pageQ.waitForTimeout(200);
+  check('Capa: vídeo deitado não mostra a capa em pé na tela Exportar', (await T('export-cover').count()) === 0, JSON.stringify(await pageQ.evaluate(() => window.__diretor.session.project.settings)));
+  await pageQ.evaluate(() => window.__diretor.flushProjects());
+  await appQ.close();
+  writeFileSync(join(out, 'resultado.json'), JSON.stringify(results, null, 2));
+}
+
 // ---------- Melhores momentos (Shift+8): ler um vídeo do YouTube, escolher os trechos, levar ao projeto e o Claude de fora ----------
 {
   const pasta = join(out, 'momentos');

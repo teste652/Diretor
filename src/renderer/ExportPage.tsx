@@ -61,6 +61,8 @@ import { markedRange } from './timelineLogic';
 import { type ExportLook, projectRange, rangeLook } from '../core/exportRange';
 import { blocksExport, missingDialog, useMissing } from './MissingFiles';
 import { fileWatch } from './fileWatch';
+import { isShort } from '../core/cover';
+import { CoverPicks } from './CoverPicks';
 import { Icon, run, showToast, TextField } from './ui';
 import { chooseProjectFps } from './projectFps';
 
@@ -478,6 +480,14 @@ export function ExportPage() {
               </div>
             )}
             <div className="ex-queue-col">
+              {isShort(project.settings) && !audioOnly && (
+                <div className="ex-cover" data-testid="export-cover">
+                  <h3 className="ex-h" title="Os momentos mais bonitos do vídeo, sem a legenda. A capa aparece no seu perfil; no feed, o vídeo já abre tocando.">
+                    Capa
+                  </h3>
+                  <CoverPicks inExport />
+                </div>
+              )}
               <div className="ex-queue-head">
                 <h3 className="ex-h" title="Pode continuar editando ou trocar de tela: a fila segue sozinha e avisa quando cada vídeo ficar pronto.">Fila</h3>
                 {q.items().some((it) => it.state !== 'running' && it.state !== 'waiting') && (
