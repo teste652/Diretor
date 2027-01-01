@@ -1,0 +1,196 @@
+{
+  "formato_do_arquivo": 1,
+  "versao": "0.2",
+  "data": "2027-01-01",
+  "plataforma": "instagram_reels",
+  "idioma": "pt-BR",
+  "nome": "Filtro de Vídeos Curtos",
+  "base": "Estudo de 14 Reels que foram bem, vistos quadro a quadro e sem áudio, e 8 estudos externos.",
+
+  "notas": [
+    { "id": "passou", "nome": "Passou" },
+    { "id": "fraco", "nome": "Fraco" },
+    { "id": "faltou", "nome": "Faltou" },
+    { "id": "nao_se_aplica", "nome": "Não se aplica", "sem_segundo": true },
+    { "id": "sem_base", "nome": "Sem base", "sem_segundo": true, "grava_como": "nao_observado", "descricao": "Os fatos existem, mas não bastam para julgar. O motivo é obrigatório. O Diretor grava como \"não observado\"." },
+    { "id": "nao_observado", "nome": "Não observado", "sem_segundo": true, "so_o_diretor": true }
+  ],
+
+  "tipos": [
+    { "id": "essencial", "nome": "Essencial", "descricao": "Se faltar, o bloco é refeito." },
+    { "id": "reforco", "nome": "Reforço", "descricao": "Melhora, mas não reprova." }
+  ],
+
+  "entrada": {
+    "publico": "Para quem é o vídeo, em uma frase",
+    "objetivos": ["Conseguir clientes", "Crescer audiência", "Vender um produto"],
+    "sem_publico_e_objetivo": "Sem público e objetivo, a IA avalia mesmo assim e avisa o que supôs."
+  },
+
+  "blocos": [
+    { "id": "ideia", "nome": "Ideia", "estado": "v1", "decisivo": true, "tem_tempo": false, "funcao": "Dar motivo para o vídeo existir", "precisa_ter": "Um assunto que já tem público e uma ideia só" },
+    { "id": "hook", "nome": "Hook", "estado": "v1", "decisivo": true, "tem_tempo": true, "funcao": "Parar a pessoa certa", "precisa_ter": "Uma situação clara e um sinal de que algo vai mudar" },
+    { "id": "primeira_prova", "nome": "Primeira prova", "estado": "v1", "decisivo": true, "tem_tempo": true, "funcao": "Confirmar que vale ficar", "precisa_ter": "Uma parte da promessa paga na tela" },
+    { "id": "progressao", "nome": "Progressão", "estado": "inicial", "decisivo": false, "tem_tempo": true, "funcao": "Manter a expectativa", "precisa_ter": "Cada trecho muda ou aumenta uma coisa" },
+    { "id": "entrega", "nome": "Entrega", "estado": "inicial", "decisivo": false, "tem_tempo": true, "funcao": "Cumprir a promessa", "precisa_ter": "O resultado, a resposta ou o processo" },
+    { "id": "fecho", "nome": "Fecho", "estado": "inicial", "decisivo": false, "tem_tempo": true, "funcao": "Sair no ponto alto", "precisa_ter": "Fim rápido, com no máximo um pedido" },
+    { "id": "geral", "nome": "Geral", "estado": "inicial", "decisivo": false, "tem_tempo": false, "funcao": "Valer para o vídeo inteiro", "precisa_ter": "Texto legível e voz clara no celular" }
+  ],
+  "observacoes_dos_blocos": [
+    "A ordem importa mais que o segundo exato. Os vídeos de referência vão de 7 a 83 segundos.",
+    "O contexto não tem bloco próprio. Ele entra no hook e na primeira prova, só no mínimo necessário.",
+    "Em vídeos de até 10 segundos, a primeira prova pode ser também a entrega.",
+    "A primeira prova é o primeiro pagamento do hook: algo aparece na tela e confirma que vale ficar. Ela entra quando a frase do hook termina. Nos 14 vídeos de referência, isso acontece entre 0,5s e 5,6s, e em metade deles em até 2s."
+  ],
+
+  "formatos": [
+    { "id": "situacao_e_virada", "nome": "Situação e virada", "como_abre": "Texto descreve um momento que a pessoa já viveu", "o_que_segura": "Esperar para ver o que acontece", "como_termina": "A cena mostra a consequência", "primeira_prova": "A cena que o texto anunciou", "sinais": "Texto fixo do tipo \"Quando...\" sobre um plano parado, seguido de um corte" },
+    { "id": "escalada", "nome": "Escalada", "como_abre": "Estado zero e primeiro salto", "o_que_segura": "Adivinhar o limite", "como_termina": "Algo estoura", "primeira_prova": "O primeiro salto, que ensina a regra", "sinais": "Um número ou rótulo sobe em passos; enquadramento quase fixo" },
+    { "id": "resultado_e_processo", "nome": "Resultado e processo", "como_abre": "Resultado pronto em cena", "o_que_segura": "Querer saber como foi feito", "como_termina": "Passos mostrados e resultado em uso", "primeira_prova": "O resultado funcionando", "sinais": "Resultado nos 2 primeiros segundos; depois, passos ou explicação" },
+    { "id": "demonstracao", "nome": "Demonstração", "como_abre": "Problema ou objeto curioso em close", "o_que_segura": "Ver a ação avançar", "como_termina": "O problema some", "primeira_prova": "A ação começa", "sinais": "Close em uma ação contínua, com poucos cortes" },
+    { "id": "aposta", "nome": "Aposta", "como_abre": "Pergunta com duas respostas possíveis", "o_que_segura": "Querer saber se acertou", "como_termina": "O teste responde", "primeira_prova": "O teste começa", "sinais": "Pergunta do tipo \"é isso ou aquilo?\" seguida de um teste" },
+    { "id": "edit_com_letra", "nome": "Edit com letra", "como_abre": "Movimento no primeiro meio segundo", "o_que_segura": "Música conhecida e letra para ler", "como_termina": "Última linha ou volta ao primeiro quadro", "primeira_prova": "A primeira linha ou cena que o fã reconhece", "sinais": "Música, letra animada na tela e nenhuma fala" }
+  ],
+  "observacoes_dos_formatos": [
+    "O formato decide o que conta como primeira prova.",
+    "No edit com letra, o assunto pesa mais que o efeito. Música e artista conhecidos trazem o público. A letra dentro de uma tela familiar, como busca, tweet ou editor de código, dá a ideia.",
+    "Os formatos saíram de 14 vídeos. Dois deles, uma lista de tipos de gancho e um anúncio animado, não se encaixam bem em nenhum. Se nenhum formato servir, diga qual chega mais perto e siga."
+  ],
+
+  "fatos": [
+    { "id": "quadros_inicio", "descricao": "Quadros do início do vídeo", "tempos_s": [0, 0.5, 1, 2, 3, 4, 5, 6, 7, 8] },
+    { "id": "quadros_resto", "descricao": "Quadros espalhados pelo resto do vídeo e os do final", "maximo": 14 },
+    { "id": "texto_na_tela", "descricao": "Texto na tela, com segundo de entrada e de saída e número de palavras" },
+    { "id": "fala", "descricao": "Fala transcrita, com tempo" },
+    { "id": "fim_frase_hook", "descricao": "Segundo em que a frase do hook termina" },
+    { "id": "primeira_mudanca", "descricao": "Primeiros cortes ou picos de movimento, medidos a 24 quadros por segundo, e a entrada de textos novos no projeto aberto", "quantas": 6, "juntar_a_menos_de_s": 0.5, "ate_s": 10 },
+    { "id": "antes_e_depois", "descricao": "Um quadro antes e um depois de cada mudança medida: o que fica igual e o que muda" },
+    { "id": "cortes", "descricao": "Lista de cortes e tipo de cada passagem" },
+    { "id": "inicio_parado", "descricao": "Tempo de tela escura ou parada no início" },
+    { "id": "duracao_e_fim", "descricao": "Duração total e segundo do último quadro com conteúdo" },
+    { "id": "batida", "descricao": "Batida da música e cortes que caem nela", "guardar_para": "Estudo de áudio. Ainda sem critério." },
+    { "id": "publico_e_objetivo", "descricao": "Público e objetivo informados pelo criador" },
+    { "id": "area_dos_botoes", "descricao": "Textos cobertos pelos botões do Instagram" }
+  ],
+
+  "criterios": [
+    { "codigo": "I1", "bloco": "ideia", "tipo": "essencial", "criterio": "O assunto já tem público", "como_checar": "Existe gente que se importa com ele antes do vídeo: uma dor, um desejo, um artista ou um jogo", "como_obter": ["perguntar", "julgar"], "segundo_obrigatorio": false, "fatos": { "obrigatorios": ["quadros_inicio", "quadros_resto"], "apoio": ["texto_na_tela", "fala", "publico_e_objetivo"] } },
+    { "codigo": "I2", "bloco": "ideia", "tipo": "essencial", "criterio": "O vídeo tem uma ideia só", "como_checar": "Cabe em uma frase sem \"e também\"", "como_obter": ["julgar"], "segundo_obrigatorio": false, "fatos": { "obrigatorios": ["quadros_inicio", "quadros_resto"], "apoio": ["texto_na_tela", "fala"] } },
+    { "codigo": "I3", "bloco": "ideia", "tipo": "reforco", "criterio": "Tem motivo para ser enviado", "como_checar": "Dá para dizer quem mandaria para quem", "como_obter": ["julgar"], "segundo_obrigatorio": false, "fatos": { "obrigatorios": ["quadros_inicio", "quadros_resto"], "apoio": ["texto_na_tela", "fala", "publico_e_objetivo"] } },
+
+    { "codigo": "H1", "bloco": "hook", "tipo": "essencial", "criterio": "A situação fica clara", "como_checar": "Pausando aos 3s, um desconhecido diz do que se trata", "como_obter": ["julgar"], "segundo_obrigatorio": true, "fatos": { "obrigatorios": ["quadros_inicio", "texto_na_tela"], "apoio": ["fala"] } },
+    { "codigo": "H2", "bloco": "hook", "tipo": "essencial", "criterio": "A pessoa certa tem motivo para ficar", "como_checar": "É uma dor, um desejo, uma curiosidade ou algo bonito de ver para ela", "como_obter": ["perguntar", "julgar"], "segundo_obrigatorio": false, "fatos": { "obrigatorios": ["quadros_inicio"], "apoio": ["texto_na_tela", "fala", "publico_e_objetivo"] } },
+    { "codigo": "H3", "bloco": "hook", "tipo": "essencial", "criterio": "Cria uma expectativa", "como_checar": "O desconhecido diz o que espera ver a seguir, mesmo sem pergunta escrita", "como_obter": ["julgar"], "segundo_obrigatorio": true, "fatos": { "obrigatorios": ["quadros_inicio", "texto_na_tela"], "apoio": ["fala"] } },
+    { "codigo": "H4", "bloco": "hook", "tipo": "essencial", "criterio": "Ainda sobra algo para ver", "como_checar": "Se o resultado já apareceu, falta o processo, o motivo ou o limite", "como_obter": ["julgar"], "segundo_obrigatorio": true, "fatos": { "obrigatorios": ["quadros_inicio"], "apoio": ["texto_na_tela", "fala", "quadros_resto"] } },
+    { "codigo": "H5", "bloco": "hook", "tipo": "essencial", "criterio": "Começa direto", "como_checar": "O primeiro quadro já é a cena ou o assunto, sem saudação nem vinheta", "como_obter": ["medir", "julgar"], "segundo_obrigatorio": true, "fatos": { "obrigatorios": ["quadros_inicio", "inicio_parado"], "apoio": ["fala"] } },
+    { "codigo": "H6", "bloco": "hook", "tipo": "essencial", "criterio": "Imagem, texto e fala prometem a mesma coisa", "como_checar": "Nenhum contradiz o outro, nem em número nem em moeda", "como_obter": ["julgar"], "segundo_obrigatorio": true, "fatos": { "obrigatorios": ["quadros_inicio", "texto_na_tela", "fala"], "apoio": ["quadros_resto"] } },
+    { "codigo": "H7", "bloco": "hook", "tipo": "essencial", "criterio": "Dá para entender sem som", "como_checar": "Imagem e texto bastam, a não ser que o assunto seja o próprio som", "como_obter": ["julgar"], "segundo_obrigatorio": true, "fatos": { "obrigatorios": ["quadros_inicio", "texto_na_tela"], "apoio": ["fala"] } },
+    { "codigo": "R1", "bloco": "hook", "tipo": "reforco", "criterio": "O texto cabe em uma leitura", "como_checar": "A pessoa lê tudo antes de ele sair da tela; não há número fixo de palavras", "como_obter": ["medir"], "segundo_obrigatorio": true, "referencia": "Um dos Reels de maior resultado deixa um texto de 16 palavras na tela por 4,7 segundos.", "fatos": { "obrigatorios": ["texto_na_tela"], "apoio": [] } },
+    { "codigo": "R2", "bloco": "hook", "tipo": "reforco", "criterio": "Mostra a coisa antes do rosto", "como_checar": "O objeto, o resultado ou a cena aparece antes de alguém explicar", "como_obter": ["medir", "julgar"], "segundo_obrigatorio": true, "fatos": { "obrigatorios": ["quadros_inicio"], "apoio": ["fala"] } },
+    { "codigo": "R3", "bloco": "hook", "tipo": "reforco", "criterio": "Usa uma situação reconhecível", "como_checar": "Um começo como \"Quando...\" descreve algo que o público vive", "como_obter": ["julgar"], "segundo_obrigatorio": true, "fatos": { "obrigatorios": ["quadros_inicio", "texto_na_tela"], "apoio": ["fala", "publico_e_objetivo"] } },
+    { "codigo": "R4", "bloco": "hook", "tipo": "reforco", "criterio": "A mudança seguinte é grande", "como_checar": "O contraste entre o antes e o depois se nota sem explicação", "como_obter": ["medir"], "segundo_obrigatorio": true, "fatos": { "obrigatorios": ["antes_e_depois"], "apoio": ["primeira_mudanca"] } },
+
+    { "codigo": "P1", "bloco": "primeira_prova", "tipo": "essencial", "criterio": "Entra quando o hook termina", "como_checar": "Hook só visual: até uns 3s. Hook com frase para ler ou ouvir: até uns 6s", "como_obter": ["medir"], "segundo_obrigatorio": true, "fatos": { "obrigatorios": ["primeira_mudanca"], "apoio": ["fim_frase_hook", "fala", "texto_na_tela", "antes_e_depois"] } },
+    { "codigo": "P2", "bloco": "primeira_prova", "tipo": "essencial", "criterio": "Aparece na imagem", "como_checar": "Dá para apontar na tela o que mudou, mesmo sem som", "como_obter": ["julgar"], "segundo_obrigatorio": true, "fatos": { "obrigatorios": ["quadros_inicio", "primeira_mudanca"], "apoio": ["antes_e_depois"] } },
+    { "codigo": "P3", "bloco": "primeira_prova", "tipo": "essencial", "criterio": "Paga parte da promessa", "como_checar": "Dá para dizer o que a pessoa já ganhou: viu o resultado, entendeu a regra ou reconheceu algo", "como_obter": ["julgar"], "segundo_obrigatorio": true, "fatos": { "obrigatorios": ["quadros_inicio"], "apoio": ["texto_na_tela", "fala", "antes_e_depois"] } },
+    { "codigo": "P4", "bloco": "primeira_prova", "tipo": "essencial", "criterio": "Deixa uma pergunta nova", "como_checar": "Depois dela ainda cabe um \"e agora?\". Vídeos de até 10s podem terminar aqui", "como_obter": ["julgar"], "segundo_obrigatorio": true, "fatos": { "obrigatorios": ["quadros_inicio"], "apoio": ["texto_na_tela", "fala", "quadros_resto"] } },
+    { "codigo": "P5", "bloco": "primeira_prova", "tipo": "essencial", "criterio": "Segue o mesmo assunto", "como_checar": "Não muda de tema nem recomeça o vídeo", "como_obter": ["julgar"], "segundo_obrigatorio": true, "fatos": { "obrigatorios": ["quadros_inicio"], "apoio": ["texto_na_tela", "fala"] } },
+    { "codigo": "P6", "bloco": "primeira_prova", "tipo": "reforco", "criterio": "O primeiro salto é grande", "como_checar": "A diferença para o quadro anterior se nota de relance", "como_obter": ["medir", "julgar"], "segundo_obrigatorio": true, "fatos": { "obrigatorios": ["antes_e_depois"], "apoio": ["primeira_mudanca"] } },
+    { "codigo": "P7", "bloco": "primeira_prova", "tipo": "reforco", "criterio": "O resto da tela fica igual", "como_checar": "Enquadramento e texto se mantêm, para o olho notar só a mudança", "como_obter": ["medir"], "segundo_obrigatorio": true, "fatos": { "obrigatorios": ["antes_e_depois"], "apoio": ["texto_na_tela"] } },
+    { "codigo": "P8", "bloco": "primeira_prova", "tipo": "reforco", "criterio": "Entra em corte seco", "como_checar": "Não há transição lenta entre o hook e a prova", "como_obter": ["medir"], "segundo_obrigatorio": true, "fatos": { "obrigatorios": ["cortes", "primeira_mudanca"], "apoio": ["antes_e_depois"] } },
+
+    { "codigo": "G1", "bloco": "progressao", "tipo": "essencial", "criterio": "Cada trecho acrescenta algo", "como_checar": "Tirando o trecho, o vídeo perde alguma coisa", "como_obter": ["julgar"], "segundo_obrigatorio": true, "fatos": { "obrigatorios": ["quadros_resto"], "apoio": ["texto_na_tela", "fala", "cortes"] } },
+    { "codigo": "G2", "bloco": "progressao", "tipo": "essencial", "criterio": "Muda uma coisa por vez", "como_checar": "Dá para dizer o que aumentou ou mudou", "como_obter": ["julgar"], "segundo_obrigatorio": true, "fatos": { "obrigatorios": ["quadros_resto"], "apoio": ["texto_na_tela", "fala", "cortes"] } },
+    { "codigo": "E1", "bloco": "entrega", "tipo": "essencial", "criterio": "A promessa é cumprida", "como_checar": "Hook e entrega, lidos juntos, fazem sentido", "como_obter": ["julgar"], "segundo_obrigatorio": true, "fatos": { "obrigatorios": ["quadros_inicio", "quadros_resto"], "apoio": ["texto_na_tela", "fala"] } },
+    { "codigo": "F1", "bloco": "fecho", "tipo": "essencial", "criterio": "O vídeo acaba logo após o ponto alto", "como_checar": "Não há tela vazia nem resumo", "como_obter": ["medir", "julgar"], "segundo_obrigatorio": true, "fatos": { "obrigatorios": ["duracao_e_fim", "quadros_resto"], "apoio": ["cortes", "fala"] } },
+    { "codigo": "F2", "bloco": "fecho", "tipo": "essencial", "criterio": "Tem no máximo um pedido", "como_checar": "O pedido combina com o vídeo; pode vir antes da entrega", "como_obter": ["julgar"], "segundo_obrigatorio": true, "fatos": { "obrigatorios": ["quadros_resto"], "apoio": ["texto_na_tela", "fala"] } },
+    { "codigo": "V1", "bloco": "geral", "tipo": "essencial", "criterio": "Texto legível e voz clara no celular", "como_checar": "Os botões do Instagram não cobrem o texto", "como_obter": ["medir", "julgar"], "segundo_obrigatorio": true, "fatos": { "obrigatorios": ["quadros_inicio", "quadros_resto"], "apoio": ["area_dos_botoes", "fala"] } }
+  ],
+
+  "regras_de_julgamento": [
+    "Avalie o conjunto de imagem, texto e fala. Um hook pode não ter nenhuma frase e funcionar, como uma regra visual que se explica sozinha.",
+    "\"Criar expectativa\" não exige pergunta escrita. Basta que um desconhecido consiga dizer o que espera ver em seguida.",
+    "Mostrar o resultado cedo não é erro, desde que ainda sobre o processo, o motivo ou o limite para ver.",
+    "Mudança não é prova. A primeira prova precisa pagar algo que a abertura prometeu. Um vídeo que troca de tela a cada meio segundo sem ter prometido nada não passa.",
+    "Efeito bonito não compensa assunto sem público. Se o problema for o assunto, diga isso em vez de sugerir mais edição.",
+    "Reforço não reprova. Só um critério essencial com nota \"faltou\" pede refação.",
+    "Se o público ou o objetivo não foram informados, avalie mesmo assim e avise o que você supôs.",
+    "Os critérios de progressão, entrega e fecho ainda são iniciais.",
+    "Em edit musical, a voz transcrita pode ser a letra cantada. Isso não é fala do criador."
+  ],
+
+  "veredito": {
+    "blocos_decisivos": ["ideia", "hook", "primeira_prova"],
+    "regras": [
+      { "veredito": "refazer", "nome": "Refazer", "descricao": "Algum essencial de bloco decisivo com nota \"faltou\".", "se_algum": [{ "tipo": "essencial", "nota": "faltou", "blocos": "decisivos" }] },
+      { "veredito": "ajustar", "nome": "Ajustar", "descricao": "Nenhum caso de refazer, mas há essencial \"fraco\" em qualquer bloco ou essencial \"faltou\" fora dos decisivos.", "se_algum": [{ "tipo": "essencial", "nota": "fraco", "blocos": "todos" }, { "tipo": "essencial", "nota": "faltou", "blocos": "nao_decisivos" }] },
+      { "veredito": "pronto", "nome": "Pronto", "descricao": "O resto." }
+    ],
+    "avaliacao_parcial": {
+      "descricao": "1 ou mais essenciais de bloco decisivo como \"não observado\", ou 3 ou mais essenciais no total.",
+      "se_algum": [{ "tipo": "essencial", "nota": "nao_observado", "blocos": "decisivos", "minimo": 1 }, { "tipo": "essencial", "nota": "nao_observado", "blocos": "todos", "minimo": 3 }]
+    }
+  },
+
+  "correcoes": {
+    "maximo": 3,
+    "regras": [
+      "Comece pelo bloco mais cedo que falhou. Quem sai no hook não vê o resto.",
+      "Antes de pedir regravação, procure no próprio vídeo um trecho que sirva melhor. É comum o melhor hook estar no meio.",
+      "Diga o que fazer com os segundos de origem e de destino, por exemplo: \"mover o trecho de 9,3s a 12,8s para o início\".",
+      "No máximo três, em ordem de importância."
+    ]
+  },
+
+  "pedido": [
+    "Você vai avaliar um vídeo curto feito para o Instagram Reels usando o Filtro de Vídeos Curtos. Quem pede é o próprio criador, antes de postar. Ele edita bem e está aprendendo roteiro. O que mais ajuda é mostrar, com o segundo exato, onde o vídeo perde quem está assistindo e como consertar com o material que já existe.",
+    "",
+    "O filtro veio de um estudo de 14 Reels que foram bem. Ele evita erros conhecidos, mas não prevê viralização: todos os vídeos estudados deram certo, então não se sabe quantos vídeos com a mesma estrutura falharam. Por isso, não dê nota de \"chance de viralizar\", não prometa resultado e não invente números de mercado.",
+    "",
+    "Trabalhe nesta ordem:",
+    "",
+    "1. Leia os fatos antes de opinar. O Diretor já mediu o vídeo e manda junto: os quadros do início, os quadros do resto do vídeo, um quadro antes e um depois de cada mudança medida, o texto na tela, a fala transcrita, os cortes e o tipo de cada passagem. Anote o segundo em que a frase do hook termina. Entre as mudanças medidas, escolha a primeira que mostra algo novo. A primeira prova nem sempre é um corte: se ela não estiver na lista, aponte o segundo pelos quadros e avise que é aproximado. Não suponha o que não está nos fatos.",
+    "",
+    "2. Descubra o formato. Compare o vídeo com os formatos do filtro. Se nenhum servir, diga qual chega mais perto e siga. O formato decide o que conta como primeira prova.",
+    "",
+    "3. Marque os blocos com início e fim em segundos: hook, primeira prova, progressão, entrega e fecho. Em vídeos de até 10 segundos, a primeira prova pode ser também a entrega.",
+    "",
+    "4. Avalie cada critério com uma destas notas: passou, fraco, faltou, não se aplica ou sem_base. Toda nota vem com o segundo do vídeo que a justifica e uma frase de motivo. Nos critérios que valem para o vídeo inteiro, o segundo pode ficar de fora. Os critérios que o Diretor marcou como \"não observado\" não recebem nota: falta um fato obrigatório. Se faltar só um fato de apoio, dê a nota e diga o limite no motivo. Se os fatos existem mas não bastam para julgar um critério, como uma pessoa falando sem legenda e sem transcrição, use a nota sem_base e diga no motivo o que faltou. Não chute.",
+    "",
+    "5. Feche com uma frase que descreve o problema principal, sem dizer se o vídeo está pronto ou não, e com até três correções. O veredito é calculado pelo Diretor a partir das suas notas: não escreva veredito.",
+    "",
+    "Escreva para o criador em português simples, com frases curtas."
+  ],
+
+  "numeros_do_post": {
+    "idade_padrao_dias": 7,
+    "mediana_do_perfil": { "campo": "mediana_views_perfil", "de": "views", "mesma_idade": true, "minimo_de_posts": 5 },
+    "campos": [
+      { "id": "views", "nome": "Views" },
+      { "id": "contas_alcancadas", "nome": "Contas alcançadas" },
+      { "id": "taxa_de_pulos", "nome": "Taxa de pulos", "unidade": "%", "ajuda": "Parte das views que saiu nos 3 primeiros segundos. É o número que o Instagram mostra." },
+      { "id": "retencao_3s", "nome": "Retenção aos 3s", "unidade": "%", "opcional": true, "ajuda": "Quanto da audiência ainda assistia aos 3s, na linha de retenção" },
+      { "id": "retencao_8s", "nome": "Retenção aos 8s", "unidade": "%", "opcional": true, "ajuda": "Quanto da audiência ainda assistia aos 8s, na linha de retenção" },
+      { "id": "tempo_medio_s", "nome": "Tempo médio assistido", "unidade": "s" },
+      { "id": "envios", "nome": "Envios" },
+      { "id": "curtidas", "nome": "Curtidas" },
+      { "id": "comentarios", "nome": "Comentários" },
+      { "id": "mediana_views_perfil", "nome": "Mediana de views do perfil", "ajuda": "A mediana dos outros Reels do perfil, com a mesma idade de publicação. Com 5 ou mais posts registrados na mesma idade, o Diretor calcula sozinho." }
+    ],
+    "indicadores": [
+      { "id": "taxa_de_pulos", "nome": "Taxa de pulos", "campo": "taxa_de_pulos", "unidade": "%", "indica": "Se o hook segurou", "olhar": ["hook"] },
+      { "id": "queda_3s_a_8s", "nome": "Queda da retenção entre 3s e 8s", "conta": { "menos": ["retencao_3s", "retencao_8s"] }, "unidade": "pontos", "indica": "Se a primeira prova segurou", "olhar": ["primeira_prova"] },
+      { "id": "tempo_medio", "nome": "Tempo médio assistido", "campo": "tempo_medio_s", "unidade": "s", "indica": "Se o meio segurou", "olhar": ["progressao"] },
+      { "id": "envios_por_100_contas", "nome": "Envios por 100 contas alcançadas", "conta": { "dividir": ["envios", "contas_alcancadas"], "vezes": 100 }, "indica": "Se vale mostrar a alguém", "olhar": ["ideia", "entrega"] },
+      { "id": "curtidas_por_100_views", "nome": "Curtidas por 100 views", "conta": { "dividir": ["curtidas", "views"], "vezes": 100 }, "indica": "Se agradou", "olhar": ["entrega"] },
+      { "id": "comentarios_por_100_views", "nome": "Comentários por 100 views", "conta": { "dividir": ["comentarios", "views"], "vezes": 100 }, "indica": "Se o vídeo pediu ou provocou resposta", "olhar": ["fecho"] },
+      { "id": "vezes_a_mediana", "nome": "Views divididas pela mediana do perfil", "conta": { "dividir": ["views", "mediana_views_perfil"] }, "unidade": "vezes", "indica": "Se passou do normal", "olhar": ["ideia", "hook"] }
+    ],
+    "avisos": [
+      "Anote depois de 7 dias, sempre com a mesma idade de publicação. Os números só se comparam na mesma idade.",
+      "Compare com a mediana dos outros Reels do perfil. Um vídeo que estoura distorce a média.",
+      "Não existe valor oficial de referência. A comparação é com o próprio histórico.",
+      "Com poucos vídeos e poucas views, o resultado é só uma pista."
+    ]
+  }
+}

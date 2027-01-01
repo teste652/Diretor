@@ -16285,6 +16285,252 @@ await app.close();
   writeFileSync(join(out, 'resultado.json'), JSON.stringify(results, null, 2));
 }
 
+// ---------- Filtro de Vídeos Curtos: avaliar o projeto, um vídeo da Mídia e um link, a nova tentativa, os números do post, trocar o arquivo de critérios e o Claude de fora ----------
+{
+  const pasta = join(out, 'filtro');
+  mkdirSync(pasta, { recursive: true });
+  // Vertical, 8 s, com som: um bloco branco sobe em 0,4 s, um detalhe amarelo aparece, e no meio o fundo muda de cor (um corte).
+  const cena = (cor, sai) =>
+    ['-f', 'lavfi', '-i', `color=${cor}:size=360x640:rate=30:duration=4`, '-f', 'lavfi', '-i', 'color=white:size=236x150:rate=30:duration=4', '-f', 'lavfi', '-i', 'color=0xffd628:size=90x40:rate=30:duration=4', '-filter_complex', `[0][1]overlay=x=62:y='if(lt(t,1),640,max(220,640-(t-1)*1050))'[a];[a][2]overlay=x=135:y=410:enable='gte(t,2.4)',format=yuv420p`, '-c:v', 'libx264', '-preset', 'ultrafast', '-y', '-loglevel', 'error', sai];
+  execFileSync(FFMPEG, cena('0x101a3a', join(pasta, 'a.mp4')));
+  execFileSync(FFMPEG, cena('0xff6a3d', join(pasta, 'b.mp4')));
+  writeFileSync(join(pasta, 'lista.txt'), "file 'a.mp4'\nfile 'b.mp4'\n");
+  const meu = join(pasta, 'meu reels.mp4');
+  execFileSync(FFMPEG, ['-y', '-loglevel', 'error', '-f', 'concat', '-i', join(pasta, 'lista.txt'), '-f', 'lavfi', '-i', 'sine=frequency=220:duration=8', '-c:v', 'copy', '-c:a', 'aac', '-shortest', meu]);
+  const ponteF = join(pasta, 'ponte.json');
+  const logF = join(pasta, 'ia.jsonl');
+  const temp = join(pasta, 'temp');
+  mkdirSync(temp);
+  const criterios = join(pasta, 'criterios-novos.json');
+  const perfil = join(pasta, 'perfil');
+  const appF = await _electron.launch({
+    executablePath: installed ?? electronPath,
+    args: [...(installed ? [] : ['dist/main/main.cjs']), ...(process.platform === 'linux' ? ['--no-sandbox'] : []), '--disable-gpu', '--enable-unsafe-swiftshader'],
+    env: { ...appEnv, DIRETOR_BRIDGE_FILE: ponteF, DIRETOR_USER_DATA: perfil, DIRETOR_PROJECTS_DIR: join(pasta, 'projetos'), DIRETOR_IA_LOG: logF, DIRETOR_YTDLP: resolve('scripts', 'ytdlp-simulado.mjs'), DIRETOR_YTDLP_LOG: join(pasta, 'ytdlp.jsonl'), DIRETOR_TESTE_ARQUIVO: meu, DIRETOR_TESTE_CURTO: meu, DIRETOR_TESTE_VIDEO: 'http://127.0.0.1:9/v.mp4', DIRETOR_TESTE_CRITERIOS: criterios, TMPDIR: temp, TEMP: temp, TMP: temp },
+  });
+  const pageF = await appF.firstWindow();
+  await appF.evaluate(({ BrowserWindow }) => BrowserWindow.getAllWindows()[0].setContentSize(1536, 820));
+  await pageF.waitForFunction(() => !!window.__diretor);
+  const T = (id) => pageF.getByTestId(id);
+  // A foto espera o aviso de baixo sumir, para ele não cobrir a tela.
+  const foto = async (n) => {
+    await pageF.locator('.toast').waitFor({ state: 'detached', timeout: 5000 }).catch(() => {});
+    await pageF.screenshot({ path: join(out, `filtro-${n}.png`) });
+  };
+  const sf = () => pageF.evaluate(() => window.__diretor.shortFilter.get());
+  const pronto = () => pageF.waitForFunction(() => !window.__diretor.shortFilter.get().busy, null, { timeout: 120_000 });
+  const pedidos = () => (existsSync(logF) ? readFileSync(logF, 'utf8').trim().split('\n').map((l) => JSON.parse(l)).filter((p) => /FATOS MEDIDOS PELO DIRETOR/.test(p.text)) : []);
+  const guardadas = () => readdirSync(join(perfil, 'filtro', 'avaliacoes')).filter((f) => f.endsWith('.json')).map((f) => JSON.parse(readFileSync(join(perfil, 'filtro', 'avaliacoes', f), 'utf8')));
+  const sobras = () => readdirSync(temp).filter((f) => f.startsWith('diretor-estilo-'));
+  const nota = (e, codigo) => e.criterios.find((c) => c.codigo === codigo);
+  /** A voz do Diretor: baixada (de mentira, como no resto do teste) ou não. */
+  const voz = (baixada) =>
+    appF.evaluate(({ ipcMain }, on) => {
+      ipcMain.removeHandler('voice:config');
+      ipcMain.handle('voice:config', () => ({ model: 'x', simulated: on ? process.env.DIRETOR_STT_SIMULADO : null, ready: false }));
+    }, baixada);
+
+  await T('projects-new').click();
+  await T('new-project').getByTestId('format-9x16').click();
+  await pageF.waitForFunction(() => window.__diretor.projects.isOpen());
+  await pageF.evaluate((p) => window.__diretor.importPaths([p], { timeline: 'always' }), meu);
+  await pageF.evaluate(() => window.__diretor.session.dispatch([{ op: 'addClip', clip: { kind: 'title', text: 'OLÁ', start: 0, duration: 2 } }]));
+  await pageF.evaluate(() => window.__diretor.saveNow());
+
+  // Pelo Exportar, sem a voz baixada: avisa ANTES de rodar que a avaliação sai parcial.
+  await voz(false);
+  await T('export-top').click();
+  await T('export-filter').click();
+  await T('filter-no-voice').waitFor({ timeout: 10_000 });
+  await foto('1-nova');
+  const aviso = await T('filter-no-voice').textContent();
+  const botao = await T('filter-go').textContent();
+  const oQue = await T('filter-what').textContent();
+  await T('filter-go').click();
+  await T('filter-busy').waitFor({ timeout: 10_000 });
+  await foto('2-avaliando');
+  await pronto();
+  await T('filter-detail').waitFor({ timeout: 10_000 });
+  await foto('3-avaliacao');
+  const doProjeto = (await sf()).current;
+  const pedido1 = pedidos().at(-1);
+  check(
+    'Filtro: sem a voz baixada, avisa antes de rodar quais critérios ficam sem nota e que a avaliação sai parcial',
+    /H6/.test(aviso ?? '') && /parcial/.test(aviso ?? '') && /Avaliar sem a fala/.test(botao ?? '') && /Projeto/.test(oQue ?? '') && nota(doProjeto, 'H6').nota === 'nao_observado' && doProjeto.avaliacao_parcial === true && (await T('filter-partial').count()) === 1,
+    JSON.stringify({ aviso, botao, h6: nota(doProjeto, 'H6') }),
+  );
+  check(
+    'Filtro no projeto aberto: o veredito é conta do Diretor (a IA disse "pronto"), com o texto e o tempo exato da linha do tempo',
+    doProjeto.veredito === 'ajustar' && (await T('filter-verdict').getAttribute('data-verdict')) === 'ajustar' && doProjeto.origem.tipo === 'projeto' && doProjeto.versao_filtro === '0.2' && doProjeto.fatos.medidos.textos.some((t) => t.texto === 'OLÁ' && t.de_s === 0 && t.ate_s === 2 && t.tipo === 'titulo') && Array.isArray(doProjeto.fatos.medidos.cobertos) && /\[0s a 2s\] titulo, 1 palavra: "OLÁ"/.test(pedido1.text) && /Critérios SEM NOTA[^]*- H6: falta Fala transcrita/.test(pedido1.text),
+    JSON.stringify({ veredito: doProjeto.veredito, textos: doProjeto.fatos.medidos.textos, cobertos: doProjeto.fatos.medidos.cobertos }),
+  );
+  const medidos = doProjeto.fatos.medidos;
+  check(
+    'Filtro: mede o corte do meio, as primeiras mudanças com um quadro antes e um depois, e manda no máximo 8 imagens à IA',
+    medidos.cortes.some((c) => Math.abs(c.s - 4) < 0.15) && medidos.cortes.length <= 2 && medidos.mudancas[0].s < 1.2 && medidos.mudancas.length >= 2 && medidos.mudancas.length <= 6 && medidos.mudancas.every((c) => c.quadros) && medidos.mudancas.some((c) => c.tipo === 'corte') && pedido1.images >= 3 && pedido1.images <= 8 && doProjeto.quadros.length >= 4 && sobras().length === 0,
+    JSON.stringify({ cortes: medidos.cortes, mudancas: medidos.mudancas, imagens: pedido1.images, sobras: sobras() }),
+  );
+  const linhas = await pageF.locator('[data-testid=filter-notes] tbody tr').evaluateAll((l) => l.map((r) => [r.dataset.code, r.dataset.note]));
+  check('Filtro: as notas que pesam vêm primeiro, e as de critério inicial saem marcadas', linhas[0][0] === 'G1' && linhas[0][1] === 'fraco' && linhas.length === 28 && /critério inicial/.test(await pageF.locator('[data-testid=filter-notes] tr[data-code=G1]').textContent()), JSON.stringify(linhas.slice(0, 3)));
+  await pageF.keyboard.press('Escape');
+  await T('filter-dialog').waitFor({ state: 'detached', timeout: 5000 });
+
+  // Botão direito no vídeo da Mídia, com a voz: a primeira resposta da IA é recusada, e há uma nova tentativa só.
+  await voz(true);
+  await pageF.evaluate(() => window.__diretor.pages.set('editar'));
+  await pageF.locator('[data-media-id]').first().click({ button: 'right' });
+  await T('media-menu-filter').click();
+  await T('filter-media').waitFor({ timeout: 10_000 });
+  const semAviso = (await T('filter-no-voice').count()) === 0;
+  await T('filter-public').fill('teste de recusa');
+  const antes = pedidos().length;
+  await T('filter-go').click();
+  await pronto();
+  await T('filter-detail').waitFor({ timeout: 10_000 });
+  const daMidia = (await sf()).current;
+  const feitos = pedidos().slice(antes);
+  check(
+    'Filtro: segundo fora do vídeo e nota sem motivo são recusados; com uma nova tentativa só, o que falha de novo vira "não observado"',
+    feitos.length === 2 && /ATENÇÃO: uma primeira resposta[^]*H3 \(com um segundo fora do vídeo, que dura 8s\)[^]*R1 \(sem o motivo\)/.test(feitos[1].text) && nota(daMidia, 'H3').nota === 'faltou' && nota(daMidia, 'H3').segundo === 1.2 && nota(daMidia, 'R1').nota === 'nao_observado' && daMidia.limites.some((l) => /R1: a IA deixou sem o motivo, nas duas tentativas/.test(l)) && daMidia.veredito === 'refazer',
+    JSON.stringify({ pedidos: feitos.length, h3: nota(daMidia, 'H3'), r1: nota(daMidia, 'R1'), veredito: daMidia.veredito }),
+  );
+  check(
+    'Filtro num vídeo pronto da Mídia: ouve a fala, lê o texto pelos quadros (com o aviso de tempo aproximado) e não apaga o vídeo da pessoa',
+    semAviso && daMidia.origem.tipo === 'midia' && daMidia.avaliacao_parcial === false && nota(daMidia, 'H6').nota === 'passou' && daMidia.fatos.audio_analisado === true && daMidia.fatos.medidos.textos === null && daMidia.fatos.textos_lidos[0]?.texto === 'OLÁ' && daMidia.limites.some((l) => /lido pela IA nos quadros/.test(l)) && daMidia.video.publico_informado === 'teste de recusa' && existsSync(meu),
+    JSON.stringify({ parcial: daMidia.avaliacao_parcial, h6: nota(daMidia, 'H6'), limites: daMidia.limites }),
+  );
+  await foto('4-refazer');
+  await T('filter-limits').scrollIntoViewIfNeeded();
+  await foto('4b-notas');
+
+  // Pelo link: baixa, avalia e apaga o vídeo baixado.
+  await T('filter-new').click();
+  await T('filter-source-link').click();
+  await T('filter-public').fill('');
+  await T('filter-link').fill('isto não é um link');
+  await T('filter-go').click();
+  await T('filter-error').waitFor({ timeout: 5000 });
+  const recusa = (await sf()).error.message;
+  await T('filter-link').fill('https://exemplo.com/curto');
+  await T('filter-go').click();
+  await pronto();
+  await T('filter-detail').waitFor({ timeout: 10_000 });
+  const doLink = (await sf()).current;
+  check(
+    'Filtro pelo link: recusa o que não é link, avalia o vídeo publicado e apaga o que baixou',
+    /link/.test(recusa) && doLink.origem.tipo === 'link' && doLink.origem.url === 'https://exemplo.com/curto' && doLink.titulo === 'Abertura com letras grandes' && doLink.veredito === 'ajustar' && /Supus/.test(doLink.suposicoes) && sobras().length === 0 && guardadas().length === 3,
+    JSON.stringify({ recusa, origem: doLink.origem, veredito: doLink.veredito, sobras: sobras(), n: guardadas().length }),
+  );
+
+  // Depois de postar: os números reais ficam na avaliação, com a idade do post e a versão do filtro.
+  await T('filter-numbers').scrollIntoViewIfNeeded();
+  await T('filter-number-views').fill('2.000');
+  await T('filter-number-contas_alcancadas').fill('1600');
+  await T('filter-number-taxa_de_pulos').fill('38,5');
+  await T('filter-number-envios').fill('40');
+  await T('filter-number-curtidas').fill('muitas');
+  const ruim = await T('filter-number-bad').textContent();
+  const travado = await T('filter-post-save').isDisabled();
+  await T('filter-number-curtidas').fill('150');
+  const contas = Object.fromEntries(await pageF.locator('[data-testid=filter-indicators] tr').evaluateAll((l) => l.map((r) => [r.dataset.indicator, r.children[1].textContent])));
+  const idade = await T('filter-post-age').inputValue();
+  const manual = await T('filter-number-mediana_views_perfil').isEnabled();
+  await T('filter-number-mediana_views_perfil').scrollIntoViewIfNeeded();
+  await foto('5-numeros');
+  await T('filter-post-save').click();
+  await pageF.waitForFunction(() => !!window.__diretor.shortFilter.get().current?.resultado_real);
+  const comNumeros = guardadas().find((e) => e.id === doLink.id);
+  check(
+    'Filtro: os números do post ficam na avaliação com a idade em dias e a versão do filtro; as contas vêm do arquivo; a mediana fica manual com menos de 5 posts',
+    /Curtidas/.test(ruim ?? '') && travado && idade === '7' && manual && contas.envios_por_100_contas === '2,5' && contas.curtidas_por_100_views === '7,5' && contas.taxa_de_pulos === '38,5 %' && contas.queda_3s_a_8s === 'falta número' && comNumeros.resultado_real.idade_dias === 7 && comNumeros.resultado_real.numeros.views === 2000 && comNumeros.resultado_real.numeros.taxa_de_pulos === 38.5 && comNumeros.resultado_real.mediana_de_posts === null && comNumeros.versao_filtro === '0.2' && (await sf()).entries.find((e) => e.id === doLink.id).resultado.idade_dias === 7,
+    JSON.stringify({ ruim, travado, idade, manual, contas, guardado: comNumeros.resultado_real }),
+  );
+
+  // Trocar o arquivo de critérios: o errado não entra; o certo vale para as próximas avaliações, sem mexer nas antigas.
+  await T('filter-new').click();
+  writeFileSync(criterios, '{"formato_do_arquivo": 1, "versao": "0.3", "criterios": []}');
+  await T('filter-spec-pick').click();
+  await pageF.locator('.toast.error').waitFor({ timeout: 5000 });
+  const erroArquivo = await pageF.locator('.toast.error').textContent();
+  const continua = (await T('filter-version').textContent()) === '0.2';
+  const novo = JSON.parse(readFileSync(resolve('src', 'core', 'shortFilter', 'filtro-videos-curtos.json'), 'utf8'));
+  novo.versao = '0.3';
+  novo.blocos.push({ id: 'som', nome: 'Som', estado: 'inicial', decisivo: false, tem_tempo: false, funcao: 'Ajudar o ritmo', precisa_ter: 'Cortes junto da batida' });
+  novo.criterios.push({ codigo: 'S1', bloco: 'som', tipo: 'reforco', criterio: 'O corte cai na batida', como_checar: 'Os cortes ficam junto dos sons fortes', como_obter: ['medir'], segundo_obrigatorio: true, fatos: { obrigatorios: ['batida'], apoio: [] } });
+  writeFileSync(criterios, '\uFEFF' + JSON.stringify(novo));
+  await T('filter-spec-pick').click();
+  await pageF.waitForFunction(() => document.querySelector('[data-testid=filter-version]')?.textContent === '0.3', null, { timeout: 5000 });
+  const trocou = await T('filter-spec').textContent();
+  await foto('6-criterios-trocados');
+  await T('filter-source-midia').click();
+  await T('filter-go').click();
+  await pronto();
+  await T('filter-detail').waitFor({ timeout: 10_000 });
+  const naNova = (await sf()).current;
+  await T('filter-new').click();
+  await T('filter-spec-reset').click();
+  await pageF.waitForFunction(() => document.querySelector('[data-testid=filter-version]')?.textContent === '0.2', null, { timeout: 5000 });
+  const versoes = (await sf()).entries.map((e) => e.versao_filtro);
+  check(
+    'Filtro: trocar o arquivo de critérios basta (o errado é recusado dizendo o motivo; o novo traz bloco e critério novos), e cada avaliação guarda a versão com que foi feita',
+    /não foi trocado/.test(erroArquivo ?? '') && continua && /arquivo que você trocou/.test(trocou ?? '') && /29 critérios/.test(trocou ?? '') && naNova.versao_filtro === '0.3' && nota(naNova, 'S1').bloco_nome === 'Som' && nota(naNova, 'S1').nota === 'nao_observado' && nota(naNova, 'S1').nota_da_ia === 'sem_base' && naNova.limites.some((l) => /S1: Não dá para julgar a batida/.test(l)) && versoes.join() === '0.3,0.2,0.2,0.2' && existsSync(join(perfil, 'filtro', 'criterios.json')) === false,
+    JSON.stringify({ erroArquivo, continua, trocou, s1: nota(naNova, 'S1'), versoes }),
+  );
+  await pageF.keyboard.press('Escape');
+  await T('filter-dialog').waitFor({ state: 'detached', timeout: 5000 });
+
+  // O Claude de fora: sem a voz, é avisado antes; com partial, avalia; e lê as avaliações guardadas.
+  await voz(false);
+  const cliF = new Client({ name: 'e2e-filtro', version: '1' });
+  await cliF.connect(new StdioClientTransport({ command: process.execPath, args: [resolve('dist/mcp/server.cjs')], env: { ...process.env, DIRETOR_BRIDGE_FILE: ponteF } }));
+  const toolF = async (name, args = {}) => JSON.parse((await cliF.callTool({ name, arguments: args })).content[0].text);
+  const semVoz = await toolF('check_short_video', { media: 'meu reels.mp4' });
+  let feita = await toolF('check_short_video', { media: 'meu reels.mp4', partial: true, objetivo: 'Conseguir clientes' });
+  for (let i = 0; i < 6 && feita.state === 'pending'; i++) feita = await toolF('check_short_video', { media: 'meu reels.mp4', partial: true, objetivo: 'Conseguir clientes' });
+  // A mesma chamada, já pronta, devolve a mesma avaliação; com again, roda outra.
+  const mesma = await toolF('check_short_video', { media: 'meu reels.mp4', partial: true, objetivo: 'Conseguir clientes' });
+  let outra = await toolF('check_short_video', { media: 'meu reels.mp4', partial: true, objetivo: 'Conseguir clientes', again: true });
+  for (let i = 0; i < 6 && outra.state === 'pending'; i++) outra = await toolF('check_short_video', { media: 'meu reels.mp4', partial: true, objetivo: 'Conseguir clientes', again: true });
+  const listaF = await toolF('get_short_checks');
+  const umaF = await toolF('get_short_checks', { id: feita.id });
+  const doisJuntos = await toolF('check_short_video', { media: 'meu reels.mp4', url: 'https://exemplo.com/curto' });
+  check(
+    'Filtro pelo Claude de fora: avisa da voz antes de rodar, avalia com partial, repete só com again, e lê a lista e uma avaliação inteira, sem nota única',
+    semVoz.state === 'voice_missing' && semVoz.semNota.join() === 'H6' && feita.state === 'ready' && feita.veredito === 'ajustar' && feita.avaliacao_parcial === true && feita.video.objetivo_informado === 'Conseguir clientes' && mesma.id === feita.id && outra.state === 'ready' && outra.id !== feita.id && listaF.avaliacoes.length === 6 && listaF.versao_do_filtro_em_uso === '0.2' && umaF.criterios.length === 28 && umaF.correcoes.length === 1 && !('nota' in umaF) && doisJuntos.error === 'invalid_param',
+    JSON.stringify({ semVoz: semVoz.state, feita: feita.state ?? feita, mesma: mesma.id === feita.id, outra: outra.state ?? outra, n: listaF.avaliacoes?.length, dois: doisJuntos.error }),
+  );
+  await cliF.close();
+  await voz(true);
+
+  // Excluir: pergunta antes; Cancelar não muda nada; vai para a Lixeira.
+  await T('export-top').click();
+  await T('export-filter').click();
+  await T('filter-source-projeto').waitFor({ timeout: 10_000 });
+  await pageF.locator('[data-testid=filter-item]').first().locator('.st-open').click();
+  await T('filter-detail').waitFor({ timeout: 10_000 });
+  await T('filter-remove').click();
+  await T('filter-delete').waitFor({ timeout: 5000 });
+  const tituloF = await T('filter-delete').locator('.ph-confirm-title').textContent();
+  await T('filter-delete-cancel').click();
+  const ficaram = (await sf()).entries.length;
+  await T('filter-remove').click();
+  await appF.evaluate(({ shell }) => (shell.trashItem = async (f) => void (globalThis.__lixeira = f)));
+  await T('filter-delete-ok').click();
+  const lixoF = await untilMs(() => appF.evaluate(() => globalThis.__lixeira), 5000).then(() => appF.evaluate(() => globalThis.__lixeira));
+  check('Filtro: excluir pergunta com o nome, Cancelar mantém, e a avaliação vai para a Lixeira', /meu reels/.test(tituloF ?? '') && ficaram === 6 && String(lixoF).endsWith(`${outra.id}.json`), JSON.stringify({ tituloF, ficaram, lixoF }));
+  await appF.evaluate(({ BrowserWindow }) => BrowserWindow.getAllWindows()[0].setContentSize(960, 700));
+  await pageF.waitForTimeout(400);
+  await foto('7-estreita');
+  const cabeF = await pageF.evaluate(() => {
+    const r = document.querySelector('.st-card').getBoundingClientRect();
+    return r.top >= 52 && r.bottom <= innerHeight && r.right <= innerWidth && [...document.querySelectorAll('.st-card .scroll')].every((e) => e.scrollWidth - e.clientWidth <= 1);
+  });
+  check('Filtro em janela pequena: cabe inteiro, abaixo dos botões da janela', cabeF);
+  await pageF.evaluate(() => window.__diretor.flushProjects());
+  await appF.close();
+  writeFileSync(join(out, 'resultado.json'), JSON.stringify(results, null, 2));
+}
+
 // ---------- Mapa: os jeitos prontos, os lugares marcados, a barra fechada na linha do tempo e o arquivo transparente ----------
 {
   const pasta = join(out, 'mapa');

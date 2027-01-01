@@ -22,6 +22,7 @@ import { openScreenRecorder } from './ScreenRecorder';
 import { addSoundOf } from './sounds';
 import { putSoundItems } from './SoundLane';
 import { styles, useStyles } from './stylesStudio';
+import { shortFilter } from './shortFilterStudio';
 import './media-workflow.css';
 
 /** A imagem (PNG, JPG...) como item da Mídia, com o tamanho dela; null (com aviso) se não abrir. */
@@ -249,7 +250,7 @@ function MediaMenu({ media, x, y, onClose }: { media: MediaItem; x: number; y: n
     <ContextMenu
       x={x}
       y={y}
-      height={media.still ? 150 : media.width > 0 ? 190 : 260}
+      height={media.still ? 150 : media.width > 0 ? 222 : 260}
       label={`Opções de ${media.name}`}
       testId="media-menu"
       onClose={onClose}
@@ -257,7 +258,7 @@ function MediaMenu({ media, x, y, onClose }: { media: MediaItem; x: number; y: n
         ...(missingFiles.has(media.path) ? [{ label: 'Localizar arquivo…', title: 'Mostre onde ele está agora. Cortes, animações e efeitos continuam.', act: () => void locateMedia(media), testId: 'media-menu-locate' }] : []),
         ...(media.still || media.width > 0 ? [] : [...putSoundItems(media, addMusic), 'line' as const]),
         ...(mediaKind(media) === 'video'
-          ? [{ label: 'Adicionar como estilo', title: 'Analisa o design, as cores, os textos, as animações e os cortes deste vídeo e guarda em Estilos, para usar nos seus.', act: () => addAsStyle(media), testId: 'media-menu-style' }, 'line' as const]
+          ? [{ label: 'Adicionar como estilo', title: 'Analisa o design, as cores, os textos, as animações e os cortes deste vídeo e guarda em Estilos, para usar nos seus.', act: () => addAsStyle(media), testId: 'media-menu-style' }, { label: 'Avaliar como vídeo curto', title: 'Filtro de Vídeos Curtos: dá nota a cada critério com o segundo que justifica, um veredito e até três correções.', act: () => shortFilter.show('nova', media.id), testId: 'media-menu-filter' }, 'line' as const]
           : []),
         {
           label: 'Recarregar arquivo',

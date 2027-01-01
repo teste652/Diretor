@@ -51,7 +51,7 @@ interface StudioState {
   /** Quem respondeu por último nesta tela, no projeto `loads`. */
   answered: { by: AnsweredBy; loads: number; what: CoverJob } | null;
 }
-export type AskScreen = 'momentos' | 'capa' | 'estilos';
+export type AskScreen = 'momentos' | 'capa' | 'estilos' | 'filtro';
 
 const WRITER_KEY = 'diretor.capa.ia';
 const PREFS_KEY = 'diretor.telas.modelo';
@@ -67,7 +67,7 @@ function savedPrefs(): StudioState['prefs'] {
     // O catálogo da conta só chega depois: até lá, vale o modelo guardado (check() confere).
     return { claude: cleanPref('claude', saved?.[s]?.claude), codex: cleanPref('codex', codex, isCodexModelId(codex?.model) ? codexOptions([codex.model]) : undefined) };
   };
-  return { momentos: of('momentos'), capa: of('capa'), estilos: of('estilos') };
+  return { momentos: of('momentos'), capa: of('capa'), estilos: of('estilos'), filtro: of('filtro') };
 }
 let state: StudioState = { job: null, error: null, cli: null, writer: localStorage.getItem(WRITER_KEY) === 'codex' ? 'codex' : 'claude', prefs: savedPrefs(), codexModels: null, answered: null };
 const listeners = new Set<() => void>();
@@ -137,8 +137,8 @@ export const studio = {
     const writer = cli[state.writer] ? state.writer : cli.claude ? 'claude' : cli.codex ? 'codex' : state.writer;
     const codexModels = s.codexModels ?? null;
     const codex = (p: ModelPref) => (codexModels ? cleanPref('codex', p, codexOptions(codexModels)) : p);
-    const { momentos, capa, estilos } = state.prefs;
-    set({ cli, writer, codexModels, prefs: { momentos: { ...momentos, codex: codex(momentos.codex) }, capa: { ...capa, codex: codex(capa.codex) }, estilos: { ...estilos, codex: codex(estilos.codex) } } });
+    const { momentos, capa, estilos, filtro } = state.prefs;
+    set({ cli, writer, codexModels, prefs: { momentos: { ...momentos, codex: codex(momentos.codex) }, capa: { ...capa, codex: codex(capa.codex) }, estilos: { ...estilos, codex: codex(estilos.codex) }, filtro: { ...filtro, codex: codex(filtro.codex) } } });
   },
   setWriter(writer: AiKind) {
     localStorage.setItem(WRITER_KEY, writer);

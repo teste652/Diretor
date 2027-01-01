@@ -1,6 +1,8 @@
 import { BLOCK_IDS, blockLabel, filledBlocks, STYLE_MAX_SECONDS, styleForAi } from '../core/videoStyle';
 import { mediaKind } from './MediaPanel';
 import { styles } from './stylesStudio';
+import { type Evaluation, evaluationJson } from '../core/shortFilter';
+import { shortFilter } from './shortFilterStudio';
 import { youtubeId } from '../core/cover';
 import { editRequest, LENGTHS, inOrder, reportForAi } from '../core/moments';
 import { downloads } from './downloads';
@@ -103,6 +105,8 @@ const LABEL: Record<string, string> = {
   bring_moment: 'trouxe um trecho dos Melhores momentos para a Mídia',
   get_styles: 'leu os Estilos guardados',
   add_style: 'analisou um vídeo para os Estilos',
+  check_short_video: 'avaliou um vídeo curto pelo filtro',
+  get_short_checks: 'leu as avaliações do filtro de vídeos curtos',
   propose_storyboard: 'mostrou o roteiro em quadros',
   get_user_messages: 'leu as suas mensagens do Diretor',
   get_chat_history: 'leu a conversa do chat',
@@ -720,6 +724,69 @@ async function getStylesForChat(params: Record<string, unknown>): Promise<unknow
   return { ...styleForAi(s, blocks), ...(image ? { jpeg: image.data } : {}) };
 }
 
+// ---------- Filtro de Vídeos Curtos ----------
+let checkingShort: { key: string; job: Promise<unknown>; done: boolean } | null = null;
+
+const evaluationForAi = (e: Evaluation) => ({
+  id: e.id,
+  titulo: e.titulo,
+  veredito_nome: e.veredito_nome,
+  ...evaluationJson(e),
+  aviso: 'O veredito é conta do Diretor a partir das notas. O filtro evita erros conhecidos, mas não prevê resultado: não dê nota única nem chance de viralizar.',
+});
+
+/** check_short_video: o mesmo que Exportar › Avaliar antes de postar. Chamar de novo com os mesmos dados espera a avaliação que está andando. */
+async function checkShortForChat(params: Record<string, unknown>, signal: AbortSignal): Promise<unknown> {
+  const word = (v: unknown, max: number) => (typeof v === 'string' ? v.trim().slice(0, max) : '');
+  const url = word(params.url, 2000);
+  const wanted = word(params.media, 512);
+  if (url && wanted) return { error: 'invalid_param', message: 'Passe url (um link) ou media (um vídeo da Mídia), não os dois. Sem nenhum, é o projeto aberto.' };
+  const form = { publico: word(params.publico, 300), objetivo: word(params.objetivo, 120), formato: word(params.formato, 40) };
+  const key = JSON.stringify([url, wanted, url || wanted ? null : [session.project.id, session.project.revision], form]);
+  const pending = () => {
+    const doing = Object.entries(shortFilter.get().busy?.steps ?? {}).find(([, v]) => v.state === 'doing')?.[0];
+    return { state: 'pending', retryAfterSeconds: 5, ...(doing ? { doing } : {}), message: 'Ainda avaliando o vídeo (costuma levar de 1 a 5 minutos). Chame check_short_video de novo com os mesmos dados para continuar esperando.' };
+  };
+  // A mesma chamada de novo continua esperando. Com again, uma avaliação que já acabou não é devolvida de novo: roda outra,
+  // para medir se as notas mudam de uma rodada para a outra.
+  if (checkingShort?.key === key && !(params.again === true && checkingShort.done)) return upTo40(checkingShort.job, pending, signal);
+  if (shortFilter.get().busy) return { error: 'busy', message: 'O Diretor está avaliando outro vídeo no filtro. Espere terminar.' };
+  const media = wanted ? session.project.media.find((m) => m.id === wanted || m.name === wanted) : undefined;
+  if (wanted && !(media && mediaKind(media) === 'video')) return { error: 'not_found', message: 'Não achei este vídeo na Mídia. Veja os nomes com get_context.' };
+  if (!url && !wanted && !session.project.clips.length) return { error: 'empty_project', message: 'O projeto aberto está vazio. Passe url ou media, ou monte o vídeo antes.' };
+  await Promise.all([shortFilter.loadSpec(), shortFilter.loadVoice()]);
+  const { spec, voice } = shortFilter.get();
+  if (form.formato && !spec.formatos.some((f) => f.id === form.formato)) return { error: 'invalid_param', message: `formato: um destes ids, ou sem ele para a IA identificar: ${spec.formatos.map((f) => f.id).join(', ')}.` };
+  if (voice && !voice.ready && params.partial !== true)
+    return {
+      state: 'voice_missing',
+      semNota: spec.criterios.filter((c) => c.fatos.obrigatorios.includes('fala')).map((c) => c.codigo),
+      message: 'A voz do Diretor não está baixada: a fala não seria ouvida, os critérios de semNota ficariam como "não observado" e a avaliação sairia parcial. Avise o usuário antes: ele pode baixar a voz (670 MB) em Exportar › Avaliar antes de postar, ou aceitar a avaliação parcial; nesse caso, chame de novo com partial: true.',
+    };
+  const job = (media ? shortFilter.evaluateMedia(media, form) : url ? shortFilter.evaluateLink(url, form) : shortFilter.evaluateProject(form)).then((made) => (made ? { state: 'ready', ...evaluationForAi(made) } : { error: 'check_failed', message: shortFilter.get().error?.message ?? 'A avaliação foi parada no Diretor.' }));
+  const mine = { key, job, done: false };
+  checkingShort = mine;
+  // Pronta, fica guardada por um tempo: quem chamou pode ter desistido de esperar bem antes. Se falhou, chamar de novo tenta de novo.
+  void job.then((r) => {
+    mine.done = true;
+    setTimeout(() => checkingShort === mine && (checkingShort = null), 'error' in (r as object) ? 0 : 120_000);
+  });
+  return upTo40(job, pending, signal);
+}
+
+/** get_short_checks: a lista das avaliações guardadas ou, com id (ou o título), uma delas inteira. */
+async function getShortChecksForChat(params: Record<string, unknown>): Promise<unknown> {
+  await Promise.all([shortFilter.refresh(), shortFilter.loadSpec()]);
+  const { entries, busy, spec } = shortFilter.get();
+  const list = entries.map((e) => ({ id: e.id, titulo: e.titulo, em: new Date(e.em).toISOString(), origem: e.origem, veredito: e.veredito, avaliacao_parcial: e.avaliacao_parcial, versao_filtro: e.versao_filtro, tem_numeros_do_post: !!e.resultado }));
+  const want = typeof params.id === 'string' ? params.id.trim() : '';
+  if (!want) return { versao_do_filtro_em_uso: spec.versao, avaliacoes: list, ...(busy ? { avaliando: busy.title } : {}), next: list.length ? 'Peça uma com id.' : 'Nenhuma avaliação ainda. Avalie com check_short_video.' };
+  const hit = entries.find((e) => e.id === want) ?? entries.find((e) => e.titulo.toLowerCase() === want.toLowerCase());
+  const e = hit && (await window.diretor!.filterLoad(hit.id));
+  if (!e) return { error: 'not_found', message: 'Não achei esta avaliação.', avaliacoes: list };
+  return evaluationForAi(e);
+}
+
 const whoIs = (client: string | undefined) => (client === 'codex' ? 'Codex' : client ? 'Claude' : 'Claude Desktop');
 
 async function importMedia(params: Record<string, unknown>, client: string | undefined): Promise<unknown> {
@@ -1303,6 +1370,8 @@ export function connectBridge(): () => void {
       else if (method === 'compare_videos') result = await compareForChat((params ?? {}) as Record<string, unknown>);
       else if (method === 'get_styles') result = await getStylesForChat(p);
       else if (method === 'add_style') result = await addStyleForChat(p, ctrl.signal);
+      else if (method === 'check_short_video') result = await checkShortForChat(p, ctrl.signal);
+      else if (method === 'get_short_checks') result = await getShortChecksForChat(p);
       else if (method === 'bring_moment') result = await bringMomentForChat(p, ctrl.signal);
       else if (method === 'import_media') result = await importMediaForChat((params ?? {}) as Record<string, unknown>, client);
       else if (method === 'propose_storyboard') result = await proposeStoryboardForChat((params ?? {}) as Record<string, unknown>, client === 'claude' || client === 'codex' ? client : null, ctrl.signal);

@@ -4,6 +4,14 @@ Este arquivo registra mudanças para quem usa o Diretor e para continuar o traba
 
 ## Ainda não publicado
 
+- **Filtro de Vídeos Curtos:** avalia um Reels antes de postar e mostra onde ele perde quem assiste. Abre por **Exportar › Avaliar antes de postar** (o projeto aberto), pelo botão direito num vídeo da Mídia (**Avaliar como vídeo curto**) ou por um link. Vídeo de até 3 minutos.
+  - Cada critério recebe **passou**, **fraco**, **faltou**, **não se aplica** ou **não observado**, com o segundo do vídeo que justifica. Não há nota única nem "chance de viralizar".
+  - O veredito (**Refazer**, **Ajustar** ou **Pronto**) é conta do Diretor a partir das notas, e vêm até três correções, cada uma com o trecho de onde tirar.
+  - O Diretor mede os fatos e a IA só julga: cortes e primeira mudança da imagem a 24 quadros por segundo, quadros do começo, a fala com tempo e, no projeto aberto, os textos com o tempo exato da linha do tempo e o que fica atrás dos botões do Instagram.
+  - Quando falta um fato que o critério exige, a nota é "não observado" e a tela diz o que faltou. Sem a voz baixada, avisa antes de rodar que a avaliação sai parcial.
+  - **Os critérios ficam num arquivo separado, com versão.** Em **Trocar arquivo…** entra a versão nova do estudo, sem atualizar o Diretor; um arquivo com erro é recusado dizendo o que está errado.
+  - Cada avaliação fica guardada com a versão do filtro. **Depois de postar**, anote nela os números reais (views, taxa de pulos, retenção, envios...) com a idade do post em dias; a mediana do perfil é calculada quando há 5 posts anotados na mesma idade.
+  - **Copiar relatório** e **Copiar JSON** levam a avaliação inteira para fora. Pela IA: `check_short_video` e `get_short_checks`.
 - **Grupos um em cima do outro não se misturam mais.** O texto do grupo de trás saía por cima do cartão da frente. Agora as camadas de um grupo novo ficam seguidas na ordem.
   - Os grupos que já existem continuam como estão. Para juntar um deles, em Propriedades › **Grupo como peça só**, ligue **Juntas na ordem**. Pela IA: `setGroupLook` com `together`.
 - **Cor só em algumas letras:** em Propriedades › **Palavras**, escolha uma palavra e depois as letras em **Só estas letras**. Serve para um pedaço da palavra ou para a vírgula ficar de fora. Pela IA: `letters` em `words`.

@@ -31,6 +31,8 @@ const LONG = new Set([
   'find_moments', 'bring_moment',
   // Baixar e analisar um vídeo para os Estilos.
   'add_style',
+  // Montar (ou baixar), medir e avaliar um vídeo curto pelo filtro.
+  'check_short_video',
   // Abrir outro projeto: espera a pessoa responder na tela.
   'open_project',
 ]);

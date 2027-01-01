@@ -1,0 +1,628 @@
+// Filtro de Vídeos Curtos (Exportar › Avaliar antes de postar): à esquerda as avaliações guardadas, à direita a avaliação
+// aberta (veredito, notas com o segundo, correções e os números do post) ou a Nova avaliação. O trabalho fica em
+// shortFilterStudio.ts; os critérios, num arquivo de dados com versão (src/core/shortFilter/filtro-videos-curtos.json).
+import { useEffect, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore } from 'react';
+import { projectDuration } from '../core/model';
+import { criterionSecond, type Evaluation, type EvaluationEntry, evaluationJson, FILTER_MAX_SECONDS, postIndicators, reportText, secText, sortedCriteria, SOURCE_WORDS } from '../core/shortFilter';
+import { answeredByText } from '../shared/aiModels';
+import { AskModel } from './AskModel';
+import { studio } from './coverStudio';
+import { updateTool } from './downloads';
+import { mediaKind } from './MediaPanel';
+import { type FilterStep, shortFilter, type StepState, useShortFilter } from './shortFilterStudio';
+import { useSession } from './store';
+import { Icon, showToast } from './ui';
+import './styles-dialog.css';
+import './short-filter.css';
+
+const STEPS: { id: FilterStep; label: string }[] = [
+  { id: 'preparar', label: 'Pegar o vídeo' },
+  { id: 'medir', label: 'Medir cortes, movimentos e tempos' },
+  { id: 'quadros', label: 'Tirar os quadros' },
+  { id: 'fala', label: 'Ouvir a fala' },
+  { id: 'ia', label: 'Dar nota a cada critério' },
+];
+const dateText = (ms: number) => new Date(ms).toLocaleDateString('pt-BR', { day: '2-digit', month: '2-digit', year: 'numeric' });
+
+export function ShortFilterDialog() {
+  const s = useShortFilter();
+  return s.open ? <Card /> : null;
+}
+
+function Card() {
+  const s = useShortFilter();
+  const card = useRef<HTMLDivElement>(null);
+  const [deleting, setDeleting] = useState<EvaluationEntry | null>(null);
+  useEffect(() => {
+    card.current?.focus();
+    // O campo que tinha o foco saiu da tela: as teclas voltam para a janela, e não para os atalhos da linha do tempo.
+    const lost = (e: KeyboardEvent) => {
+      if (e.target !== document.body) return;
+      e.stopPropagation();
+      if (e.key === 'Escape') shortFilter.hide();
+      else card.current?.focus();
+    };
+    window.addEventListener('keydown', lost, true);
+    return () => window.removeEventListener('keydown', lost, true);
+  }, []);
+  return (
+    <div
+      className="modal-bg"
+      onPointerDown={(e) => e.target === e.currentTarget && shortFilter.hide()}
+      onKeyDown={(e) => {
+        e.stopPropagation();
+        if (e.key === 'Escape' && !deleting && !(e.target instanceof HTMLInputElement || e.target instanceof HTMLTextAreaElement)) shortFilter.hide();
+      }}
+      data-testid="filter-dialog"
+    >
+      <div className="st-card" role="dialog" aria-label="Filtro de Vídeos Curtos" tabIndex={-1} ref={card}>
+        <div className="st-head">
+          <h3>Filtro de Vídeos Curtos</h3>
+          <span className="hint">Onde o vídeo perde quem assiste, com o segundo, antes de postar.</span>
+          <button className="btn icon" aria-label="Fechar" onClick={shortFilter.hide} data-testid="filter-close">
+            ✕
+          </button>
+        </div>
+        <div className="st-body">
+          <Side />
+          <div className="st-main scroll">{s.view === 'nova' || !s.current ? <NewOne /> : <Detail key={s.current.id} e={s.current} onDelete={setDeleting} />}</div>
+        </div>
+      </div>
+      {deleting && <DeleteOne entry={deleting} onClose={() => setDeleting(null)} />}
+    </div>
+  );
+}
+
+// ---------- a lista ----------
+function Side() {
+  const s = useShortFilter();
+  return (
+    <div className="st-side">
+      <button className={`btn primary ${s.view === 'nova' ? 'here' : ''}`} onClick={shortFilter.newOne} data-testid="filter-new">
+        {Icon.plus} Nova avaliação
+      </button>
+      <div className="st-list scroll" data-testid="filter-list">
+        {s.busy && (
+          <button className={`st-item busy ${s.view === 'nova' ? 'on' : ''}`} onClick={shortFilter.newOne}>
+            <i className="st-spin" />
+            <span>
+              <strong>Avaliando…</strong>
+              <small>{s.busy.title}</small>
+            </span>
+          </button>
+        )}
+        {s.entries.map((e) => (
+          <div key={e.id} className={`st-item ${s.view === 'avaliacao' && s.current?.id === e.id ? 'on' : ''}`} data-testid="filter-item" data-evaluation-id={e.id}>
+            <button className="st-open" onClick={() => void shortFilter.open(e.id)}>
+              {e.capa ? <img src={e.capa} alt="" /> : <i className="st-noimg" />}
+              <span>
+                <strong>{e.titulo}</strong>
+                <small>
+                  <b className={`sf-dot ${e.veredito}`} /> {e.veredito_nome}
+                  {e.avaliacao_parcial ? ' (parcial)' : ''} · {dateText(e.em)}
+                </small>
+                <small>
+                  versão {e.versao_filtro}
+                  {e.resultado ? ' · com os números do post' : ''}
+                </small>
+              </span>
+            </button>
+          </div>
+        ))}
+        {s.loaded && !s.entries.length && !s.busy && <p className="hint">Nenhuma avaliação ainda.</p>}
+      </div>
+    </div>
+  );
+}
+
+/** Confirma o Excluir (o Cancelar já vem em foco). */
+function DeleteOne({ entry, onClose }: { entry: EvaluationEntry; onClose: () => void }) {
+  const ref = useRef<HTMLDialogElement>(null);
+  useLayoutEffect(() => {
+    const el = ref.current;
+    if (!el) return;
+    el.showModal();
+    el.querySelector<HTMLButtonElement>('[data-testid=filter-delete-cancel]')?.focus();
+    return () => el.close();
+  }, []);
+  return (
+    <dialog ref={ref} className="ph-confirm" aria-labelledby="sf-del-title" onCancel={(e) => (e.preventDefault(), onClose())} onKeyDown={(e) => e.stopPropagation()} onPointerDown={(e) => (e.stopPropagation(), e.target === e.currentTarget && onClose())} data-testid="filter-delete">
+      <div className="ph-confirm-box">
+        <strong id="sf-del-title" className="ph-confirm-title">
+          Excluir a avaliação de “{entry.titulo}”?
+        </strong>
+        <p>Ela sai da lista e vai para a Lixeira do computador{entry.resultado ? ', junto com os números do post anotados nela' : ''}. O vídeo não muda.</p>
+        <div className="ph-confirm-actions">
+          <button type="button" className="btn lg" onClick={onClose} data-testid="filter-delete-cancel">
+            Cancelar
+          </button>
+          <button
+            type="button"
+            className="btn lg danger-fill"
+            onClick={() => {
+              onClose();
+              void shortFilter.remove(entry.id).then((ok) => ok && showToast('Avaliação excluída.'));
+            }}
+            data-testid="filter-delete-ok"
+          >
+            Excluir avaliação
+          </button>
+        </div>
+      </div>
+    </dialog>
+  );
+}
+
+// ---------- nova avaliação ----------
+type Source = 'projeto' | 'midia' | 'link';
+
+function NewOne() {
+  const s = useShortFilter();
+  const { writer, cli } = useSyncExternalStore(studio.subscribe, studio.get);
+  const project = useSession().project;
+  const media = project.media.filter((m) => mediaKind(m) === 'video');
+  const hasProject = project.clips.length > 0;
+  const [source, setSource] = useState<Source>(s.preset && media.some((m) => m.id === s.preset) ? 'midia' : hasProject ? 'projeto' : media.length ? 'midia' : 'link');
+  const [mediaId, setMediaId] = useState(s.preset ?? media[0]?.id ?? '');
+  const [link, setLink] = useState('');
+  const picked = media.find((m) => m.id === mediaId);
+  const seconds = source === 'projeto' ? projectDuration(project) : source === 'midia' ? (picked?.duration ?? 0) : 0;
+  const long = seconds > FILTER_MAX_SECONDS + 0.5;
+  const ready = source === 'projeto' ? hasProject : source === 'midia' ? !!picked : !!link.trim();
+  // Os critérios que ficam sem nota quando a fala não é ouvida.
+  const blind = useMemo(() => s.spec.criterios.filter((c) => c.fatos.obrigatorios.includes('fala')).map((c) => c.codigo), [s.spec]);
+  const noVoice = s.voice !== null && !s.voice.ready;
+  const go = () => {
+    if (!ready || long) return;
+    if (source === 'projeto') void shortFilter.evaluateProject();
+    else if (source === 'midia') void shortFilter.evaluateMedia(picked!);
+    else void shortFilter.evaluateLink(link).then((made) => made && setLink(''));
+  };
+  if (s.busy) return <Progress />;
+  return (
+    <div className="st-new sf-new">
+      <h2>Avaliar um vídeo curto</h2>
+      <p className="hint">Cada critério recebe uma nota com o segundo do vídeo que a justifica. O filtro evita erros conhecidos, mas não prevê viralização.</p>
+
+      <label className="st-label">O que avaliar</label>
+      <div className="sf-sources" role="radiogroup" aria-label="O que avaliar">
+        {(
+          [
+            ['projeto', 'O projeto aberto'],
+            ['midia', 'Um vídeo da Mídia'],
+            ['link', 'Um link'],
+          ] as const
+        ).map(([id, label]) => (
+          <button key={id} role="radio" aria-checked={source === id} className={`btn ${source === id ? 'on' : ''}`} disabled={(id === 'projeto' && !hasProject) || (id === 'midia' && !media.length)} onClick={() => setSource(id)} data-testid={`filter-source-${id}`}>
+            {label}
+          </button>
+        ))}
+      </div>
+      {source === 'projeto' && (
+        <p className="sf-what" data-testid="filter-what">
+          <strong>{project.name}</strong> · {secText(seconds)}. O vídeo é montado como na exportação, em tamanho menor, só para avaliar. Os textos e as legendas entram com o tempo exato da linha do tempo.
+        </p>
+      )}
+      {source === 'midia' && (
+        <select className="input sf-wide" value={mediaId} aria-label="Vídeo da Mídia" onChange={(e) => setMediaId(e.target.value)} data-testid="filter-media">
+          {media.map((m) => (
+            <option key={m.id} value={m.id}>
+              {m.name}
+            </option>
+          ))}
+        </select>
+      )}
+      {source === 'link' && (
+        <div className="row">
+          <input className="input" value={link} placeholder="Cole aqui o link (Instagram, TikTok, YouTube…)" aria-label="Link do vídeo" onChange={(e) => setLink(e.target.value)} onKeyDown={(e) => e.key === 'Enter' && go()} data-testid="filter-link" />
+          <button className="btn" onClick={() => void window.diretor?.readClipboardText().then((t) => t.trim() && setLink(t.trim()))}>
+            Colar
+          </button>
+        </div>
+      )}
+      {long && (
+        <p className="st-bad" data-testid="filter-long">
+          O filtro avalia vídeos de até {FILTER_MAX_SECONDS / 60} minutos, e este tem {secText(seconds)}.
+        </p>
+      )}
+
+      <label className="st-label">Para quem é o vídeo (opcional)</label>
+      <input className="input sf-wide" value={s.form.publico} maxLength={300} placeholder={s.spec.entrada.publico || 'Em uma frase'} aria-label="Para quem é o vídeo" onChange={(e) => shortFilter.setForm({ publico: e.target.value })} data-testid="filter-public" />
+      <div className="sf-two">
+        <div>
+          <label className="st-label">Objetivo (opcional)</label>
+          <select className="input sf-wide" value={s.form.objetivo} aria-label="Objetivo" onChange={(e) => shortFilter.setForm({ objetivo: e.target.value })} data-testid="filter-goal">
+            <option value="">Não informar</option>
+            {s.spec.entrada.objetivos.map((o) => (
+              <option key={o} value={o}>
+                {o}
+              </option>
+            ))}
+          </select>
+        </div>
+        <div>
+          <label className="st-label">Formato pretendido (opcional)</label>
+          <select className="input sf-wide" value={s.form.formato} aria-label="Formato pretendido" onChange={(e) => shortFilter.setForm({ formato: e.target.value })} data-testid="filter-format">
+            <option value="">A IA identifica</option>
+            {s.spec.formatos.map((f) => (
+              <option key={f.id} value={f.id}>
+                {f.nome}
+              </option>
+            ))}
+          </select>
+        </div>
+      </div>
+      {s.spec.entrada.sem_publico_e_objetivo && !s.form.publico.trim() && !s.form.objetivo && <p className="hint sf-small">{s.spec.entrada.sem_publico_e_objetivo}</p>}
+
+      {noVoice && blind.length > 0 && (
+        <div className="st-note warn" data-testid="filter-no-voice">
+          <p>
+            A voz do Diretor não está baixada. Sem ela a fala não é ouvida: {blind.length === 1 ? 'o critério' : 'os critérios'} {blind.join(', ')} {blind.length === 1 ? 'fica' : 'ficam'} sem nota e a avaliação sai parcial.
+          </p>
+          <button className="btn small" disabled={s.voice!.downloading} onClick={() => void shortFilter.downloadVoice()} data-testid="filter-get-voice">
+            {s.voice!.downloading ? 'Baixando a voz…' : 'Baixar a voz (670 MB)'}
+          </button>
+        </div>
+      )}
+
+      {cli?.claude && cli.codex && (
+        <>
+          <label className="st-label">Quem avalia</label>
+          <select className="input sf-wide" value={writer} aria-label="Quem avalia" onChange={(e) => studio.setWriter(e.target.value as 'claude' | 'codex')}>
+            <option value="claude">Claude</option>
+            <option value="codex">Codex</option>
+          </select>
+        </>
+      )}
+      {(cli?.claude || cli?.codex) && <AskModel screen="filtro" disabled={false} />}
+      <button className="btn primary lg st-go" disabled={!ready || long} onClick={go} data-testid="filter-go">
+        {Icon.spark} {noVoice && blind.length ? 'Avaliar sem a fala' : 'Avaliar'}
+      </button>
+      <Failure />
+      <SpecLine />
+    </div>
+  );
+}
+
+/** Os critérios em uso e a troca do arquivo. */
+function SpecLine() {
+  const s = useShortFilter();
+  return (
+    <div className="sf-spec" data-testid="filter-spec">
+      <span>
+        Critérios: versão <strong data-testid="filter-version">{s.spec.versao}</strong> ({s.specFrom === 'arquivo' ? 'arquivo que você trocou' : 'os que vêm com o Diretor'}) · {s.spec.criterios.length} critérios
+      </span>
+      <button className="st-linkbtn" title="Escolha o arquivo .json de uma versão nova do estudo. Ele só entra se estiver certo." onClick={() => void shortFilter.pickSpec()} data-testid="filter-spec-pick">
+        Trocar arquivo…
+      </button>
+      {s.specFrom === 'arquivo' && (
+        <button className="st-linkbtn" onClick={() => void shortFilter.resetSpec()} data-testid="filter-spec-reset">
+          Voltar aos do Diretor
+        </button>
+      )}
+      {s.specNote && (
+        <p className="st-bad" data-testid="filter-spec-note">
+          {s.specNote}
+        </p>
+      )}
+    </div>
+  );
+}
+
+function Failure() {
+  const { error } = useShortFilter();
+  if (!error) return null;
+  const name = error.kind === 'codex' ? 'Codex' : 'Claude';
+  const fix = !error.kind ? null : error.missing ? (['install', `Instalar o ${name}`] as const) : error.fix === 'update_codex' ? (['update', 'Atualizar o Codex'] as const) : error.fix === 'git' ? (['git', 'Instalar o Git'] as const) : error.login ? (['login', 'Entrar na conta'] as const) : null;
+  return (
+    <div className="st-note warn" role="alert" data-testid="filter-error">
+      <p>{error.message}</p>
+      {fix && (
+        <button className="btn small" onClick={() => void window.diretor?.aiTerminal(error.kind!, fix[0]).then((r) => (r.error ? showToast(r.error, true) : showToast('Siga a janela que abriu e depois tente de novo aqui.', false, { ms: 6000 })))}>
+          {fix[1]}
+        </button>
+      )}
+      {error.update && (
+        <button className="btn small" onClick={() => void updateTool().then(shortFilter.clearError)}>
+          Atualizar o baixador
+        </button>
+      )}
+      {error.again && shortFilter.canRetry() && (
+        <button className="btn small primary" title="Usa o que já foi medido do vídeo, sem medir de novo" onClick={() => void shortFilter.again()} data-testid="filter-again">
+          Tentar de novo
+        </button>
+      )}
+    </div>
+  );
+}
+
+function StepLine({ label, s }: { label: string; s: StepState }) {
+  return (
+    <div className={`st-step ${s.state}`}>
+      <i>{s.state === 'doing' ? <b className="st-spin" /> : s.state === 'done' ? '✓' : s.state === 'skip' ? '–' : ''}</i>
+      <span>
+        {label}
+        {s.note && <small> · {s.note}</small>}
+      </span>
+    </div>
+  );
+}
+
+function Progress() {
+  const busy = useShortFilter().busy!;
+  const [, tick] = useState(0);
+  useEffect(() => {
+    const t = setInterval(() => tick((n) => n + 1), 1000);
+    return () => clearInterval(t);
+  }, []);
+  return (
+    <div className="st-new" role="status" data-testid="filter-busy">
+      <h2>Avaliando o vídeo</h2>
+      <p className="hint st-cut">{busy.title}</p>
+      <div className="st-note">
+        {STEPS.map((x) => (
+          <StepLine key={x.id} label={x.label} s={busy.steps[x.id]} />
+        ))}
+      </div>
+      <div className="row">
+        <button className="btn" onClick={shortFilter.stop} data-testid="filter-stop">
+          Parar
+        </button>
+        <small className="hint">{Math.floor((Date.now() - busy.since) / 1000)} s · Pode fechar: continua sozinho.</small>
+      </div>
+    </div>
+  );
+}
+
+// ---------- a avaliação aberta ----------
+const copy = (text: string, done: string) => void navigator.clipboard.writeText(text).then(() => showToast(done), () => showToast('Não consegui copiar.', true));
+
+function Detail({ e, onDelete }: { e: Evaluation; onDelete: (x: EvaluationEntry) => void }) {
+  const { entries, spec } = useShortFilter();
+  const entry = entries.find((x) => x.id === e.id);
+  const tall = e.video.altura > e.video.largura;
+  const notes = sortedCriteria(e);
+  const blockName = (id: string) => e.criterios.find((c) => c.bloco === id)?.bloco_nome ?? spec.blocos.find((b) => b.id === id)?.nome ?? id;
+  return (
+    <div className="st-detail sf-detail" data-testid="filter-detail">
+      <div className="st-top">
+        <h2 className="sf-title st-cut" title={e.titulo}>
+          {e.titulo}
+        </h2>
+        <button className="btn small" title="O relatório em texto, para colar onde quiser" onClick={() => copy(reportText(e), 'Relatório copiado.')} data-testid="filter-copy-report">
+          {Icon.copy} Copiar relatório
+        </button>
+        <button className="btn small" title="O mesmo resultado em JSON, no formato do estudo" onClick={() => copy(JSON.stringify(evaluationJson(e), null, 2), 'JSON copiado.')} data-testid="filter-copy-json">
+          Copiar JSON
+        </button>
+        <button className="btn icon" title="Excluir esta avaliação" aria-label="Excluir esta avaliação" onClick={() => entry && onDelete(entry)} data-testid="filter-remove">
+          {Icon.trash}
+        </button>
+      </div>
+      <p className="hint st-from">
+        <span className="st-cut">
+          {SOURCE_WORDS[e.origem.tipo]} · {secText(e.video.duracao_s)} · {dateText(e.em)} · filtro versão {e.versao_filtro}
+        </span>
+        {e.origem.url && (
+          <button className="st-linkbtn" onClick={() => void window.diretor?.openUrl(e.origem.url!)}>
+            Abrir o vídeo
+          </button>
+        )}
+        {e.por && <span title="Quem deu as notas. O veredito é conta do Diretor a partir delas.">· {answeredByText(e.por)}</span>}
+      </p>
+
+      <div className={`sf-verdict ${e.veredito}`} data-testid="filter-verdict" data-verdict={e.veredito}>
+        <div>
+          <strong>{e.veredito_nome}</strong>
+          {e.avaliacao_parcial && (
+            <span className="sf-tag warn" title="Algum critério que decide o veredito ficou sem nota. Veja “O que não deu para avaliar”." data-testid="filter-partial">
+              avaliação parcial
+            </span>
+          )}
+        </div>
+        {e.resumo && <p>{e.resumo}</p>}
+      </div>
+
+      {e.quadros.length > 0 && (
+        <div className={`st-prints sf-prints ${tall ? 'tall' : ''}`}>
+          {e.quadros.map((q) => (
+            <figure key={q.s}>
+              <img src={q.img} alt="" />
+              <figcaption>{secText(q.s)}</figcaption>
+            </figure>
+          ))}
+        </div>
+      )}
+
+      <h4 className="sf-h">Formato e blocos</h4>
+      <p className="sf-line">
+        <strong>{e.video.formato_nome}</strong> <span className="hint">· confiança {e.video.formato_confianca === 'media' ? 'média' : e.video.formato_confianca}</span>
+      </p>
+      {e.blocos.length > 0 && (
+        <div className="sf-blocks" data-testid="filter-blocks">
+          {e.blocos.map((b) => (
+            <span key={b.bloco} className="sf-block">
+              <strong>{b.nome}</strong> {secText(b.inicio_s)} a {secText(b.fim_s)}
+            </span>
+          ))}
+        </div>
+      )}
+      {e.suposicoes && (
+        <p className="sf-line hint" data-testid="filter-guess">
+          O que a IA supôs: {e.suposicoes}
+        </p>
+      )}
+
+      <h4 className="sf-h">Correções</h4>
+      {e.correcoes.length ? (
+        <ol className="sf-fixes" data-testid="filter-fixes">
+          {e.correcoes.map((c) => (
+            <li key={c.prioridade}>
+              {c.bloco && <span className="sf-tag">{blockName(c.bloco)}</span>} {c.o_que_fazer}
+              {c.origem_s && (
+                <small>
+                  {' '}
+                  Trecho de {secText(c.origem_s[0])} a {secText(c.origem_s[1])}
+                  {c.destino_s !== null ? `, para ${secText(c.destino_s)}` : ''}.
+                </small>
+              )}
+            </li>
+          ))}
+        </ol>
+      ) : (
+        <p className="sf-line hint">Nenhuma correção.</p>
+      )}
+
+      <h4 className="sf-h">Notas</h4>
+      <table className="sf-notes" data-testid="filter-notes">
+        <thead>
+          <tr>
+            <th>Nota</th>
+            <th>Critério</th>
+            <th>Segundo</th>
+            <th>Motivo</th>
+          </tr>
+        </thead>
+        <tbody>
+          {notes.map((c) => (
+            <tr key={c.codigo} data-code={c.codigo} data-note={c.nota}>
+              <td>
+                <span className={`sf-note ${c.nota}`}>{c.nota_nome}</span>
+              </td>
+              <td>
+                <strong>{c.codigo}</strong> {c.criterio}
+                <small>
+                  {c.bloco_nome} · {c.tipo_nome}
+                  {c.criterio_inicial ? ' · critério inicial' : ''}
+                </small>
+              </td>
+              <td className="sf-sec">{criterionSecond(e, c)}</td>
+              <td>{c.motivo}</td>
+            </tr>
+          ))}
+        </tbody>
+      </table>
+
+      <h4 className="sf-h">O que não deu para avaliar</h4>
+      {e.limites.length ? (
+        <ul className="sf-limits" data-testid="filter-limits">
+          {e.limites.map((l, i) => (
+            <li key={i}>{l}</li>
+          ))}
+        </ul>
+      ) : (
+        <p className="sf-line hint">Nada ficou de fora.</p>
+      )}
+
+      <Numbers key={`${e.id}-${e.resultado_real?.anotado_em ?? 0}`} e={e} />
+      <p className="hint sf-small">O filtro evita erros conhecidos, mas não prevê viralização.</p>
+    </div>
+  );
+}
+
+/** "1.234", "1234,5" ou "1 234" viram número; vazio ou outra coisa, null. */
+function numberOf(text: string): number | null {
+  let t = text.trim().replace(/\s+/g, '');
+  if (!t) return null;
+  if (/^\d{1,3}(\.\d{3})+(,\d+)?$/.test(t)) t = t.replace(/\./g, '');
+  const n = Number(t.replace(',', '.'));
+  return Number.isFinite(n) && n >= 0 ? n : null;
+}
+const numberText = (n: number) => String(n).replace('.', ',');
+
+/** Os números reais do post, anotados depois: os campos e as contas vêm do arquivo de critérios. */
+function Numbers({ e }: { e: Evaluation }) {
+  const { spec } = useShortFilter();
+  const rule = spec.numeros_do_post;
+  const saved = e.resultado_real;
+  const [link, setLink] = useState(saved?.link ?? e.origem.url ?? '');
+  const [age, setAge] = useState(String(saved?.idade_dias ?? rule.idade_padrao_dias));
+  const [obs, setObs] = useState(saved?.obs ?? '');
+  const [typed, setTyped] = useState<Record<string, string>>(() => Object.fromEntries(Object.entries(saved?.numeros ?? {}).map(([k, v]) => [k, numberText(v)])));
+  const [saving, setSaving] = useState(false);
+  const ageN = numberOf(age);
+  const median = shortFilter.median(e.id, ageN === null ? null : Math.round(ageN), link);
+  const numbers: Record<string, number> = {};
+  for (const f of rule.campos) {
+    const n = median && f.id === median.campo ? median.valor : numberOf(typed[f.id] ?? '');
+    if (n !== null) numbers[f.id] = n;
+  }
+  const bad = rule.campos.filter((f) => (typed[f.id] ?? '').trim() && numberOf(typed[f.id]) === null && !(median && f.id === median.campo)).map((f) => f.nome);
+  const values = postIndicators(spec, numbers);
+  const blockName = (id: string) => spec.blocos.find((b) => b.id === id)?.nome ?? id;
+  const any = Object.keys(numbers).some((k) => !(median && k === median.campo));
+  const save = async () => {
+    setSaving(true);
+    const ok = await shortFilter.saveResult(e.id, { link: link.trim(), idade_dias: ageN === null ? null : Math.round(ageN), numeros: numbers, mediana_de_posts: median && numbers[median.campo] !== undefined ? median.posts : null, obs: obs.trim() });
+    setSaving(false);
+    if (ok) showToast('Números do post guardados nesta avaliação.');
+  };
+  return (
+    <div className="sf-numbers" data-testid="filter-numbers">
+      <h4 className="sf-h">Depois de postar: os números reais</h4>
+      <p className="hint sf-small">Anote sempre com a mesma idade de publicação: os números só se comparam na mesma idade. Eles ficam guardados com a versão {e.versao_filtro} do filtro.</p>
+      <div className="sf-two">
+        <div>
+          <label className="st-label">Link do post</label>
+          <input className="input sf-wide" value={link} maxLength={2000} aria-label="Link do post" onChange={(ev) => setLink(ev.target.value)} data-testid="filter-post-link" />
+        </div>
+        <div>
+          <label className="st-label">Dias desde a publicação</label>
+          <input className="input sf-wide" value={age} inputMode="numeric" aria-label="Dias desde a publicação" onChange={(ev) => setAge(ev.target.value)} data-testid="filter-post-age" />
+        </div>
+      </div>
+      <div className="sf-fields">
+        {rule.campos.map((f) => {
+          const auto = median && f.id === median.campo;
+          return (
+            <label key={f.id} className="sf-field" title={f.ajuda}>
+              <span>
+                {f.nome}
+                {f.unidade ? ` (${f.unidade})` : ''}
+                {f.opcional && <small> opcional</small>}
+              </span>
+              <input className="input" value={auto ? numberText(median.valor) : (typed[f.id] ?? '')} disabled={!!auto} inputMode="decimal" aria-label={f.nome} onChange={(ev) => setTyped({ ...typed, [f.id]: ev.target.value })} data-testid={`filter-number-${f.id}`} />
+              {auto && (
+                <small data-testid="filter-median">
+                  calculada de {median.posts} posts com {Math.round(ageN!)} dias
+                </small>
+              )}
+            </label>
+          );
+        })}
+      </div>
+      {bad.length > 0 && (
+        <p className="st-bad" data-testid="filter-number-bad">
+          Só números em: {bad.join(', ')}.
+        </p>
+      )}
+      <table className="sf-notes sf-values" data-testid="filter-indicators">
+        <tbody>
+          {values.map((v) => (
+            <tr key={v.id} data-indicator={v.id}>
+              <td>{v.nome}</td>
+              <td className="sf-sec">{v.valor === null ? 'falta número' : `${numberText(v.valor)}${v.unidade ? ` ${v.unidade}` : ''}`}</td>
+              <td>
+                {v.indica}
+                <small>Olhar: {v.olhar.map(blockName).join(', ')}</small>
+              </td>
+            </tr>
+          ))}
+        </tbody>
+      </table>
+      <label className="st-label">Observações</label>
+      <textarea className="input sf-wide sf-obs" value={obs} maxLength={2000} aria-label="Observações" onChange={(ev) => setObs(ev.target.value)} data-testid="filter-post-obs" />
+      <div className="row sf-save">
+        <button className="btn primary" disabled={saving || bad.length > 0 || (!any && !saved)} onClick={() => void save()} data-testid="filter-post-save">
+          {Icon.check} Guardar os números
+        </button>
+        {saved && <small className="hint">Anotado em {dateText(saved.anotado_em)}.</small>}
+      </div>
+      <ul className="sf-limits hint">
+        {rule.avisos.map((a, i) => (
+          <li key={i}>{a}</li>
+        ))}
+      </ul>
+    </div>
+  );
+}
