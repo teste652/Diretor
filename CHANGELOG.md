@@ -4,6 +4,7 @@ Este arquivo registra mudanças para quem usa o Diretor e para continuar o traba
 
 ## Ainda não publicado
 
+- **A etiqueta que diz como a prévia está** (“Cópia leve 42%”, “Preparando 1 de 3”) aparecia cortada, só com as primeiras letras, quando a prévia estava estreita. Agora ela desce para baixo do tempo e dá para ler; os outros controles ficam no mesmo lugar.
 - **Curto em 4:3: vídeo no tamanho do Reels (9:16) com o quadro 4:3 dentro.** Está no **Novo projeto** e no botão do formato ao lado do nome (era o cartão **Clássico**, que saía em 1440×1080).
   - A edição é no quadro 4:3, e o vídeo sai em 1080×1920, com o resto da tela preto. Na tela **Exportar**, **Lugar do 4:3** deixa o quadro **Em cima** (o padrão) ou **No meio**, e o celular ao lado mostra como fica.
   - Para o arquivo 4:3 puro (1440×1080), escolha **Personalizado** na tela Exportar.

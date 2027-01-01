@@ -708,6 +708,7 @@ dialog:modal { top: var(--titlebar); }
 /* Player: os botões de tocar no meio (com −10 s e +10 s), o tempo à esquerda e as ferramentas à direita. */
 .transport.transport-centered { display: grid; grid-template-columns: minmax(0, 1fr) auto minmax(0, 1fr); align-items: center; column-gap: 8px; }
 .transport-left { display: flex; align-items: center; gap: 8px; min-width: 0; overflow: hidden; }
+.transport-now { display: flex; align-items: center; gap: 8px; min-width: 0; }
 .transport-left .time { flex: none; white-space: nowrap; }
 /* Sem espaço, o número do quadro encolhe e some antes do tempo (os dois não ficam um por cima do outro). */
 .transport-left .frame-no { flex: 0 9 auto; min-width: 0; overflow: hidden; }
@@ -715,6 +716,12 @@ dialog:modal { top: var(--titlebar); }
 .transport-centered .transport-right { justify-self: end; margin-left: 0; min-width: 0; flex-wrap: wrap; justify-content: flex-end; row-gap: 4px; }
 .btn.icon.transport-play { width: 38px; height: 38px; border-radius: 50%; background: var(--accent); color: var(--accent-ink); border: none; display: grid; place-items: center; }
 .transport-play:hover { filter: brightness(1.1); }
+/* Sem espaço ao lado do tempo, a frase da prévia desce para baixo dele, na altura do botão de tocar: dá para ler e a barra não cresce. */
+@container (max-width: 1100px) {
+  .transport-left:has(> .preview-status) { flex-direction: column; align-items: flex-start; gap: 2px; }
+  .transport-left > .preview-status { max-width: 100%; height: 18px; padding: 0 8px; }
+  .transport-left > .transport-now { max-width: 100%; }
+}
 @container (max-width: 780px) {
   .mini-field > span { display: none; }
   .transport input[type=range] { width: 80px; }

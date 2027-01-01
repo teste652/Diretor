@@ -1555,35 +1555,37 @@ export function Preview() {
       </div>
       <div className="transport transport-centered" hidden={!!source || fullscreen}>
         <div className="transport-left">
-          <span className="time" data-testid="timecode">
-            <PlayheadField
-              text={fmtTime(pb.time, fps)}
-              title="Clique e digite um tempo (ex.: 8,47 ou 0:08.47): a agulha vai ao quadro mais perto"
-              parse={(v) => parseClock(v)}
-              onGo={(t) => playback.seek(nearestFrameTime(t, fps, total))}
-              testId="timecode-now"
-            />{' '}
-            / {fmtTime(total, fps)}
-          </span>
-          {pb.playing && pb.rate !== 1 && (
-            <span
-              className="badge shuttle-rate"
-              title="Velocidade da prévia (só para conferir; o vídeo exportado não muda). L acelera, J toca ao contrário, K ou Espaço param."
-              data-testid="shuttle-rate"
-            >
-              {shuttleLabel(pb.rate)}
+          <div className="transport-now">
+            <span className="time" data-testid="timecode">
+              <PlayheadField
+                text={fmtTime(pb.time, fps)}
+                title="Clique e digite um tempo (ex.: 8,47 ou 0:08.47): a agulha vai ao quadro mais perto"
+                parse={(v) => parseClock(v)}
+                onGo={(t) => playback.seek(nearestFrameTime(t, fps, total))}
+                testId="timecode-now"
+              />{' '}
+              / {fmtTime(total, fps)}
             </span>
-          )}
-          <span className="hint frame-no" title="Número do quadro (a partir de 0), útil para pedir “do quadro 15 ao 45”. Clique e digite um quadro para ir até ele.">
-            quadro{' '}
-            <PlayheadField
-              text={String(frameAt(pb.time, fps))}
-              title="Clique e digite o número do quadro"
-              parse={(v) => (/^\d+$/.test(v.trim()) ? Number(v.trim()) / fps : null)}
-              onGo={(t) => playback.seek(nearestFrameTime(t, fps, total))}
-              testId="frame-no"
-            />
-          </span>
+            {pb.playing && pb.rate !== 1 && (
+              <span
+                className="badge shuttle-rate"
+                title="Velocidade da prévia (só para conferir; o vídeo exportado não muda). L acelera, J toca ao contrário, K ou Espaço param."
+                data-testid="shuttle-rate"
+              >
+                {shuttleLabel(pb.rate)}
+              </span>
+            )}
+            <span className="hint frame-no" title="Número do quadro (a partir de 0), útil para pedir “do quadro 15 ao 45”. Clique e digite um quadro para ir até ele.">
+              quadro{' '}
+              <PlayheadField
+                text={String(frameAt(pb.time, fps))}
+                title="Clique e digite o número do quadro"
+                parse={(v) => (/^\d+$/.test(v.trim()) ? Number(v.trim()) / fps : null)}
+                onGo={(t) => playback.seek(nearestFrameTime(t, fps, total))}
+                testId="frame-no"
+              />
+            </span>
+          </div>
           <PreviewStatusLine playing={pb.playing} liveFps={liveFps} live={live} />
         </div>
         {/* Os botões de tocar ficam no meio, como num player: início, −10 s, tocar/pausar, +10 s, fim. */}
