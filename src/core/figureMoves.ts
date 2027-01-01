@@ -272,7 +272,7 @@ const raise = (r: Rig, q: Part): 1 | -1 => ((r.by('corpo')?.pivot[0] ?? r.root.g
 
 /** O pano e a ponta do cinto balançam atrasados, um pouco mais devagar. */
 function cloth(r: Rig, c: Ctx, out: Out): void {
-  out(r.by('manto'), 'rotZ', sway(c, 0.9 * c.force, 3.1 / c.speed, 0.12));
+  out(r.by('manto'), 'rotZ', sway(c, 1.4 * c.force, 3.1 / c.speed, 0.12));
   out(r.by('faixa'), 'rotZ', sway(c, 1.9 * c.force, 2.3 / c.speed, 0.2));
 }
 
