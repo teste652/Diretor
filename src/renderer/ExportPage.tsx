@@ -53,6 +53,7 @@ import { compareWith } from './CompareVideos';
 import { scene3d } from './scene3dPass';
 import { imageGetter } from './images';
 import { exportQueue, type QueueItem, remainingSeconds, useExportQueue } from './exportQueue';
+import { shortFilter } from './shortFilterStudio';
 import { previewPool, previewSettled } from './Preview';
 import { copyCredits, creditsOf } from './sounds';
 import { fmtTime, parseClock, playback, session, useMarks, usePlayback, useSession } from './store';
@@ -660,6 +661,14 @@ export function ExportPage() {
             data-testid="export-still"
           >
             {Icon.snapshot} Salvar quadro como imagem
+          </button>
+          <button
+            className="btn ghost ex-still"
+            onClick={() => shortFilter.show('nova')}
+            title="Filtro de Vídeos Curtos: dá nota a cada critério (ideia, hook, primeira prova...) com o segundo que justifica, um veredito e até três correções. Também avalia um vídeo da Mídia ou um link."
+            data-testid="export-filter"
+          >
+            {Icon.spark} Avaliar antes de postar
           </button>
         </div>
       </section>

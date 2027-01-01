@@ -94,6 +94,49 @@ if (codex ? !argv.some((a) => a.startsWith('mcp_servers.')) : !valueOf('--mcp-co
         '\n```',
     );
   }
+  // Filtro de Vídeos Curtos: uma nota para cada critério das instruções (menos os que o Diretor marcou como sem nota).
+  // Público "teste de recusa": a primeira resposta traz um segundo fora do vídeo (H3) e uma nota sem motivo (R1); na
+  // nova tentativa o H3 vem certo e o R1 continua sem motivo. Também devolve um veredito, que o Diretor tem de ignorar.
+  if (/FATOS MEDIDOS PELO DIRETOR/.test(ask)) {
+    // As regras vêm nas instruções; com um arquivo de critérios grande demais para a linha de comando, no começo do pedido.
+    const regras = `${argv.join('\n')}\n${ask}`;
+    const semNota = new Set([...(ask.split('Critérios SEM NOTA')[1]?.split('\n\n')[0] ?? '').matchAll(/^- ([A-Z]\d+):/gm)].map((m) => m[1]));
+    const codigos = [...new Set([...regras.matchAll(/^- ([A-Z]\d+), [a-z_]+, /gm)].map((m) => m[1]))].filter((c) => !semNota.has(c));
+    const inteiro = new Set([...regras.matchAll(/^- ([A-Z]\d+), .*Vale para o vídeo inteiro/gm)].map((m) => m[1]));
+    const recusa = /teste de recusa/.test(ask);
+    const denovo = /ATENÇÃO: uma primeira resposta/.test(ask);
+    const nota = (c) => {
+      const base = { codigo: c, nota: 'passou', segundo: inteiro.has(c) ? null : 1, motivo: `O critério ${c} aparece claro na tela.` };
+      if (c === 'G1') return { ...base, nota: 'fraco', segundo: [4, 6], motivo: 'O trecho do meio repete o que já foi mostrado.' };
+      if (c === 'S1') return { ...base, nota: 'sem_base', segundo: null, motivo: 'Não dá para julgar a batida só pelos quadros.' };
+      if (recusa && c === 'H3') return denovo ? { ...base, nota: 'faltou', segundo: 1.2, motivo: 'Nada indica o que vem depois.' } : { ...base, nota: 'faltou', segundo: 99, motivo: 'Nada indica o que vem depois.' };
+      if (recusa && c === 'R1') return { ...base, motivo: '' };
+      return base;
+    };
+    end(
+      'Avaliação:\n```json\n' +
+        JSON.stringify({
+          formato: 'demonstracao',
+          formato_confianca: 'media',
+          suposicoes: /Público informado pelo criador: não informado/.test(ask) ? 'Supus que o público é quem edita vídeo.' : '',
+          fatos: { fim_da_frase_do_hook_s: 1, primeira_mudanca_s: 1.02, texto_inicial: 'OLÁ' },
+          textos_lidos: [{ de_s: 0, ate_s: 2, texto: 'OLÁ' }],
+          blocos: [
+            { bloco: 'hook', inicio_s: 0, fim_s: 1 },
+            { bloco: 'primeira_prova', inicio_s: 1, fim_s: 2.4 },
+            { bloco: 'progressao', inicio_s: 2.4, fim_s: 4 },
+            { bloco: 'entrega', inicio_s: 4, fim_s: 5 },
+            { bloco: 'fecho', inicio_s: 5, fim_s: 5.5 },
+          ],
+          criterios: codigos.map(nota),
+          veredito: 'pronto',
+          resumo: recusa ? 'A abertura não cria expectativa.' : 'O meio repete o que a abertura já mostrou.',
+          correcoes: [{ prioridade: 1, bloco: 'progressao', o_que_fazer: 'Cortar o trecho de 4s a 5s, que repete o anterior.', origem_s: [4, 5], destino_s: null }],
+          limites: [],
+        }) +
+        '\n```',
+    );
+  }
   // Melhores momentos: escolhe pela fala do yt-dlp de mentira (com o tempo errado por uns segundos, como a IA de verdade);
   // na segunda pergunta, diz o que viu na folha de prints.
   if (/^Trechos do vídeo/.test(ask)) end(JSON.stringify({ clips: anexos ? [{ n: 1, frame: 'Fechar no rosto de quem fala, com espaço em cima para a legenda.', edit: ['Zoom lento até a palavra CORAGEM'] }] : [] }));
