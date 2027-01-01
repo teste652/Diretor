@@ -21,6 +21,8 @@ import { soundFxGallery } from './soundFx';
 import { openScreenRecorder } from './ScreenRecorder';
 import { addSoundOf } from './sounds';
 import { putSoundItems } from './SoundLane';
+import { loadMySounds, saveMySound } from './sounds';
+import { soundNameFromFile } from '../core/mySounds';
 import { styles, useStyles } from './stylesStudio';
 import './media-workflow.css';
 
@@ -249,13 +251,16 @@ function MediaMenu({ media, x, y, onClose }: { media: MediaItem; x: number; y: n
     <ContextMenu
       x={x}
       y={y}
-      height={media.still ? 150 : media.width > 0 ? 190 : 260}
+      height={media.still ? 150 : media.width > 0 ? 190 : 290}
       label={`Opções de ${media.name}`}
       testId="media-menu"
       onClose={onClose}
       items={[
         ...(missingFiles.has(media.path) ? [{ label: 'Localizar arquivo…', title: 'Mostre onde ele está agora. Cortes, animações e efeitos continuam.', act: () => void locateMedia(media), testId: 'media-menu-locate' }] : []),
         ...(media.still || media.width > 0 ? [] : [...putSoundItems(media, addMusic), 'line' as const]),
+        ...(mediaKind(media) === 'audio'
+          ? [{ label: 'Guardar nos meus sons', title: 'Guarda uma cópia em Sons e músicas › Meus sons, para usar em todos os projetos e pedir no chat (“põe o meu riser”).', act: () => void saveMySound({ path: media.path, name: soundNameFromFile(media.name), ...(media.credit ? { credit: media.credit } : {}) }), testId: 'media-menu-keep-sound' }]
+          : []),
         ...(mediaKind(media) === 'video'
           ? [{ label: 'Adicionar como estilo', title: 'Analisa o design, as cores, os textos, as animações e os cortes deste vídeo e guarda em Estilos, para usar nos seus.', act: () => addAsStyle(media), testId: 'media-menu-style' }, 'line' as const]
           : []),
@@ -288,10 +293,10 @@ function StylesButton() {
   );
 }
 
-/** A galeria de sons abre no botão da linha do tempo: na tela Mídia, vai antes para o Editar. */
+/** A galeria de sons abre no botão da linha do tempo: na tela Mídia, vai antes para o Editar. Quem já guardou sons cai neles. */
 function openSounds() {
   if (pages.get() === 'midia') pages.set('editar');
-  requestAnimationFrame(() => soundFxGallery.openAt('prontos'));
+  void loadMySounds().then((mine) => requestAnimationFrame(() => soundFxGallery.openAt(mine.length ? 'meus' : 'prontos')));
 }
 
 /** Depois do +: a agulha no começo do clipe novo, no Editar, com a linha do tempo rolada até a faixa dele. */

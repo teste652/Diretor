@@ -90,7 +90,7 @@ const downloader = registerDownloader({
 
 // Fotos da internet para o chat da IA (busca e download por id).
 registerPhotos();
-registerSounds();
+registerSounds({ probe: async (path) => (await probe(path)) ?? { error: 'Não consegui ler este som.' }, window: () => win });
 // Fontes do usuário (Documentos/Diretor/Fontes): carregadas junto com as embutidas; "+ Adicionar fonte" copia para lá.
 registerUserFonts(() => win);
 // Tela Projetos: lista, miniaturas e o salvar sozinho.

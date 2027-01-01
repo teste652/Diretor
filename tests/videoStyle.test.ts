@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import { type AnimEvent, designTimes, eventStats, findAnimations, findCuts, flatColors, hookTimes, pickCuts, pickEvents, snapColor, tonesOf, withCuts } from '../src/core/styleMeasure';
 import type { ReferenceAnalysis } from '../src/core/referenceAnalysis';
-import { freeName, measuredPoints, mentionedStyles, mixStyles, parseReading, parseStyle, picksLabel, styleEntry, styleRequest, togglePick, type VideoStyle } from '../src/core/videoStyle';
+import { addToOwn, filledBlocks, freeName, measuredPoints, mentionedStyles, mixStyles, ownStyle, ownStylePrompt, parseOwnReading, parseReading, parseStyle, picksLabel, styleEntry, styleForAi, styleRequest, togglePick, type VideoStyle } from '../src/core/videoStyle';
 
 const W = 96;
 const H = 54;
@@ -188,5 +188,58 @@ describe('guardar e usar um estilo', () => {
     expect(mentionedStyles('muda o título com as cores do estilo Neon', list)).toEqual({ sure: true, picks: [{ id: A.id, blocks: ['cor'] }] });
     expect(mentionedStyles('faz com o estilo Neon', list)).toMatchObject({ sure: false });
     expect(mentionedStyles('põe um título', list)).toBeNull();
+  });
+});
+
+describe('meu estilo (escrito pela pessoa, sem vídeo)', () => {
+  const answer = (v: unknown) => `Pronto:\n\`\`\`json\n${JSON.stringify(v)}\n\`\`\``;
+  it('a resposta da IA vira linhas nas partes certas, sem exigir as sete', () => {
+    const got = parseOwnReading(answer({ summary: 'Sons nas viradas.', musica: ['Usar riser antes das viradas', 'Usar riser antes das viradas', ''], animacoes: { points: ['Usar animações 3D'] }, cor: 'azul', colors: [{ hex: '#FFD400', role: 'legenda' }, { hex: 'amarelo' }] }));
+    expect(got).toEqual({ summary: 'Sons nas viradas.', points: { musica: ['Usar riser antes das viradas'], animacoes: ['Usar animações 3D'] }, colors: [{ hex: '#ffd400', role: 'legenda' }] });
+    expect(parseOwnReading(answer({ summary: 'Nada.', design: [] }))).toBeNull();
+    expect(parseOwnReading('não sei')).toBeNull();
+  });
+  it('acrescentar não repete linha nem cor, e guarda o estilo como "meu"', () => {
+    const s = ownStyle('est_abc123', '  ', 5);
+    expect(s.name).toBe('Meu estilo');
+    expect(filledBlocks(s)).toEqual([]);
+    expect(addToOwn(s, parseOwnReading(answer({ summary: 'A.', musica: ['Usar riser antes das viradas'], design: ['Usar grid no fundo'] }))!)).toBe(2);
+    expect(addToOwn(s, parseOwnReading(answer({ summary: 'B.', musica: ['usar RISER antes das viradas', 'Usar som de câmera nas fotos'], colors: [{ hex: '#ffd400', role: 'legenda' }] }))!)).toBe(2);
+    expect(s.blocks.musica!.points.map((p) => p.text)).toEqual(['Usar riser antes das viradas', 'Usar som de câmera nas fotos']);
+    expect(s.summary).toBe('B.');
+    // Nada novo: o resumo fica como estava.
+    expect(addToOwn(s, { summary: 'C.', points: { design: ['Usar grid no fundo'] }, colors: [] })).toBe(0);
+    expect(s.summary).toBe('B.');
+    expect(filledBlocks(s)).toEqual(['design', 'cor', 'musica']);
+    const back = parseStyle(JSON.parse(JSON.stringify(s)))!;
+    expect(back.source.kind).toBe('meu');
+    expect(back).toEqual(s);
+  });
+  it('o pedido à IA leva o que já está guardado, para ela não repetir', () => {
+    const s = ownStyle('est_abc123', 'Meu estilo', 5);
+    expect(ownStylePrompt('gosto de riser')).not.toContain('Já está guardado');
+    addToOwn(s, { summary: '', points: { musica: ['Usar riser antes das viradas'] }, colors: [{ hex: '#ffd400', role: 'legenda' }] });
+    const p = ownStylePrompt('e de grid', s);
+    expect(p).toContain('e de grid');
+    expect(p).toContain('- musica: Usar riser antes das viradas');
+    expect(p).toContain('#ffd400 (legenda)');
+  });
+  it('"no meu estilo" acha o estilo próprio mesmo com outro nome, e o pedido avisa dos sons guardados', () => {
+    const s = ownStyle('est_abc123', 'Bruno', 5);
+    addToOwn(s, { summary: '', points: { musica: ['Usar riser antes das viradas'], design: ['Usar grid no fundo'] }, colors: [] });
+    const own = styleEntry(s);
+    const other = { id: 'est_zzz999', name: 'Neon', blocks: ['cor' as const], source: { kind: 'link' as const } };
+    expect(mentionedStyles('faz esse vídeo no meu estilo', [other, own])).toMatchObject({ sure: false, picks: [{ id: s.id, blocks: ['design', 'musica'] }] });
+    expect(mentionedStyles('edita do meu jeito', [other, own])).toMatchObject({ picks: [{ id: s.id }] });
+    expect(mentionedStyles('faz no estilo Neon', [other, own])).toMatchObject({ picks: [{ id: other.id }] });
+    // Dois estilos próprios: não dá para saber qual.
+    expect(mentionedStyles('faz no meu estilo', [own, { ...own, id: 'est_outro1', name: 'Outro' }])).toBeNull();
+    expect(mentionedStyles('põe um riser', [own])).toBeNull();
+    const req = styleRequest([{ style: s, blocks: ['musica'] }]);
+    expect(req).toContain('escrito pelo próprio usuário');
+    expect(req).toContain('## Música e sons (do estilo "Bruno")');
+    expect(req).toContain('search_sounds');
+    expect(req).not.toContain('grid');
+    expect(styleForAi(s).source).toEqual({ title: 'Escrito pelo próprio usuário (o gosto dele)' });
   });
 });
