@@ -3,6 +3,7 @@ import { describe, expect, it } from 'vitest';
 import builtIn from '../src/core/shortFilter/filtro-videos-curtos-0.2.json';
 import v03 from '../src/core/shortFilter/filtro-videos-curtos-0.3.json';
 import v031 from '../src/core/shortFilter/filtro-videos-curtos-0.3.1.json';
+import v032 from '../src/core/shortFilter/filtro-videos-curtos-0.3.2.json';
 import {
   aroundChange,
   buildEvaluation,
@@ -11,11 +12,13 @@ import {
   criterionSecond,
   evaluationEntry,
   evaluationJson,
+  type Evaluation,
   factsAvailable,
   filterInstructions,
   filterRequest,
   INSTRUCTIONS_MAX,
   filterPrompt,
+  type FilterSpec,
   firstChanges,
   KNOWN_FACTS,
   type MeasuredFacts,
@@ -31,6 +34,7 @@ import {
   retryNote,
   sortedCriteria,
   startTimes,
+  verdictWhy,
   versionCompare,
 } from '../src/core/shortFilter';
 import { videoEdges } from '../src/core/shortMeasure';
@@ -70,7 +74,8 @@ const facts = (patch: Partial<MeasuredFacts> = {}): MeasuredFacts => ({
 });
 
 /** A resposta da IA com uma nota para cada critério; `over` troca algumas. */
-const answer = (over: Record<string, { nota?: string; segundo?: unknown; motivo?: string } | null> = {}, extra: Record<string, unknown> = {}) =>
+const answer = (over: Record<string, { nota?: string; segundo?: unknown; motivo?: string } | null> = {}, extra: Record<string, unknown> = {}) => answerFor(spec, over, extra);
+const answerFor = (spec: FilterSpec, over: Record<string, { nota?: string; segundo?: unknown; motivo?: string } | null> = {}, extra: Record<string, unknown> = {}) =>
   JSON.stringify({
     formato: 'aposta',
     formato_confianca: 'média',
@@ -93,19 +98,22 @@ const answer = (over: Record<string, { nota?: string; segundo?: unknown; motivo?
 
 const read = (m: MeasuredFacts, text: string, final = false) => parseAnswer(spec, text, m, preJudge(spec, m), final);
 const noteOf = (r: ReturnType<typeof read>, code: string) => ('reading' in r ? r.reading.criterios.find((c) => c.codigo === code)! : null);
+const noteIn = (e: Evaluation, code: string) => e.criterios.find((c) => c.codigo === code)!;
 
 describe('arquivo de critérios', () => {
   it('as versões ficam lado a lado, e a que vem com o Diretor é a mais nova', () => {
-    const all = [builtIn, v03, v031].map((raw) => parsed(raw));
-    expect(all.map((r) => r.spec.versao)).toEqual(['0.2', '0.3', '0.3.1']);
-    expect(all.map((r) => r.spec.criterios.length)).toEqual([28, 36, 37]);
-    expect(builtInSpec().versao).toBe('0.3.1');
-    for (const [i, raw] of [builtIn, v03, v031].entries()) {
+    const all = [builtIn, v03, v031, v032].map((raw) => parsed(raw));
+    expect(all.map((r) => r.spec.versao)).toEqual(['0.2', '0.3', '0.3.1', '0.3.2']);
+    // O V2 (voz clara) só se resolve perguntando ao criador: fica escondido enquanto o Diretor não tem onde perguntar.
+    expect(all.map((r) => r.spec.criterios.length + r.spec.escondidos.length)).toEqual([28, 36, 37, 37]);
+    expect(all.map((r) => r.spec.escondidos.map((c) => c.codigo))).toEqual([[], ['V2'], ['V2'], ['V2']]);
+    expect(builtInSpec().versao).toBe('0.3.2');
+    for (const [i, raw] of [builtIn, v03, v031, v032].entries()) {
       const { spec: s, warnings } = all[i];
       // Nada recusado, nada que este Diretor não meça, e nenhum texto cortado na leitura.
       expect(warnings, s.versao).toEqual([]);
       const flat = (t: string) => t.trim().replace(/\s+/g, ' ');
-      for (const c of (raw as any).criterios) expect(s.criterios.find((x) => x.codigo === c.codigo)).toMatchObject({ criterio: flat(c.criterio), como_checar: flat(c.como_checar), tipo: c.tipo, bloco: c.bloco });
+      for (const c of (raw as any).criterios.filter((c: any) => !s.escondidos.some((h) => h.codigo === c.codigo))) expect(s.criterios.find((x) => x.codigo === c.codigo)).toMatchObject({ criterio: flat(c.criterio), como_checar: flat(c.como_checar), tipo: c.tipo, bloco: c.bloco });
       for (const n of (raw as any).notas) expect(s.notas.find((x) => x.id === n.id)?.descricao ?? '', `${s.versao} ${n.id}`).toBe(flat(n.descricao ?? ''));
       expect(s.regras_de_julgamento).toEqual((raw as any).regras_de_julgamento);
       expect(s.pedido).toEqual((raw as any).pedido);
@@ -309,14 +317,52 @@ describe('a resposta da IA', () => {
     expect(e).toMatchObject({ veredito: 'refazer', veredito_nome: 'Refazer', avaliacao_parcial: false, versao_filtro: '0.2' });
     expect(sortedCriteria(e)[0].codigo).toBe('H3');
     expect(sortedCriteria(e)[1].codigo).toBe('G1');
+    // Na 0.2 todo essencial "fraco" pesa no veredito; as notas boas ficam sem a marca.
+    expect(noteIn(e, 'H3').pesa_no_veredito).toBe(true);
+    expect(noteIn(e, 'G1').pesa_no_veredito).toBe(true);
+    expect(noteIn(e, 'H1').pesa_no_veredito).toBeUndefined();
+    expect(verdictWhy(e)).toEqual({ pesou: 'H3 faltou, G1 fraco', sugestoes: '' });
     // Guardada e lida de novo, é a mesma.
     expect(parseEvaluation(clone(e))).toEqual(e);
     expect(parseEvaluation({ ...e, id: '../x' })).toBeNull();
     const text = reportText(e);
     expect(text).toContain('VEREDITO: Refazer');
+    expect(text).toContain('Pesou no veredito: H3 faltou, G1 fraco.');
     expect(text).toContain('H3 Cria uma expectativa | Faltou | 1,2s | Nada indica o que vem depois.');
     expect(text).not.toMatch(/chance de viralizar|nota geral/i);
     expect(evaluationJson(e)).toMatchObject({ versao_filtro: '0.2', veredito: 'refazer', fatos: { primeira_mudanca_s: 2.5, audio_analisado: true } });
+  });
+  it('na 0.3.2, essencial "fraco" fora dos blocos decisivos vira sugestão, e o F1 é reforço', () => {
+    const s32 = parsed(v032).spec;
+    const m = facts();
+    const notes = (over: Record<string, { nota: string; segundo: unknown; motivo: string }>) => {
+      const r = parseAnswer(s32, answerFor(s32, over), m, preJudge(s32, m));
+      if (!('reading' in r)) throw new Error(r.error);
+      return buildEvaluation(s32, { id: 'ava_teste32', at: 1, title: 'Reel', facts: m, reading: r.reading, by: null, prints: [] });
+    };
+    // O V2 não vai para a IA nem entra na avaliação.
+    expect(filterInstructions(s32)).not.toContain('- V2, ');
+    expect(filterInstructions(s32)).toContain('- V3, geral');
+    // Reel bom: fraco na progressão e faltou no fecho (F1, agora reforço) não tiram o "pronto".
+    const good = notes({ G1: { nota: 'fraco', segundo: [5, 6], motivo: 'Repete.' }, F1: { nota: 'faltou', segundo: [15, 20], motivo: 'Segue 5s depois da entrega.' } });
+    expect(good).toMatchObject({ veredito: 'pronto', versao_filtro: '0.3.2' });
+    expect(good.criterios.some((c) => c.codigo === 'V2')).toBe(false);
+    expect(noteIn(good, 'G1').pesa_no_veredito).toBe(false);
+    expect(noteIn(good, 'F1').pesa_no_veredito).toBe(false);
+    expect(verdictWhy(good)).toEqual({ pesou: '', sugestoes: 'F1 faltou, G1 fraco' });
+    expect(reportText(good)).toContain('Sugestões, sem mudar o veredito: F1 faltou, G1 fraco.');
+    expect(reportText(good)).toMatch(/G1 [^|]+ \| Fraco \(sugestão\)/);
+    expect(parseEvaluation(clone(good))).toEqual(good);
+    expect((evaluationJson(good).criterios as any[]).find((c) => c.codigo === 'G1').pesa_no_veredito).toBe(false);
+    // Fraco no hook dá "ajustar"; faltou na progressão também; as sugestões vêm depois do que pesa.
+    const hook = notes({ H1: { nota: 'fraco', segundo: 1, motivo: 'Não dá para dizer.' }, E2: { nota: 'fraco', segundo: 9, motivo: 'Pequeno.' } });
+    expect(hook.veredito).toBe('ajustar');
+    expect(verdictWhy(hook)).toEqual({ pesou: 'H1 fraco', sugestoes: 'E2 fraco' });
+    expect(sortedCriteria(hook).slice(0, 2).map((c) => c.codigo)).toEqual(['H1', 'E2']);
+    const mid = notes({ G1: { nota: 'faltou', segundo: [5, 6], motivo: 'Repete.' }, H6: { nota: 'fraco', segundo: 2, motivo: 'O número não bate.' }, V1: { nota: 'fraco', segundo: 7, motivo: 'Sai da tela.' } });
+    expect(mid.veredito).toBe('ajustar');
+    expect(verdictWhy(mid)).toEqual({ pesou: 'G1 faltou, H6 fraco', sugestoes: 'V1 fraco' });
+    expect(notes({ P2: { nota: 'faltou', segundo: 1.2, motivo: 'Só fala.' }, G1: { nota: 'fraco', segundo: [5, 6], motivo: 'Repete.' } }).veredito).toBe('refazer');
   });
   it('as três saídas do veredito e a avaliação parcial seguem as regras do arquivo', () => {
     const n = (bloco: string, nota: string, tipo = 'essencial') => ({ bloco, tipo, nota });

@@ -4,7 +4,7 @@
 // arquivo, o que foi medido no vídeo, o que se pede à IA, a leitura da resposta e o veredito, que é conta do código e não
 // opinião da IA. Nunca sai nota única nem "chance de viralizar". Sem DOM nem Electron.
 // As versões ficam lado a lado na pasta; a que vem com o Diretor é a desta linha.
-import builtIn from './shortFilter/filtro-videos-curtos-0.3.1.json';
+import builtIn from './shortFilter/filtro-videos-curtos-0.3.2.json';
 import type { AnsweredBy } from '../shared/aiModels';
 
 /** O filtro lê o vídeo inteiro (a estrutura não cabe num pedaço): até 3 minutos. */
@@ -143,6 +143,8 @@ export interface FilterSpec {
   roteiro_de_criacao: CreationGuide | null;
   /** O que mudou nesta versão, em frases, para quem abre o filtro. */
   mudancas: string[];
+  /** Critérios do arquivo que ficam de fora por enquanto: só se resolvem perguntando ao criador, e o Diretor ainda não tem onde perguntar. */
+  escondidos: { codigo: string; criterio: string }[];
 }
 
 /** Os fatos que este Diretor sabe medir ou juntar. Um fato de outro nome, no arquivo, conta como indisponível. */
@@ -157,6 +159,11 @@ const line = (v: unknown, max = 600): string => str(v, max * 2).replace(/\s+/g, 
 const num = (v: unknown): number | null => (typeof v === 'number' && Number.isFinite(v) ? v : null);
 const strings = (v: unknown, max = 2000): string[] => list(v).map((x) => str(x, max)).filter(Boolean);
 const ID = /^[a-z0-9_]{1,40}$/i;
+/**
+ * Critério que só se resolve perguntando ao criador ("como_obter" só com "perguntar"). O Diretor ainda não tem onde
+ * perguntar, então ele fica escondido: não vai para a IA, não aparece na tela e não entra em conta nenhuma.
+ */
+const askedOnly = (c: Pick<FilterCriterion, 'como_obter'>): boolean => c.como_obter.length > 0 && c.como_obter.every((x) => x === 'perguntar');
 
 /**
  * Confere o arquivo de critérios. Devolve o filtro pronto ou o que está errado, em frases que dá para consertar à mão.
@@ -329,7 +336,7 @@ export function parseFilterSpec(raw: unknown): { spec: FilterSpec; warnings: str
       formatos,
       observacoes_dos_formatos: strings(r.observacoes_dos_formatos, 600),
       fatos,
-      criterios,
+      criterios: criterios.filter((c) => !askedOnly(c)),
       regras_de_julgamento: strings(r.regras_de_julgamento, 600),
       veredito: { blocos_decisivos: decisivos, regras, avaliacao_parcial: { descricao: line(parcial.descricao, 400), se_algum: parcialSe } },
       correcoes: { maximo: Math.round(maximo!), regras: strings(cor.regras, 600) },
@@ -338,6 +345,7 @@ export function parseFilterSpec(raw: unknown): { spec: FilterSpec; warnings: str
       modelos_de_hook: modelos,
       roteiro_de_criacao: roteiro,
       mudancas: strings(r.mudancas, 400),
+      escondidos: criterios.filter(askedOnly).map((c) => ({ codigo: c.codigo, criterio: c.criterio })),
     },
   };
 }
@@ -678,6 +686,11 @@ export interface RatedCriterion {
   nota_da_ia?: string;
   /** Os fatos obrigatórios que faltaram (nota "não observado") ou os de apoio (nota com limite). */
   faltam?: string[];
+  /**
+   * Só nas notas que alguma regra do veredito olha ("faltou", "fraco"): true quando esta nota, neste bloco e neste tipo,
+   * pesa no veredito; false quando é só uma sugestão (não muda o veredito). Avaliações antigas não têm.
+   */
+  pesa_no_veredito?: boolean;
 }
 export interface Correction {
   prioridade: number;
@@ -892,6 +905,16 @@ export function closeVerdict(spec: FilterSpec, notes: Pick<RatedCriterion, 'bloc
   return { veredito: rule.veredito, nome: rule.nome, descricao: rule.descricao, parcial: spec.veredito.avaliacao_parcial.se_algum.some((c) => matches(spec, notes, c)) };
 }
 
+/**
+ * Cada nota que alguma regra do veredito olha ganha a marca: pesa no veredito (casa com alguma regra) ou é sugestão
+ * (a nota é ruim, mas neste bloco ou neste tipo nenhuma regra conta com ela).
+ */
+export function markWeight<T extends Pick<RatedCriterion, 'bloco' | 'tipo' | 'nota'>>(spec: FilterSpec, notes: T[]): (T & { pesa_no_veredito?: boolean })[] {
+  const conditions = spec.veredito.regras.flatMap((r) => r.se_algum ?? []);
+  const watched = new Set(conditions.map((c) => c.nota));
+  return notes.map((n) => (watched.has(n.nota) ? { ...n, pesa_no_veredito: conditions.some((c) => matches(spec, [n], { ...c, minimo: 1 })) } : n));
+}
+
 /** As notas que pesam no veredito primeiro, na ordem das regras (faltou, fraco), depois as outras na ordem do arquivo. */
 export function noteOrder(spec: FilterSpec): string[] {
   const bad = spec.veredito.regras.flatMap((r) => (r.se_algum ?? []).map((c) => c.nota));
@@ -958,7 +981,7 @@ export function buildEvaluation(spec: FilterSpec, o: { id: string; at: number; t
     video: { duracao_s: r2(m.duracao_s), largura: m.largura, altura: m.altura, formato: o.reading.formato, formato_nome: o.reading.formato_nome, formato_confianca: o.reading.formato_confianca, publico_informado: m.publico || null, objetivo_informado: m.objetivo || null, formato_pretendido: m.formato_pretendido || null },
     fatos: { fim_da_frase_do_hook_s: o.reading.fim_da_frase_do_hook_s, primeira_mudanca_s: o.reading.primeira_mudanca_s, primeira_mudanca_aproximada: o.reading.primeira_mudanca_aproximada, texto_inicial: o.reading.texto_inicial, audio_analisado: m.fala !== null, textos_lidos: o.reading.textos_lidos, medidos: m },
     blocos: o.reading.blocos,
-    criterios: o.reading.criterios,
+    criterios: markWeight(spec, o.reading.criterios),
     ordem_das_notas: noteOrder(spec),
     notas_sem_segundo: spec.notas.filter((n) => n.sem_segundo).map((n) => n.id),
     veredito: v.veredito,
@@ -1045,7 +1068,7 @@ export function parseEvaluation(v: unknown): Evaluation | null {
     criterios: s.criterios.flatMap((c) => {
       const x = obj(c);
       const faltam = strings(x.faltam, 40);
-      return str(x.codigo, 12) ? [{ codigo: str(x.codigo, 12), bloco: str(x.bloco, 40), bloco_nome: line(x.bloco_nome, 60), tipo: str(x.tipo, 40), tipo_nome: line(x.tipo_nome, 40), criterio: line(x.criterio, 200), nota: str(x.nota, 40), nota_nome: line(x.nota_nome, 40), segundo: sec(x.segundo), motivo: line(x.motivo, 600), criterio_inicial: x.criterio_inicial === true, ...(str(x.nota_da_ia, 40) ? { nota_da_ia: str(x.nota_da_ia, 40) } : {}), ...(faltam.length ? { faltam } : {}) }] : [];
+      return str(x.codigo, 12) ? [{ codigo: str(x.codigo, 12), bloco: str(x.bloco, 40), bloco_nome: line(x.bloco_nome, 60), tipo: str(x.tipo, 40), tipo_nome: line(x.tipo_nome, 40), criterio: line(x.criterio, 200), nota: str(x.nota, 40), nota_nome: line(x.nota_nome, 40), segundo: sec(x.segundo), motivo: line(x.motivo, 600), criterio_inicial: x.criterio_inicial === true, ...(str(x.nota_da_ia, 40) ? { nota_da_ia: str(x.nota_da_ia, 40) } : {}), ...(faltam.length ? { faltam } : {}), ...(typeof x.pesa_no_veredito === 'boolean' ? { pesa_no_veredito: x.pesa_no_veredito } : {}) }] : [];
     }),
     ordem_das_notas: strings(s.ordem_das_notas, 40),
     notas_sem_segundo: strings(s.notas_sem_segundo, 40),
@@ -1064,13 +1087,23 @@ export function parseEvaluation(v: unknown): Evaluation | null {
 
 export const evaluationEntry = (e: Evaluation): EvaluationEntry => ({ id: e.id, em: e.em, titulo: e.titulo, versao_filtro: e.versao_filtro, veredito: e.veredito, veredito_nome: e.veredito_nome, avaliacao_parcial: e.avaliacao_parcial, capa: e.quadros[0]?.img ?? null, origem: e.origem.tipo, resultado: e.resultado_real && Object.keys(e.resultado_real.numeros).length ? { link: e.resultado_real.link, idade_dias: e.resultado_real.idade_dias, numeros: e.resultado_real.numeros } : null });
 
-/** As notas na ordem de mostrar: o que faltou e o que está fraco primeiro; dentro de cada nota, a ordem do filtro. */
+/**
+ * As notas na ordem de mostrar: primeiro as que pesam no veredito, depois as sugestões, depois o resto. Em cada grupo,
+ * o que faltou e o que está fraco primeiro; dentro de cada nota, a ordem do filtro.
+ */
 export function sortedCriteria(e: Pick<Evaluation, 'criterios' | 'ordem_das_notas'>): RatedCriterion[] {
   const rank = (n: string) => {
     const i = e.ordem_das_notas.indexOf(n);
     return i < 0 ? e.ordem_das_notas.length : i;
   };
-  return e.criterios.map((c, i) => ({ c, i })).sort((a, b) => rank(a.c.nota) - rank(b.c.nota) || a.i - b.i).map((x) => x.c);
+  const group = (c: RatedCriterion) => (c.pesa_no_veredito === true ? 0 : c.pesa_no_veredito === false ? 1 : 2);
+  return e.criterios.map((c, i) => ({ c, i })).sort((a, b) => group(a.c) - group(b.c) || rank(a.c.nota) - rank(b.c.nota) || a.i - b.i).map((x) => x.c);
+}
+
+/** O que decidiu o veredito e o que ficou como sugestão, em poucas palavras ("P2 faltou, H1 fraco"). Vazio nas avaliações antigas. */
+export function verdictWhy(e: Pick<Evaluation, 'criterios' | 'ordem_das_notas'>): { pesou: string; sugestoes: string } {
+  const say = (want: boolean) => sortedCriteria(e).filter((c) => c.pesa_no_veredito === want).map((c) => `${c.codigo} ${c.nota_nome.toLowerCase()}`).join(', ');
+  return { pesou: say(true), sugestoes: say(false) };
 }
 
 export const secondText = (s: Second): string => (s === null ? 'vídeo inteiro' : Array.isArray(s) ? `${secText(s[0])} a ${secText(s[1])}` : secText(s));
@@ -1085,6 +1118,8 @@ export function reportText(e: Evaluation): string {
     `${e.titulo} (${secText(e.video.duracao_s)})`,
     '',
     `VEREDITO: ${e.veredito_nome}${e.avaliacao_parcial ? ' (avaliação parcial)' : ''}`,
+    ...(verdictWhy(e).pesou ? [`Pesou no veredito: ${verdictWhy(e).pesou}.`] : []),
+    ...(verdictWhy(e).sugestoes ? [`Sugestões, sem mudar o veredito: ${verdictWhy(e).sugestoes}.`] : []),
     ...(e.resumo ? [e.resumo] : []),
     '',
     `FORMATO: ${e.video.formato_nome} (confiança ${e.video.formato_confianca === 'media' ? 'média' : e.video.formato_confianca})`,
@@ -1092,7 +1127,7 @@ export function reportText(e: Evaluation): string {
     ...(e.suposicoes ? [`SUPOSIÇÕES: ${e.suposicoes}`] : []),
     '',
     'NOTAS (bloco | código | nota | segundo | motivo)',
-    ...sortedCriteria(e).map((c) => `${c.bloco_nome} | ${c.codigo} ${c.criterio} | ${c.nota_nome}${c.criterio_inicial ? ' (critério inicial)' : ''} | ${criterionSecond(e, c) || 'sem segundo'} | ${c.motivo}`),
+    ...sortedCriteria(e).map((c) => `${c.bloco_nome} | ${c.codigo} ${c.criterio} | ${c.nota_nome}${c.pesa_no_veredito === false ? ' (sugestão)' : ''}${c.criterio_inicial ? ' (critério inicial)' : ''} | ${criterionSecond(e, c) || 'sem segundo'} | ${c.motivo}`),
     '',
     'CORREÇÕES',
     ...(e.correcoes.length ? e.correcoes.map((c) => `${c.prioridade}. ${c.o_que_fazer}${c.origem_s ? ` (trecho de ${secText(c.origem_s[0])} a ${secText(c.origem_s[1])}${c.destino_s !== null ? `, para ${secText(c.destino_s)}` : ''})` : ''}`) : ['Nenhuma.']),
@@ -1112,7 +1147,7 @@ export function evaluationJson(e: Evaluation): Record<string, unknown> {
     video: { duracao_s: e.video.duracao_s, formato: e.video.formato || null, formato_confianca: e.video.formato_confianca, publico_informado: e.video.publico_informado, objetivo_informado: e.video.objetivo_informado },
     fatos: { fim_da_frase_do_hook_s: e.fatos.fim_da_frase_do_hook_s, primeira_mudanca_s: e.fatos.primeira_mudanca_s, primeira_mudanca_aproximada: e.fatos.primeira_mudanca_aproximada, texto_inicial: e.fatos.texto_inicial, audio_analisado: e.fatos.audio_analisado, mudancas_medidas_s: e.fatos.medidos.mudancas.map((c) => c.s), cortes: e.fatos.medidos.cortes.length },
     blocos: e.blocos.map((b) => ({ bloco: b.bloco, inicio_s: b.inicio_s, fim_s: b.fim_s })),
-    criterios: e.criterios.map((c) => ({ codigo: c.codigo, bloco: c.bloco, tipo: c.tipo, nota: c.nota, ...(c.nota_da_ia ? { nota_da_ia: c.nota_da_ia } : {}), segundo: c.segundo, motivo: c.motivo, criterio_inicial: c.criterio_inicial })),
+    criterios: e.criterios.map((c) => ({ codigo: c.codigo, bloco: c.bloco, tipo: c.tipo, nota: c.nota, ...(c.nota_da_ia ? { nota_da_ia: c.nota_da_ia } : {}), segundo: c.segundo, motivo: c.motivo, criterio_inicial: c.criterio_inicial, ...(c.pesa_no_veredito !== undefined ? { pesa_no_veredito: c.pesa_no_veredito } : {}) })),
     veredito: e.veredito,
     avaliacao_parcial: e.avaliacao_parcial,
     resumo: e.resumo,

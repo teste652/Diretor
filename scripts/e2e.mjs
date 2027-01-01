@@ -16468,8 +16468,18 @@ await app.close();
   // dele, para uma versão nova do estudo não pedir mudança neste teste.
   const arquivoEmbutido = readFileSync(resolve('src', 'core', 'shortFilter.ts'), 'utf8').match(/from '\.\/shortFilter\/(filtro-videos-curtos-[\d.]+\.json)'/)[1];
   const embutido = JSON.parse(readFileSync(resolve('src', 'core', 'shortFilter', arquivoEmbutido), 'utf8'));
-  const nCriterios = embutido.criterios.length;
-  const semFala = embutido.criterios.filter((c) => c.fatos.obrigatorios.includes('fala')).map((c) => c.codigo);
+  // Critério que só se resolve perguntando ao criador fica escondido: não conta, não vai para a IA e não aparece.
+  const escondido = (c) => c.como_obter?.length > 0 && c.como_obter.every((x) => x === 'perguntar');
+  const visiveis = embutido.criterios.filter((c) => !escondido(c));
+  const escondidos = embutido.criterios.filter(escondido).map((c) => c.codigo);
+  const nCriterios = visiveis.length;
+  const semFala = visiveis.filter((c) => c.fatos.obrigatorios.includes('fala')).map((c) => c.codigo);
+  // A conta do veredito, pelas regras do arquivo: se esta nota, neste critério, casa com alguma regra.
+  const decisivos = new Set(embutido.veredito.blocos_decisivos);
+  const pesa = (codigo, notaDada) => {
+    const c = embutido.criterios.find((x) => x.codigo === codigo);
+    return embutido.veredito.regras.some((r) => (r.se_algum ?? []).some((k) => k.nota === notaDada && (!k.tipo || k.tipo === c.tipo) && (k.blocos === 'todos' || (k.blocos === 'decisivos') === decisivos.has(c.bloco))));
+  };
   // A versão seguinte, para o arquivo trocado no teste: só vale um de versão igual ou maior que a embutida.
   const proxima = `${embutido.versao}.1`;
   // Vertical, 8 s, com som: um bloco branco sobe em 0,4 s, um detalhe amarelo aparece, e no meio o fundo muda de cor (um corte).
@@ -16529,7 +16539,14 @@ await app.close();
   const aviso = await T('filter-no-voice').textContent();
   const botao = await T('filter-go').textContent();
   const oQue = await T('filter-what').textContent();
+  // Sem o público escrito, o Diretor pergunta antes de avaliar, e dá para pular.
   await T('filter-go').click();
+  await T('filter-ask-public').waitFor({ timeout: 5000 });
+  await foto('1b-para-quem');
+  const pergunta = await T('filter-ask-public').textContent();
+  const semResposta = await T('filter-ask-go').isDisabled();
+  const aindaNao = pedidos().length;
+  await T('filter-ask-skip').click();
   await T('filter-busy').waitFor({ timeout: 10_000 });
   await foto('2-avaliando');
   await pronto();
@@ -16547,6 +16564,11 @@ await app.close();
     doProjeto.veredito === 'ajustar' && (await T('filter-verdict').getAttribute('data-verdict')) === 'ajustar' && doProjeto.origem.tipo === 'projeto' && doProjeto.versao_filtro === embutido.versao && doProjeto.fatos.medidos.textos.some((t) => t.texto === 'OLÁ' && t.de_s === 0 && t.ate_s === 2 && t.tipo === 'titulo') && Array.isArray(doProjeto.fatos.medidos.cobertos) && /\[0s a 2s\] titulo, 1 palavra: "OLÁ"/.test(pedido1.text) && /Critérios SEM NOTA[^]*- H6: falta Fala transcrita/.test(pedido1.text),
     JSON.stringify({ veredito: doProjeto.veredito, textos: doProjeto.fatos.medidos.textos, cobertos: doProjeto.fatos.medidos.cobertos }),
   );
+  check(
+    'Filtro: antes de avaliar pergunta para quem é o vídeo, e dá para pular',
+    /Para quem é este vídeo\?/.test(pergunta ?? '') && /I1/.test(pergunta ?? '') && semResposta && aindaNao === 0 && doProjeto.video.publico_informado === null && /Público informado pelo criador: não informado/.test(pedido1.text),
+    JSON.stringify({ pergunta, semResposta, aindaNao, publico: doProjeto.video.publico_informado }),
+  );
   const medidos = doProjeto.fatos.medidos;
   check(
     'Filtro: mede o corte do meio, as primeiras mudanças com um quadro antes e um depois, e manda no máximo 8 imagens à IA',
@@ -16558,7 +16580,17 @@ await app.close();
   const definidas = embutido.notas.filter((n) => n.descricao && !n.so_o_diretor);
   check('Filtro: a definição das notas do arquivo de critérios vai para a IA, junto das regras', definidas.length > 0 && /NOTAS \(nota: quando usar\)\n/.test(regras1) && definidas.every((n) => regras1.includes(`- ${n.id} (${n.nome}): ${n.descricao}`)) && /REGRAS DE JULGAMENTO/.test(regras1), JSON.stringify({ tamanho: regras1.length, definidas: definidas.map((n) => n.id), tem: /NOTAS \(nota/.test(regras1) }));
   const linhas = await pageF.locator('[data-testid=filter-notes] tbody tr').evaluateAll((l) => l.map((r) => [r.dataset.code, r.dataset.note]));
-  check('Filtro: as notas que pesam vêm primeiro, e as de critério inicial saem marcadas', linhas[0][0] === 'G1' && linhas[0][1] === 'fraco' && linhas.length === nCriterios && /critério inicial/.test(await pageF.locator('[data-testid=filter-notes] tr[data-code=G1]').textContent()), JSON.stringify(linhas.slice(0, 3)));
+  await pageF.locator('[data-testid=filter-notes] tr[data-code=G1]').scrollIntoViewIfNeeded();
+  await foto('3b-o-que-pesa');
+  const linhaG1 = await pageF.locator('[data-testid=filter-notes] tr[data-code=G1]').textContent();
+  const linhaH1 = await pageF.locator('[data-testid=filter-notes] tr[data-code=H1]').textContent();
+  const porque = (await T('filter-why').count()) ? await T('filter-why').textContent() : '';
+  const sugestoes = (await T('filter-suggestions').count()) ? await T('filter-suggestions').textContent() : '';
+  check(
+    'Filtro: as notas que pesam no veredito vêm primeiro e marcadas; a nota ruim que não pesa sai como sugestão; nenhum critério escondido aparece',
+    linhas[0][0] === 'H1' && linhas[0][1] === 'fraco' && linhas[1][0] === 'G1' && linhas[1][1] === 'fraco' && linhas.length === nCriterios && escondidos.every((c) => !linhas.some((l) => l[0] === c)) && /critério inicial/.test(linhaG1) && pesa('H1', 'fraco') && /pesa no veredito/.test(linhaH1) && /Pesou no veredito: H1 fraco/.test(porque) && (pesa('G1', 'fraco') ? /pesa no veredito/.test(linhaG1) && /G1 fraco/.test(porque) : /sugestão/.test(linhaG1) && /Sugestões, sem mudar o veredito: G1 fraco/.test(sugestoes)),
+    JSON.stringify({ linhas: linhas.slice(0, 3), n: linhas.length, porque, sugestoes, escondidos }),
+  );
   await pageF.keyboard.press('Escape');
   await T('filter-dialog').waitFor({ state: 'detached', timeout: 5000 });
 
@@ -16596,10 +16628,12 @@ await app.close();
   await T('filter-public').fill('');
   await T('filter-link').fill('isto não é um link');
   await T('filter-go').click();
+  await T('filter-ask-skip').click();
   await T('filter-error').waitFor({ timeout: 5000 });
   const recusa = (await sf()).error.message;
   await T('filter-link').fill('https://exemplo.com/curto');
   await T('filter-go').click();
+  await T('filter-ask-skip').click();
   await pronto();
   await T('filter-detail').waitFor({ timeout: 10_000 });
   const doLink = (await sf()).current;
@@ -16666,7 +16700,10 @@ await app.close();
   const avisoCorte = await T('filter-spec-warnings').textContent();
   await foto('6-criterios-trocados');
   await T('filter-source-midia').click();
+  // Desta vez a pergunta é respondida: o público vai para a IA e fica na avaliação.
   await T('filter-go').click();
+  await T('filter-ask-input').fill('quem edita vídeo curto');
+  await T('filter-ask-input').press('Enter');
   await pronto();
   await T('filter-detail').waitFor({ timeout: 10_000 });
   const naNova = (await sf()).current;
@@ -16676,7 +16713,7 @@ await app.close();
   const versoes = (await sf()).entries.map((e) => e.versao_filtro);
   check(
     'Filtro: trocar o arquivo de critérios basta (o errado é recusado dizendo o motivo; o novo traz bloco e critério novos), e cada avaliação guarda a versão com que foi feita',
-    /não foi trocado/.test(erroArquivo ?? '') && continua && /arquivo que você trocou/.test(trocou ?? '') && new RegExp(`${nCriterios + 1} critérios`).test(trocou ?? '') && JSON.stringify(mudancas) === JSON.stringify(embutido.mudancas ?? []) && new RegExp(`"regras_de_julgamento", item ${novo.regras_de_julgamento.length}, passa do tamanho que o Diretor lê \\(600 caracteres\\) e foi cortado`).test(avisoCorte ?? '') && naNova.versao_filtro === proxima && nota(naNova, 'S1').bloco_nome === 'Som' && nota(naNova, 'S1').nota === 'nao_observado' && nota(naNova, 'S1').nota_da_ia === 'sem_base' && naNova.limites.some((l) => /S1: Não dá para julgar a batida/.test(l)) && versoes.join() === [proxima, embutido.versao, embutido.versao, embutido.versao].join() && existsSync(join(perfil, 'filtro', 'criterios.json')) === false,
+    /não foi trocado/.test(erroArquivo ?? '') && continua && /arquivo que você trocou/.test(trocou ?? '') && new RegExp(`${nCriterios + 1} critérios`).test(trocou ?? '') && JSON.stringify(mudancas) === JSON.stringify(embutido.mudancas ?? []) && new RegExp(`"regras_de_julgamento", item ${novo.regras_de_julgamento.length}, passa do tamanho que o Diretor lê \\(600 caracteres\\) e foi cortado`).test(avisoCorte ?? '') && naNova.versao_filtro === proxima && naNova.video.publico_informado === 'quem edita vídeo curto' && nota(naNova, 'S1').bloco_nome === 'Som' && nota(naNova, 'S1').nota === 'nao_observado' && nota(naNova, 'S1').nota_da_ia === 'sem_base' && naNova.limites.some((l) => /S1: Não dá para julgar a batida/.test(l)) && versoes.join() === [proxima, embutido.versao, embutido.versao, embutido.versao].join() && existsSync(join(perfil, 'filtro', 'criterios.json')) === false,
     JSON.stringify({ erroArquivo, continua, trocou, avisoCorte, s1: nota(naNova, 'S1'), versoes }),
   );
   await pageF.keyboard.press('Escape');

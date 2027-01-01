@@ -599,7 +599,7 @@ export function createServer(call: typeof callEditor = callEditor): McpServer {
     {
       url: z.string().max(2000).optional().describe('O link do vídeo.'),
       media: z.string().max(512).optional().describe('No lugar do link: o nome ou o id de um vídeo da Mídia.'),
-      publico: z.string().max(300).optional().describe('Para quem é o vídeo, em uma frase (se o usuário disse).'),
+      publico: z.string().max(300).optional().describe('Para quem é o vídeo, em uma frase. Se o usuário não disse, pergunte antes de avaliar; ele pode pular, e aí fica vazio (a IA do filtro supõe um público e avisa).'),
       objetivo: z.string().max(120).optional().describe('O objetivo (se o usuário disse): conseguir clientes, crescer audiência, vender um produto...'),
       formato: z.string().max(40).optional().describe('O formato pretendido, pelo id do arquivo de critérios (sem isto, a IA identifica).'),
       partial: z.boolean().optional().describe('true: avaliar mesmo sem a voz baixada (sai parcial). Só depois de avisar o usuário.'),
