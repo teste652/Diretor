@@ -170,7 +170,7 @@ As operações são as mesmas que a interface usa (`src/core/operations.ts`): `a
 
 ## Diretor no celular
 
-Tela Projetos › **Celular**. O celular abre um site (`src/phone/site`) servido por um programa pequeno na conta Cloudflare da pessoa (`src/phone/worker.ts`, com os arquivos no R2), que o próprio Diretor põe no ar pela API (`src/main/phoneCloud.ts`). O computador busca os pedidos de 10 em 10 segundos, sem abrir nenhuma porta (`src/main/phone.ts`), e a interface faz um por vez (`src/renderer/phoneStudio.ts`): guarda uma versão, entrega o pedido à IA do Diretor, gera o vídeo leve e manda. Nos testes, `scripts/caixa-simulada.mjs` faz o papel da Cloudflare.
+Tela Projetos › **Celular**. O celular abre um site (`src/phone/site`) servido por um programa pequeno na conta Cloudflare da pessoa (`src/phone/worker.ts`, com os arquivos no R2), que o próprio Diretor põe no ar pela API (`src/main/phoneCloud.ts`). O computador busca os pedidos de 10 em 10 segundos, sem abrir nenhuma porta (`src/main/phone.ts`), e a interface faz um por vez (`src/renderer/phoneStudio.ts`): guarda uma versão, entrega o pedido à IA do Diretor, gera o vídeo leve e manda. As capas (`src/renderer/phoneCover.ts`) e o vídeo em alta qualidade saem de uma cópia do projeto, e o vídeo sobe em partes. O Claude de fora lê as marcações e devolve o vídeo por `src/renderer/phoneOutside.ts` (`get_phone_marks` e `send_to_phone`). Nos testes, `scripts/caixa-simulada.mjs` faz o papel da Cloudflare.
 
 ## Testes
 

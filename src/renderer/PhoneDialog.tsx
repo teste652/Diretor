@@ -3,7 +3,7 @@
 import qrcode from 'qrcode-generator';
 import { useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import type { PhoneInfo, PhoneTask } from '../main/phone';
-import type { PhoneJob } from '../shared/phone';
+import { phoneClock, type PhoneJob } from '../shared/phone';
 import { phoneStudio, usePhone } from './phoneStudio';
 
 const R2_URL = 'https://dash.cloudflare.com/?to=/:account/r2';
@@ -22,12 +22,19 @@ const openUrl = (url: string) => void window.diretor?.openUrl(url);
 const doing = (j: PhoneJob): string => {
   if (j.step === 'limit') return 'O uso do Claude acabou. Tenta de novo sozinho';
   if (j.step === 'opening') return 'Abrindo o projeto';
-  if (j.step === 'editing') return 'A IA está editando';
-  if (j.step === 'rendering') return `Gerando o vídeo leve${j.percent ? `: ${j.percent}%` : ''}`;
+  if (j.step === 'editing') return j.kind === 'covers' ? 'A IA está escolhendo as capas' : 'A IA está editando';
+  if (j.step === 'rendering') return `${j.kind === 'covers' ? 'Olhando o vídeo' : j.kind === 'cover' ? 'Fazendo a capa' : j.kind === 'final' ? 'Gerando o vídeo em alta qualidade' : 'Gerando o vídeo leve'}${j.percent ? `: ${j.percent}%` : ''}`;
   if (j.step === 'sending') return 'Mandando para o celular';
   return 'Na fila';
 };
-const wanted = (t: PhoneTask): string => (t.request.kind === 'video' ? 'Gerar o vídeo' : t.request.kind === 'restore' ? `Voltar para a versão ${t.request.version}` : (t.request.marks?.[0]?.text ?? t.request.general ?? `Estilo ${t.request.style}`));
+const wanted = ({ request: r }: PhoneTask): string => {
+  if (r.kind === 'video') return 'Gerar o vídeo';
+  if (r.kind === 'restore') return `Voltar para a versão ${r.version}`;
+  if (r.kind === 'cover') return `Capa do instante ${phoneClock(r.time ?? 0)}`;
+  if (r.kind === 'covers') return r.general ? `Sugerir capas: ${r.general}` : 'Sugerir capas';
+  if (r.kind === 'final') return 'Vídeo em alta qualidade, para baixar';
+  return r.marks?.[0]?.text ?? r.general ?? `Estilo ${r.style}`;
+};
 
 export function PhoneButton() {
   const [open, setOpen] = useState(false);
@@ -217,6 +224,7 @@ function Connected({ info, onClose }: { info: PhoneInfo; onClose: () => void }) 
       </div>
       {info.alone && (
         <ul className="phone-notes">
+          <li>Sem ninguém mexendo no Diretor, as edições do Claude de fora também entram sem perguntar.</li>
           <li>Na tomada, o Diretor não deixa o notebook dormir. Fechar a tampa ainda faz ele dormir.</li>
           <li>O Diretor abre junto com o Windows e continua a fila. Se o Windows pedir senha, ele só abre depois dela.</li>
         </ul>
@@ -230,7 +238,7 @@ function Connected({ info, onClose }: { info: PhoneInfo; onClose: () => void }) 
                 <span>
                   <b>{t.projectName}</b>
                   <small className="phone-want">{wanted(t)}</small>
-                  <small>{on || t.job.step === 'limit' ? doing(t.job) : info.alone ? (waiting ?? 'Na fila') : 'Esperando você'}</small>
+                  <small>{on || t.job.step === 'limit' ? doing(t.job) : info.alone || phoneStudio.free(t) ? (waiting ?? 'Na fila') : 'Esperando você'}</small>
                 </span>
                 {on ? (
                   <button type="button" className="btn" onClick={() => phoneStudio.stop()}>

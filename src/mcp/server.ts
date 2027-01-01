@@ -408,6 +408,18 @@ export function createServer(call: typeof callEditor = callEditor): McpServer {
   // Só para quem está fora: o chat do painel é do projeto aberto (trocar de projeto trocaria a conversa dele no meio).
   if (!inPanel) {
     server.tool(
+      'get_phone_marks',
+      'As marcações que o usuário fez no celular, vendo o vídeo: o projeto, e de cada marcação o número, o segundo do vídeo e o texto (se ele escreveu). Chame quando ele falar de "marcação 1", "o ponto 2", do vídeo que viu no celular, ou colar um texto que começa com "Diretor ·": ele explica por áudio aqui no chat o que quer em cada número.',
+      {},
+      async (_args, extra) => text(await call('get_phone_marks', {}, extra.signal)),
+    );
+    server.tool(
+      'send_to_phone',
+      'Manda o projeto aberto, como está agora, para o celular do usuário assistir (um vídeo leve, gerado sozinho em alguns minutos). Chame no fim de cada edição pedida pelo celular. Não publica nada e não muda o projeto. O vídeo em alta qualidade e a capa ele baixa no próprio celular.',
+      { note: z.string().max(1500).optional().describe('O que mudou, em linguagem simples, por número de marcação. Aparece no celular junto do vídeo.') },
+      async (args, extra) => text(await call('send_to_phone', args, extra.signal)),
+    );
+    server.tool(
       'list_projects',
       'Os projetos do Diretor (os da tela Projetos), do mexido por último para o mais antigo: name, duration (s), width, height (px), fps, edited (data e hora da última gravação, no relógio do computador da pessoa), open (o que está aberto agora) e missing (o arquivo sumiu). Nomes repetidos vêm com path. Só leitura; funciona também sem projeto aberto.',
       {},

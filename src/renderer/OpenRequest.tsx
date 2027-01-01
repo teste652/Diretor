@@ -17,8 +17,6 @@ let ask: Ask | null = null;
 /** A resposta que ninguém esperou chegar (a chamada do Claude acabou antes): vale na próxima chamada para o mesmo projeto. */
 let last: { path: string; answer: OpenAnswer; at: number } | null = null;
 const LAST_MS = 5 * 60_000;
-/** Com o "Editar sozinho", o cartão só aparece se a pessoa mexeu no Diretor há menos que isto. */
-const ALONE_IDLE_MS = 120_000;
 const listeners = new Set<() => void>();
 const emit = () => {
   for (const fn of listeners) fn();
@@ -53,7 +51,7 @@ export const openRequests = {
     ask = { card, phase: 'asking', answer, reply };
     emit();
     // "Editar sozinho" ligado e ninguém mexendo no Diretor: abre sem perguntar (o de agora é salvo antes).
-    if (autonomy.alone && !autonomy.working && activity.idleFor(ALONE_IDLE_MS)) void openRequests.accept();
+    if (autonomy.free()) void openRequests.accept();
     return answer;
   },
   /** A resposta chegou a quem perguntou: a próxima chamada pergunta de novo. */

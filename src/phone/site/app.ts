@@ -1,6 +1,6 @@
 // O Diretor no celular: ver os projetos, assistir ao vídeo leve e marcar o que mudar. Sem linha do tempo e sem edição.
 // Feito para um celular simples: nenhuma biblioteca, e a tela só muda o pedaço que mudou (o vídeo tocando não é refeito).
-import { phoneClock, PHONE_MAX_GENERAL, PHONE_MAX_MARKS, PHONE_MAX_TEXT, PHONE_OFFLINE_MS, type PhoneJob, type PhoneMark, type PhoneProject, type PhoneRequest, type PhoneView } from '../../shared/phone';
+import { phoneClock, PHONE_MAX_GENERAL, PHONE_MAX_MARKS, PHONE_MAX_TEXT, PHONE_OFFLINE_MS, PHONE_SIDE, type PhoneCover, type PhoneJob, type PhoneMark, type PhoneProject, type PhoneRequest, phoneTall, type PhoneView } from '../../shared/phone';
 
 // ---------- a tela, sem biblioteca ----------
 type Child = Node | string | null | undefined | false;
@@ -40,6 +40,8 @@ interface Draft {
   marks: PhoneMark[];
   general: string;
   style: string;
+  /** As marcações já foram para o Claude de fora, neste pedido. */
+  talked?: string;
 }
 const read = <T,>(key: string, none: T): T => {
   try {
@@ -87,13 +89,14 @@ async function refresh(): Promise<void> {
     offline = true;
   }
   draw();
-  const busy = !!view?.projects.some((p) => p.job) || !!view?.inbox.length;
+  const busy = !!view?.projects.some((p) => p.job || p.side?.length) || !!view?.inbox.length;
   if (!document.hidden) timer = window.setTimeout(() => void refresh(), busy ? 7000 : 20_000);
 }
 
 const pcOn = (): boolean => fresh && !offline && !!view && view.now - view.at < PHONE_OFFLINE_MS;
 
-async function send(r: Omit<PhoneRequest, 'at' | 'id'>): Promise<boolean> {
+/** Devolve o número do pedido (null: não foi). */
+async function send(r: Omit<PhoneRequest, 'at' | 'id'>): Promise<string | null> {
   const id = `c${Date.now().toString(36)}${Math.random().toString(36).slice(2, 8)}`;
   for (let i = 0; i < 2; i++) {
     try {
@@ -102,34 +105,61 @@ async function send(r: Omit<PhoneRequest, 'at' | 'id'>): Promise<boolean> {
         // Aparece na hora, sem esperar a próxima consulta.
         view?.inbox.push({ id, project: r.project, kind: r.kind, at: view.now });
         void refresh();
-        return true;
+        return id;
       }
       if (res.status === 401) {
         login = true;
         draw();
-        return false;
+        return null;
       }
       toast(res.status === 429 ? 'Há pedidos demais esperando. Espere o notebook terminar alguns.' : 'O pedido não foi aceito. Tente de novo.');
-      return false;
+      return null;
     } catch {
       /* tenta mais uma vez */
     }
   }
-  toast('Sem internet. O pedido ficou guardado no celular: toque em Enviar quando ela voltar.');
-  return false;
+  toast(r.kind === 'edit' || r.kind === 'talk' ? 'Sem internet. O pedido ficou guardado no celular: toque de novo quando ela voltar.' : 'Sem internet. Toque de novo quando ela voltar.');
+  return null;
 }
 
 // ---------- as telas ----------
-const route = (): string | null => /^#p\/([\w-]+)$/.exec(location.hash)?.[1] ?? null;
+/** #p/<projeto>: o vídeo e as marcações; #c/<projeto>: a capa. */
+const route = (): { id: string; cover: boolean } | null => {
+  const m = /^#([pc])\/([\w-]+)$/.exec(location.hash);
+  return m && { id: m[2], cover: m[1] === 'c' };
+};
 /** O pedido que está na vez deste projeto: o do notebook, ou o que ainda está na caixa. */
 function jobOf(p: PhoneProject): PhoneJob | null {
   if (p.job) return p.job;
-  const w = view?.inbox.find((x) => x.project === p.id);
+  const w = view?.inbox.find((x) => x.project === p.id && x.kind !== 'talk' && !PHONE_SIDE.includes(x.kind));
   return w ? { id: w.id, project: p.id, kind: w.kind, at: w.at, step: 'waiting', marks: 0 } : null;
+}
+/** As capas e o vídeo em alta qualidade que ainda estão sendo feitos. */
+function sideOf(p: PhoneProject): PhoneJob[] {
+  const on = p.side ?? [];
+  const sent = (view?.inbox ?? []).filter((x) => x.project === p.id && PHONE_SIDE.includes(x.kind) && !on.some((j) => j.id === x.id));
+  return [...on, ...sent.map((x): PhoneJob => ({ id: x.id, project: p.id, kind: x.kind, at: x.at, step: 'waiting', marks: 0 }))];
+}
+function sideText(j: PhoneJob): string {
+  const pct = j.percent ? ` · ${j.percent}%` : '';
+  if (j.step === 'waiting') return pcOn() ? 'Na fila do notebook' : 'O notebook está desligado e faz quando voltar';
+  if (j.step === 'sending') return `Mandando para cá${pct}`;
+  if (j.step === 'editing') return 'A IA está escolhendo as capas';
+  return j.kind === 'final' ? `Gerando em alta qualidade${pct}` : j.kind === 'covers' ? `Procurando os melhores quadros${pct}` : 'Fazendo a capa';
+}
+/** Deu errado, ou veio com um recado: aparece até a pessoa fechar. */
+function sideNote(p: PhoneProject, kinds: PhoneRequest['kind'][]): Node | null {
+  const j = p.sideLast;
+  if (!j || !kinds.includes(j.kind) || read(`visto-lado:${p.id}`, '') === j.id) return null;
+  const close = () => {
+    write(`visto-lado:${p.id}`, j.id);
+    draw();
+  };
+  return h('div', { class: 'note row', 'data-testid': 'phone-side-note' }, h('span', { class: j.step === 'failed' ? 'bad' : '' }, j.note ?? 'Não deu certo.'), h('button', { class: 'btn small', type: 'button', onclick: close }, 'Entendi'));
 }
 
 function jobText(j: PhoneJob): string {
-  if (j.step === 'waiting') return !pcOn() ? 'Enviado. O notebook está desligado e faz quando voltar' : view?.alone ? 'Na fila do notebook' : 'Esperando: ligue “Editar sozinho” no Diretor';
+  if (j.step === 'waiting') return !pcOn() ? 'Enviado. O notebook está desligado e faz quando voltar' : view?.alone || j.kind === 'video' ? 'Na fila do notebook' : 'Esperando: ligue “Editar sozinho” no Diretor';
   if (j.step === 'limit') return 'O uso do Claude acabou. O notebook tenta de novo sozinho';
   if (j.step === 'opening') return 'Abrindo o projeto';
   if (j.step === 'editing') return 'A IA está editando';
@@ -183,13 +213,13 @@ function listScreen(): void {
 const seen = (j: PhoneJob): boolean => read(`visto:${j.project}`, '') === j.id;
 
 /** A tela de um projeto aberta agora: o vídeo fica, só os pedaços de baixo são refeitos. */
-let open: { id: string; src: string; video: HTMLVideoElement | null; bar: HTMLElement | null; below: HTMLElement; side: HTMLElement; title: HTMLElement } | null = null;
+let open: { id: string; cover: boolean; src: string; video: HTMLVideoElement | null; bar: HTMLElement | null; below: HTMLElement; side: HTMLElement; title: HTMLElement } | null = null;
 
 const needVideo = (p: PhoneProject): boolean => !p.versions.find((v) => v.n === p.version)?.video;
 
 function projectScreen(p: PhoneProject): void {
   const src = p.version && !needVideo(p) ? `/api/video/${p.id}/${p.version}.mp4` : '';
-  if (!open || open.id !== p.id || open.src !== src || !root.contains(open.below)) {
+  if (!open || open.cover || open.id !== p.id || open.src !== src || !root.contains(open.below)) {
     const title = h('h1', {}, p.name);
     const side = h('button', { class: 'vers', type: 'button', onclick: () => versionsSheet(p.id) });
     const below = h('section', { class: 'below' });
@@ -201,7 +231,7 @@ function projectScreen(p: PhoneProject): void {
     } else {
       stage = h('div', { class: 'stage novideo' }, p.thumb ? h('img', { src: `/api/thumb/${p.id}.jpg?v=${p.thumb}`, alt: '' }) : null);
     }
-    open = { id: p.id, src, video, bar, below, side, title };
+    open = { id: p.id, cover: false, src, video, bar, below, side, title };
     root.replaceChildren(h('header', {}, h('button', { class: 'back', type: 'button', 'aria-label': 'Voltar', onclick: () => (location.hash = '') }, '‹'), title, side), stage, ...(bar ? [bar] : []), below);
   }
   open.title.textContent = p.name;
@@ -209,6 +239,9 @@ function projectScreen(p: PhoneProject): void {
   open.side.hidden = !p.version;
   drawBelow(p);
 }
+
+/** Onde o vídeo estava, para a outra tela do mesmo projeto. */
+let place: { id: string; src: string; at: number } | null = null;
 
 function player(src: string, p: PhoneProject): { video: HTMLVideoElement; bar: HTMLElement; stage: HTMLElement } {
   const video = h('video', { src, playsInline: true, preload: 'metadata', poster: p.thumb ? `/api/thumb/${p.id}.jpg?v=${p.thumb}` : '', 'data-testid': 'phone-video' });
@@ -220,17 +253,21 @@ function player(src: string, p: PhoneProject): { video: HTMLVideoElement; bar: H
   const knob = h('i', { class: 'knob' });
   const pins = h('div', { class: 'pins' });
   const clock = h('span', { class: 'clock' });
+  // Da tela do vídeo para a da capa (e de volta), continua no mesmo ponto.
+  const at0 = place?.id === p.id && place.src === src ? place.at : 0;
+  if (at0) video.addEventListener('loadedmetadata', () => (video.currentTime = at0), { once: true });
   const track = h('div', { class: 'track', role: 'slider', 'aria-label': 'Posição no vídeo' }, h('i', { class: 'line' }), fill, knob, pins);
   const bar = h('div', { class: 'bar' }, track, clock);
   const length = () => (Number.isFinite(video.duration) && video.duration > 0 ? video.duration : p.duration || 1);
   const tick = () => {
     const at = video.currentTime;
+    if (video.readyState) place = { id: p.id, src, at };
     const x = `${Math.min(100, (at / length()) * 100)}%`;
     fill.style.width = x;
     knob.style.left = x;
     clock.textContent = `${phoneClock(at)} / ${phoneClock(length())}`;
     const mark = document.querySelector<HTMLElement>('[data-mark-here]');
-    if (mark) mark.textContent = `Marcar aqui · ${phoneClock(at)}`;
+    if (mark) mark.textContent = `${mark.dataset.markHere} · ${phoneClock(at)}`;
   };
   const state = () => stage.classList.toggle('playing', !video.paused);
   for (const e of ['timeupdate', 'seeking', 'loadedmetadata', 'durationchange']) video.addEventListener(e, tick);
@@ -278,7 +315,7 @@ function goTo(at: number): void {
 function drawBelow(p: PhoneProject): void {
   if (!open) return;
   const j = jobOf(p);
-  const d = draftOf(p);
+  const d = draftNow(p);
   const el = open.below;
   const last = p.last;
   const result = !j && last && !seen(last) ? last : null;
@@ -286,35 +323,209 @@ function drawBelow(p: PhoneProject): void {
   const marking = !j && !result && !!open.video;
   drawPins(p, marking ? d.marks : []);
   if (j) return el.replaceChildren(workPanel(j), ...(size(d) ? [h('p', { class: 'hint' }, 'O que você escreveu continua guardado no celular.')] : []));
-  if (result) return el.replaceChildren(...resultPanel(p, result));
+  if (result) {
+    const [box, foot] = resultPanel(p, result);
+    return el.replaceChildren(...[box, outRow(p), sideNote(p, ['final']), foot].filter((c): c is Node => !!c));
+  }
   const out: Child[] = [];
   if (!open.video)
     out.push(h('div', { class: 'note' }, h('b', {}, 'Este projeto ainda não tem vídeo no celular'), h('span', {}, 'O notebook gera um leve, de como ele está agora.')), h('button', { class: 'btn pri', type: 'button', 'data-testid': 'phone-make-video', onclick: () => void send({ project: p.id, kind: 'video' }) }, 'Gerar o vídeo'));
   else {
     if (p.changed)
       out.push(h('div', { class: 'note row' }, h('span', {}, 'O projeto mudou no notebook depois deste vídeo.'), h('button', { class: 'btn small', type: 'button', onclick: () => void send({ project: p.id, kind: 'video' }) }, 'Atualizar')));
-    const here = h('button', { class: 'btn pri', type: 'button', 'data-mark-here': '', 'data-testid': 'phone-mark', onclick: () => markSheet(p.id, null) }, `Marcar aqui · ${phoneClock(open.video.currentTime)}`);
-    out.push(here);
+    const here = h('button', { class: 'btn pri', type: 'button', 'data-mark-here': 'Marcar aqui', 'data-testid': 'phone-mark', onclick: () => markSheet(p.id, null) }, `Marcar aqui · ${phoneClock(open.video.currentTime)}`);
+    out.push(here, outRow(p), sideNote(p, ['final']));
   }
   if (open.video && p.trail) out.push(h('p', { class: 'hint' }, 'O rastro ao andar só aparece no vídeo final.'));
   if (d.marks.length && d.version && p.version && d.version !== p.version) out.push(h('p', { class: 'hint' }, `Estas marcações foram feitas na versão ${d.version}.`));
   for (const m of d.marks)
-    out.push(h('button', { class: 'mark', type: 'button', 'data-testid': 'phone-mark-row', onclick: () => markSheet(p.id, m) }, badge(m.n), h('span', {}, m.text, h('small', {}, phoneClock(m.at)))));
+    out.push(h('button', { class: 'mark', type: 'button', 'data-testid': 'phone-mark-row', onclick: () => markSheet(p.id, m) }, badge(m.n), h('span', {}, m.text || h('em', {}, 'Sem texto: explique por áudio'), h('small', {}, phoneClock(m.at)))));
   if (d.general || d.style) out.push(h('button', { class: 'mark', type: 'button', onclick: () => generalSheet(p.id) }, h('span', { class: 'n all' }, '★'), h('span', {}, d.general || 'Só o estilo', h('small', {}, d.style ? `No vídeo todo · estilo ${d.style}` : 'No vídeo todo'))));
   const n = size(d);
+  if (d.talked) {
+    out.push(
+      h('p', { class: 'hint', 'data-testid': 'phone-talked' }, 'O Claude já recebeu as marcações. Cole no chat dele e explique cada número por áudio.'),
+      h('div', { class: 'foot' }, h('button', { class: 'btn', type: 'button', 'data-testid': 'phone-clear', onclick: () => (write(`pedido:${p.id}`, null), draw()) }, 'Limpar'), h('button', { class: 'btn pri', type: 'button', onclick: () => void copy(talkText(p, d)).then(copied) }, 'Copiar de novo')),
+    );
+    return el.replaceChildren(...out.filter((c): c is Node => !!c));
+  }
+  const general = h('button', { class: 'btn', type: 'button', 'data-testid': 'phone-general', onclick: () => generalSheet(p.id) }, 'Pedido geral');
+  if (d.marks.length) out.push(general, h('p', { class: 'hint' }, 'Enviar: o Diretor faz pelo que está escrito. Falar com o Claude: você explica por áudio no chat dele.'));
   out.push(
     h(
       'div',
       { class: 'foot' },
-      h('button', { class: 'btn', type: 'button', 'data-testid': 'phone-general', onclick: () => generalSheet(p.id) }, 'Pedido geral'),
-      n > 0 && h('button', { class: 'btn pri', type: 'button', 'data-testid': 'phone-send', onclick: (e: Event) => void submit(p, e.currentTarget as HTMLButtonElement) }, n === 1 ? 'Enviar pedido' : `Enviar ${n} pedidos`),
+      !d.marks.length && general,
+      n > 0 && h('button', { class: `btn${d.marks.length ? '' : ' pri'}`, type: 'button', 'data-testid': 'phone-send', onclick: (e: Event) => void submit(p, e.currentTarget as HTMLButtonElement) }, d.marks.length ? 'Enviar' : 'Enviar pedido'),
+      d.marks.length > 0 && h('button', { class: 'btn pri wide', type: 'button', 'data-testid': 'phone-talk', onclick: (e: Event) => void talk(p, e.currentTarget as HTMLButtonElement) }, 'Falar com o Claude'),
     ),
   );
   el.replaceChildren(...out.filter((c): c is Node => !!c));
 }
 
+/** O rascunho de agora: as marcações que o Claude já atendeu saem sozinhas. */
+function draftNow(p: PhoneProject): Draft {
+  const d = draftOf(p);
+  if (!d.talked || !fresh || p.talk?.id === d.talked || view?.inbox.some((x) => x.id === d.talked)) return d;
+  write(`pedido:${p.id}`, null);
+  return draftOf(p);
+}
+
+/** Copia já no toque: depois de esperar a internet, o navegador não deixa mais. */
+async function copy(text: string): Promise<boolean> {
+  try {
+    await navigator.clipboard.writeText(text);
+    return true;
+  } catch {
+    const t = h('textarea', { value: text });
+    document.body.append(t);
+    t.select();
+    const ok = document.execCommand('copy');
+    t.remove();
+    return ok;
+  }
+}
+const copied = (ok: boolean) => toast(ok ? 'Copiado. Cole no chat do Claude e mande o áudio.' : 'Não deu para copiar. No chat, peça ao Claude para ler as marcações do celular.');
+const talkText = (p: PhoneProject, d: Draft): string =>
+  [`Diretor · projeto "${p.name}"${d.version ? `, versão ${d.version}` : ''}. Marquei no celular:`, ...d.marks.map((m) => `${m.n}. em ${phoneClock(m.at)}${m.text ? `: ${m.text}` : ''}`), ...(d.general ? [`No vídeo todo: ${d.general}`] : []), 'Leia as marcações no Diretor (get_phone_marks). Explico por áudio.'].join('\n');
+
+async function talk(p: PhoneProject, b: HTMLButtonElement): Promise<void> {
+  const d = draftOf(p);
+  const ok = await copy(talkText(p, d));
+  b.disabled = true;
+  b.textContent = 'Enviando…';
+  const id = await send({ project: p.id, kind: 'talk', ...(d.version ? { version: d.version } : {}), marks: d.marks, general: d.general });
+  if (id) {
+    saveDraft(p, { ...d, talked: id });
+    copied(ok);
+  }
+  draw();
+}
+
+const mb = (bytes: number): string => (bytes >= 1e9 ? `${(bytes / 1e9).toFixed(1).replace('.', ',')} GB` : `${Math.max(1, Math.round(bytes / 1e6))} MB`);
+const download = (path: string, name: string): string => `${path}?baixar=${encodeURIComponent(name)}`;
+
+/** Capa e vídeo em alta qualidade, para postar. */
+function outRow(p: PhoneProject): Node | null {
+  if (!p.version || !open?.video) return null;
+  const j = sideOf(p).find((x) => x.kind === 'final');
+  const ready = p.final?.version === p.version ? p.final : null;
+  return h(
+    'div',
+    { class: 'foot-row' },
+    h('a', { class: 'btn', href: `#c/${p.id}`, 'data-testid': 'phone-cover' }, 'Capa'),
+    j
+      ? h('button', { class: 'btn wide', type: 'button', disabled: true, 'data-testid': 'phone-final-work' }, sideText(j))
+      : ready
+        ? h('a', { class: 'btn wide ok', href: download(`/api/final/${p.id}/${ready.id}.mp4`, `${p.name}.mp4`), download: `${p.name}.mp4`, 'data-testid': 'phone-final-get' }, `Baixar vídeo · ${mb(ready.bytes)}`)
+        : h('button', { class: 'btn wide', type: 'button', 'data-testid': 'phone-final', onclick: () => void askFinal(p) }, 'Baixar vídeo'),
+  );
+}
+
+async function askFinal(p: PhoneProject): Promise<void> {
+  if (await send({ project: p.id, kind: 'final', version: p.version! })) toast('O notebook vai gerar o vídeo em alta qualidade. Quando ficar pronto, o botão mostra o tamanho: toque para baixar.');
+  draw();
+}
+
+// ---------- a capa ----------
+/** A capa que a pessoa acabou de pedir: abre sozinha quando chega. */
+let awaited = '';
+let withCaptions = false;
+
+function coverScreen(p: PhoneProject): void {
+  const src = p.version && !needVideo(p) ? `/api/video/${p.id}/${p.version}.mp4` : '';
+  if (!src) return void (location.hash = `#p/${p.id}`);
+  if (!open || !open.cover || open.id !== p.id || open.src !== src || !root.contains(open.below)) {
+    const title = h('h1', {}, 'Capa');
+    const below = h('section', { class: 'below' });
+    const { video, bar, stage } = player(src, p);
+    const nudge = (by: number) => {
+      video.pause();
+      video.currentTime = Math.max(0, video.currentTime + by);
+    };
+    const row = h(
+      'div',
+      { class: 'foot-row pick' },
+      h('button', { class: 'btn step', type: 'button', 'aria-label': 'Um quadro antes', onclick: () => nudge(-1 / 30) }, '‹'),
+      h('button', { class: 'btn pri wide', type: 'button', 'data-mark-here': 'Capa daqui', 'data-testid': 'phone-cover-here', onclick: () => void askCover(p.id) }, `Capa daqui · ${phoneClock(video.currentTime)}`),
+      h('button', { class: 'btn step', type: 'button', 'aria-label': 'Um quadro depois', onclick: () => nudge(1 / 30) }, '›'),
+    );
+    open = { id: p.id, cover: true, src, video, bar, below, side: h('span'), title };
+    root.replaceChildren(h('header', {}, h('button', { class: 'back', type: 'button', 'aria-label': 'Voltar', onclick: () => (location.hash = `#p/${p.id}`) }, '‹'), title), stage, bar, h('section', { class: 'below picker' }, row), below);
+  }
+  const jobs = sideOf(p).filter((j) => j.kind !== 'final');
+  const covers = p.covers ?? [];
+  // Só refaz quando algo muda: as imagens não piscam a cada consulta.
+  const now = JSON.stringify([jobs, covers, p.sideLast?.id, read(`visto-lado:${p.id}`, ''), p.captions, pcOn()]);
+  if (open.below.dataset.now === now) return;
+  open.below.dataset.now = now;
+  const keep = h('input', { type: 'checkbox', checked: withCaptions, onchange: () => (withCaptions = keep.checked), 'data-testid': 'phone-cover-captions' });
+  open.below.replaceChildren(
+    ...[
+      p.captions && h('label', { class: 'check' }, keep, 'Deixar a legenda na capa'),
+      phoneTall(p) && h('button', { class: 'btn', type: 'button', disabled: jobs.some((j) => j.kind === 'covers'), 'data-testid': 'phone-cover-ideas', onclick: () => ideasSheet(p.id) }, 'Pedir sugestões à IA'),
+      ...jobs.map((j) => h('p', { class: 'working', 'data-testid': 'phone-cover-work' }, sideText(j))),
+      sideNote(p, ['cover', 'covers']),
+      covers.length > 0
+        ? h(
+            'div',
+            { class: 'covers' },
+            ...covers.map((c) => {
+              const b = h('button', { type: 'button', 'data-testid': 'phone-cover-tile', 'aria-label': `Capa de ${phoneClock(c.time)}`, onclick: () => coverSheet(p, c) }, h('img', { src: `/api/cover/${p.id}/${c.id}-p.jpg`, alt: '', loading: 'lazy' }));
+              b.style.aspectRatio = `${c.width} / ${c.height}`;
+              return b;
+            }),
+          )
+        : !jobs.length && h('p', { class: 'hint' }, 'Arraste até a imagem de que gostou. A capa sai do vídeo original, em alta qualidade.'),
+    ].filter((c): c is HTMLElement => !!c),
+  );
+  const got = covers.find((c) => c.id === awaited);
+  if (got) {
+    awaited = '';
+    coverSheet(p, got);
+  }
+}
+
+async function askCover(id: string): Promise<void> {
+  const p = find(id);
+  if (!p?.version || !open?.video) return;
+  open.video.pause();
+  awaited = (await send({ project: id, kind: 'cover', version: p.version, time: open.video.currentTime, ...(p.captions && withCaptions ? { captions: true } : {}) })) ?? '';
+  draw();
+}
+
+function ideasSheet(id: string): void {
+  const p = find(id);
+  if (!p?.version) return;
+  const field = h('textarea', { rows: 3, maxLength: PHONE_MAX_TEXT, placeholder: 'Como você quer a capa? Pode deixar vazio.', 'data-testid': 'phone-cover-wish' });
+  const go = async () => {
+    closeSheet();
+    await send({ project: id, kind: 'covers', version: p.version!, general: field.value.trim() });
+    draw();
+  };
+  openSheet(
+    h('b', {}, 'Sugestões da IA'),
+    h('small', {}, 'A IA olha o vídeo, escolhe os melhores quadros e escreve a frase da capa.'),
+    field,
+    h('div', { class: 'foot' }, h('button', { class: 'btn', type: 'button', onclick: closeSheet }, 'Cancelar'), h('button', { class: 'btn pri', type: 'button', 'data-testid': 'phone-cover-ask', onclick: () => void go() }, 'Pedir')),
+  );
+}
+
+function coverSheet(p: PhoneProject, c: PhoneCover): void {
+  const name = `${p.name} - capa ${phoneClock(c.time).replace(/:/g, '.')}.jpg`;
+  const path = `/api/cover/${p.id}/${c.id}.jpg`;
+  openSheet(
+    h('img', { class: 'big-cover', src: path, alt: c.text ?? '', 'data-testid': 'phone-cover-big' }),
+    c.why && h('span', {}, c.why),
+    h('small', {}, `${phoneClock(c.time)} do vídeo · ${c.width}×${c.height}`),
+    h('div', { class: 'foot' }, h('button', { class: 'btn', type: 'button', onclick: closeSheet }, 'Fechar'), h('a', { class: 'btn pri', href: download(path, name), download: name, 'data-testid': 'phone-cover-get' }, 'Baixar capa')),
+  );
+}
+
 async function submit(p: PhoneProject, b: HTMLButtonElement): Promise<void> {
   const d = draftOf(p);
+  const empty = d.marks.find((m) => !m.text);
+  if (empty) return toast(`A marcação ${empty.n} está sem texto. Escreva o pedido ou explique por áudio no Claude.`);
   b.disabled = true;
   b.textContent = 'Enviando…';
   const ok = await send({ project: p.id, kind: 'edit', ...(d.version ? { version: d.version } : {}), marks: d.marks, general: d.general, style: d.style });
@@ -389,21 +600,21 @@ function markSheet(id: string, edit: PhoneMark | null): void {
   const d = draftOf(p);
   if (!edit && d.marks.length >= PHONE_MAX_MARKS) return toast(`São até ${PHONE_MAX_MARKS} marcações por pedido.`);
   const at = edit?.at ?? open.video.currentTime;
-  const field = h('textarea', { rows: 4, maxLength: PHONE_MAX_TEXT, placeholder: 'O que mudar aqui? Para falar, use o microfone do teclado.', 'data-testid': 'phone-mark-text' });
+  const field = h('textarea', { rows: 4, maxLength: PHONE_MAX_TEXT, placeholder: 'O que mudar aqui? Pode deixar vazio e explicar por áudio no Claude.', 'data-testid': 'phone-mark-text' });
   field.value = edit?.text ?? '';
   const save = (text: string | null) => {
     const marks = d.marks.filter((m) => m !== d.marks.find((x) => edit && x.n === edit.n));
-    if (text) marks.push({ n: 0, at, text });
+    if (text !== null) marks.push({ n: 0, at, text });
     // Os números seguem a ordem do vídeo.
     marks.sort((a, b) => a.at - b.at).forEach((m, i) => (m.n = i + 1));
-    saveDraft(p, { ...d, version: d.marks.length ? d.version : p.version, marks });
+    saveDraft(p, { ...d, version: d.marks.length ? d.version : p.version, marks, talked: undefined });
     closeSheet();
     draw();
   };
   openSheet(
     h('b', {}, `${edit ? `Marcação ${edit.n}` : 'Marcar'} em ${phoneClock(at)}`),
     field,
-    h('div', { class: 'foot' }, edit ? h('button', { class: 'btn', type: 'button', onclick: () => save(null) }, 'Apagar') : h('button', { class: 'btn', type: 'button', onclick: closeSheet }, 'Cancelar'), h('button', { class: 'btn pri', type: 'button', 'data-testid': 'phone-mark-save', onclick: () => (field.value.trim() ? save(field.value.trim()) : toast('Escreva o que mudar.')) }, 'Salvar')),
+    h('div', { class: 'foot' }, edit ? h('button', { class: 'btn', type: 'button', onclick: () => save(null) }, 'Apagar') : h('button', { class: 'btn', type: 'button', 'data-testid': 'phone-mark-only', onclick: () => save('') }, 'Só marcar'), h('button', { class: 'btn pri', type: 'button', 'data-testid': 'phone-mark-save', onclick: () => save(field.value.trim()) }, 'Salvar')),
   );
   field.focus();
 }
@@ -428,7 +639,7 @@ function generalSheet(id: string): void {
     field,
     chips.length > 0 && h('small', {}, 'Estilo (se quiser)'),
     chips.length > 0 && h('div', { class: 'chips' }, ...chips),
-    h('div', { class: 'foot' }, h('button', { class: 'btn', type: 'button', onclick: closeSheet }, 'Cancelar'), h('button', { class: 'btn pri', type: 'button', 'data-testid': 'phone-general-save', onclick: () => (saveDraft(p, { ...d, general: field.value.trim(), style }), closeSheet(), draw()) }, 'Salvar')),
+    h('div', { class: 'foot' }, h('button', { class: 'btn', type: 'button', onclick: closeSheet }, 'Cancelar'), h('button', { class: 'btn pri', type: 'button', 'data-testid': 'phone-general-save', onclick: () => (saveDraft(p, { ...d, general: field.value.trim(), style, talked: undefined }), closeSheet(), draw()) }, 'Salvar')),
   );
   field.focus();
 }
@@ -458,11 +669,11 @@ function draw(): void {
     closeSheet();
     return loginScreen();
   }
-  const id = route();
-  const p = id ? find(id) : undefined;
-  if (p) return projectScreen(p);
+  const r = route();
+  const p = r ? find(r.id) : undefined;
+  if (p) return r!.cover ? coverScreen(p) : projectScreen(p);
   open = null;
-  if (id && fresh) location.hash = '';
+  if (r && fresh) location.hash = '';
   listScreen();
 }
 

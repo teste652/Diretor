@@ -34,6 +34,39 @@ describe('a caixa do celular', () => {
     expect((await call('/')).status).toBe(200);
   });
 
+  it('capa e vídeo final: só com o cookie, com o nome do projeto no download, e o arquivo grande vai em partes', async () => {
+    const cookie = await pairUp();
+    await pc('/pc/cover/proj-1/capa-1.jpg', 'PUT', 'jpg');
+    expect((await call('/api/cover/proj-1/capa-1.jpg')).status).toBe(401);
+    const r = await call('/api/cover/proj-1/capa-1.jpg?baixar=V%C3%ADdeo%20(1)%20-%20capa.jpg', { headers: { cookie } });
+    expect(await r.text()).toBe('jpg');
+    expect(r.headers.get('content-disposition')).toBe("attachment; filename=\"capa-1.jpg\"; filename*=UTF-8''V%C3%ADdeo%20%281%29%20-%20capa.jpg");
+    const at = '/pc/final/proj-1/fim-1.mp4';
+    const { id } = (await (await pc(at, 'POST')).json()) as { id: string };
+    const parts = [];
+    for (const [i, size] of [5 << 20, 5 << 20, 7].entries()) parts.push(await (await pc(`${at}?envio=${id}&parte=${i + 1}`, 'PUT', new Uint8Array(size).fill(i + 1))).json());
+    expect((await call('/api/final/proj-1/fim-1.mp4', { headers: { cookie } })).status).toBe(404);
+    expect((await pc(`${at}?envio=${id}`, 'POST', JSON.stringify({ parts }))).status).toBe(200);
+    const end = await call('/api/final/proj-1/fim-1.mp4?baixar=a.mp4', { headers: { cookie, range: `bytes=${(10 << 20) - 1}-` } });
+    expect([end.status, end.headers.get('content-range'), !!end.headers.get('etag')]).toEqual([206, `bytes ${(10 << 20) - 1}-${(10 << 20) + 6}/${(10 << 20) + 7}`, true]);
+    expect([...new Uint8Array(await end.arrayBuffer())]).toEqual([2, 3, 3, 3, 3, 3, 3, 3]);
+    await pc('/pc/project/proj-1', 'DELETE');
+    expect([...bucket.files.keys()].filter((k) => k.includes('proj-1'))).toEqual([]);
+  });
+
+  it('os pedidos novos: capa num instante, sugestões, vídeo final e marcações para falar', () => {
+    const ask = (o: object) => cleanPhoneRequest({ id: 'pedido-9', project: 'proj-1', ...o }, T);
+    expect(ask({ kind: 'cover', time: 4.20049, version: 2, captions: true })).toMatchObject({ kind: 'cover', time: 4.2, version: 2, captions: true });
+    expect(ask({ kind: 'cover', time: 'x' })).toBeNull();
+    expect(ask({ kind: 'covers', general: ' só o rosto ' })).toMatchObject({ kind: 'covers', general: 'só o rosto' });
+    expect(ask({ kind: 'final', version: 3 })).toMatchObject({ kind: 'final', version: 3 });
+    // Para falar, a marcação pode vir sem texto; para a IA do Diretor, não.
+    const marks = [{ n: 1, at: 1, text: '' }, { n: 2, at: 2, text: 'zoom' }];
+    expect(ask({ kind: 'talk', marks })?.marks).toEqual(marks);
+    expect(ask({ kind: 'edit', marks })?.marks).toEqual([{ n: 1, at: 2, text: 'zoom' }]);
+    expect(ask({ kind: 'talk' })).toBeNull();
+  });
+
   it('o QR code vale uma vez e por pouco tempo', async () => {
     await pc('/pc/pair', 'POST', JSON.stringify({ hash: await sha256(CODE), minutes: 10 }));
     expect((await call('/api/pair', jsonPost({ code: '99'.repeat(16) }))).status).toBe(403);
