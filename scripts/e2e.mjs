@@ -15992,11 +15992,55 @@ await app.close();
   };
   const simples = join(pasta, 'capa simples.png');
   await salvar(simples);
-  const semEscolha = await T('cover-pick-save').isDisabled();
-  await T('cover-tile-quadro1').click();
+  const jaEscolhida = (await T('cover-tile-quadro1').getAttribute('aria-checked')) === 'true' && (await T('cover-moment').locator('img').count()) === 1;
   await T('cover-pick-save').click();
   const m1 = await gravou(simples);
-  check('Capa: escolher um momento e Baixar grava um PNG de 1080×1920, sem mexer no projeto', semEscolha && m1 === 'png 1080x1920' && !(await capa()).layers, m1);
+  check('Capa: a primeira sugestão já vem escolhida, e Baixar grava um PNG de 1080×1920, sem mexer no projeto', jaEscolhida && m1 === 'png 1080x1920' && !(await capa()).layers, m1);
+
+  // O momento que a pessoa quiser: arrastar a tira muda a imagem grande, e Baixar grava aquele quadro, do vídeo original.
+  const miudo = (f, seg) => execFileSync(FFMPEG, ['-loglevel', 'error', ...(seg === undefined ? [] : ['-ss', String(seg)]), '-i', f, '-frames:v', '1', '-vf', 'scale=36:64:flags=area', '-f', 'rawvideo', '-pix_fmt', 'rgb24', '-'], { maxBuffer: 1 << 24 });
+  const longe = (a, b) => a.reduce((n, v, i) => n + Math.abs(v - b[i]), 0) / a.length;
+  const barra = await T('cover-strip').boundingBox();
+  const meio = barra.y + barra.height / 2;
+  await pageQ.mouse.move(barra.x + barra.width / 2, meio);
+  await pageQ.mouse.down();
+  await pageQ.mouse.move(barra.x + barra.width * 0.6, meio, { steps: 4 });
+  await pageQ.mouse.up();
+  const arrastado = Number(await T('cover-moment').getAttribute('data-at'));
+  await T('cover-next').click();
+  const umDepois = Number(await T('cover-moment').getAttribute('data-at'));
+  await pageQ.evaluate(() => window.__diretor.previewSettled());
+  await pageQ.waitForTimeout(400);
+  await foto('7-arrastar');
+  const naTela = join(pasta, 'na tela.png');
+  writeFileSync(naTela, Buffer.from((await T('cover-moment').locator('canvas').evaluate((c) => c.toDataURL('image/png'))).split(',')[1], 'base64'));
+  const minha = join(pasta, 'capa do momento.png');
+  await salvar(minha);
+  await T('cover-pick-save').click();
+  const m3 = await gravou(minha);
+  // Qual quadro do arquivo original se parece mais com a imagem salva: tem de ser o escolhido (ou o vizinho).
+  const perto = m3 === 'sem arquivo' ? [] : [-10, -5, -2, -1, 0, 1, 2, 5, 10].map((n) => [longe(miudo(minha), miudo(cenas[1], umDepois - 2 + n / 30 - 0.01)), n]).sort((x, y) => x[0] - y[0]);
+  const daTela = m3 === 'sem arquivo' ? 99 : longe(miudo(naTela), miudo(minha));
+  check(
+    'Capa: arrastar a tira do vídeo muda a imagem grande, ‹ › anda um quadro, e Baixar grava aquele momento em 1080×1920',
+    arrastado > 3 && arrastado < 4 && Math.abs(umDepois - arrastado - 1 / 30) < 1e-3 && m3 === 'png 1080x1920' && (await pageQ.locator('.cv-tile.on').count()) === 0 && daTela < 8 && (!!reais || Math.abs(perto[0][1]) <= 1),
+    JSON.stringify({ arrastado, umDepois, m3, daTela, perto: perto.slice(0, 3) }),
+  );
+  // A legenda daquele momento entra só se a pessoa quiser.
+  await T('cover-strip').fill('0.5');
+  await T('cover-captions').click();
+  await pageQ.evaluate(() => window.__diretor.previewSettled());
+  const ligada = await T('cover-captions').getAttribute('aria-pressed');
+  const comLegenda = join(pasta, 'capa com legenda.png');
+  await salvar(comLegenda);
+  await T('cover-pick-save').click();
+  const m4 = await gravou(comLegenda);
+  await T('cover-captions').click();
+  const semLegenda = join(pasta, 'capa sem legenda.png');
+  await salvar(semLegenda);
+  await T('cover-pick-save').click();
+  await gravou(semLegenda);
+  check('Capa: a legenda fica de fora do momento escolhido, e entra com um clique', ligada === 'true' && m4 === 'png 1080x1920' && longe(miudo(comLegenda), miudo(semLegenda)) > 0.05, JSON.stringify({ ligada, m4, dif: longe(miudo(comLegenda), miudo(semLegenda)) }));
 
   // A frase, pela IA: ela vê os quadros sem a legenda, com o id do título que é da cena.
   await T('cover-pick-ask').click();
@@ -16010,7 +16054,7 @@ await app.close();
     pedido.images === 1 && /preco = "R\$ 9\.990"/.test(pedido.text) && !/leg\d =/.test(pedido.text) && /CONHECER/.test(pedido.text) && (await pageQ.locator('[data-testid^=cover-tile-frase]').count()) === 3,
     pedido.text.slice(0, 400),
   );
-  await T('cover-tile-frase1').click();
+  await T('cover-tile-frase1').and(pageQ.locator('.on')).waitFor({ timeout: 5000 });
   await T('cover-pick-use').click();
   await T('cover-canvas').waitFor({ timeout: 20_000 });
   await pageQ.waitForTimeout(800);

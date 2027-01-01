@@ -4,6 +4,8 @@ Este arquivo registra mudanças para quem usa o Diretor e para continuar o traba
 
 ## Ainda não publicado
 
+- **Escolher o momento da capa arrastando:** na parte **Capa** (tela Exportar e tela Título e thumb, em pé), uma tira mostra o vídeo inteiro. Arraste até a imagem de que você gostou, acerte com **‹** e **›** (um quadro por vez) e clique em **Baixar capa**: sai do vídeo original, em 1080×1920, sem precisar exportar o vídeo antes.
+  - A capa escolhida aparece grande ao lado, e é ela que sai. A legenda fica de fora; o botão **Legenda** põe de volta.
 - **Diretor no celular** (tela Projetos › **Celular**): de qualquer lugar, veja os projetos, assista ao vídeo como está e marque o que mudar. A IA edita no computador e o vídeo novo volta para o celular. No celular é um site leve, sem nada para instalar e sem edição.
   - **Pedidos:** **Marcar aqui** põe uma marcação numerada no segundo em que o vídeo está; **Pedido geral** vale para o vídeo todo, com um estilo guardado se quiser. A resposta vem marcação por marcação, com o que não deu para fazer.
   - **Editar sozinho:** ligado, a IA faz os pedidos sem cartão, roteiro nem pergunta, quando ninguém está mexendo no Diretor. Desligado, eles esperam o **Fazer agora**. Com ele ligado, o Claude de fora também abre projetos sem perguntar quando o Diretor está parado há 2 minutos.

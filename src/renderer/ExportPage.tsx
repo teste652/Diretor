@@ -483,7 +483,7 @@ export function ExportPage() {
               {isShort(project.settings) && !audioOnly && (
                 <div className="ex-cover" data-testid="export-cover">
                   <h3 className="ex-h" title="Os momentos mais bonitos do vídeo, sem a legenda. A capa aparece no seu perfil; no feed, o vídeo já abre tocando.">
-                    Capa
+                    Capa <small>não precisa exportar o vídeo antes</small>
                   </h3>
                   <CoverPicks inExport />
                 </div>
