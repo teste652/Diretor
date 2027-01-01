@@ -81,3 +81,12 @@
 /* Batidas, em Propriedades. */
 .beats-tools { display: grid; gap: 5px; min-width: 0; }
 .beats-tools .row { gap: 4px; }
+
+/* Meus sons: a estrela de guardar fica embaixo do + nos sons prontos. */
+.snd-tile .snd-keep { top: auto; bottom: 4px; }
+.snd-row .input.snd-name { height: 28px; }
+.snd-row .snd-kind { flex: none; font-size: 11px; padding: 2px 8px; }
+.snd-row.snd-ask { background: var(--warn-soft, rgba(255, 170, 60, 0.1)); border-radius: 8px; }
+.snd-web:has(> .row) { grid-template-columns: minmax(0, 1fr); }
+.snd-web > .row { gap: 10px; align-items: center; }
+.snd-web > .row .hint { flex: 1; min-width: 0; margin: 0; }

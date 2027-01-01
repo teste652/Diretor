@@ -16104,7 +16104,7 @@ await app.close();
   const appS = await _electron.launch({
     executablePath: installed ?? electronPath,
     args: [...(installed ? [] : ['dist/main/main.cjs']), ...(process.platform === 'linux' ? ['--no-sandbox'] : []), '--disable-gpu', '--enable-unsafe-swiftshader', ...(process.env.DIRETOR_TESTE_FOTOS ? ['--force-device-scale-factor=2'] : [])],
-    env: { ...appEnv, DIRETOR_BRIDGE_FILE: ponteS, DIRETOR_USER_DATA: join(pasta, 'perfil'), DIRETOR_PROJECTS_DIR: join(pasta, 'projetos'), DIRETOR_IA_LOG: logS, DIRETOR_IA_ESTILO_FALHA: join(pasta, 'ja-falhou'), DIRETOR_YTDLP: resolve('scripts', 'ytdlp-simulado.mjs'), DIRETOR_YTDLP_LOG: join(pasta, 'ytdlp.jsonl'), DIRETOR_TESTE_ARQUIVO: meu, DIRETOR_TESTE_CURTO: meu, DIRETOR_TESTE_VIDEO: 'http://127.0.0.1:9/v.mp4', TMPDIR: temp, TEMP: temp, TMP: temp },
+    env: { ...appEnv, DIRETOR_BRIDGE_FILE: ponteS, DIRETOR_USER_DATA: join(pasta, 'perfil'), DIRETOR_PROJECTS_DIR: join(pasta, 'projetos'), DIRETOR_IA_LOG: logS, DIRETOR_IA_ESTILO_FALHA: join(pasta, 'ja-falhou'), DIRETOR_SOUNDS_DIR: join(pasta, 'sons'), DIRETOR_YTDLP: resolve('scripts', 'ytdlp-simulado.mjs'), DIRETOR_YTDLP_LOG: join(pasta, 'ytdlp.jsonl'), DIRETOR_TESTE_ARQUIVO: meu, DIRETOR_TESTE_CURTO: meu, DIRETOR_TESTE_VIDEO: 'http://127.0.0.1:9/v.mp4', TMPDIR: temp, TEMP: temp, TMP: temp },
   });
   const pageS = await appS.firstWindow();
   await appS.evaluate(({ BrowserWindow }) => BrowserWindow.getAllWindows()[0].setContentSize(1536, 820));
@@ -16253,9 +16253,108 @@ await app.close();
     lista.styles.length === 3 && /corte seco/i.test(umTexto.request) && !/espaço vazio/.test(umTexto.request) && um[1]?.mimeType === 'image/jpeg' && falta.state === 'needs_piece' && novo.state === 'ready' && novo.name === 'Pelo Claude' && sobras().length === 0,
     JSON.stringify({ n: lista.styles.length, falta, novo: novo.name ?? novo, sobras: sobras() }),
   );
+
+  // Meu estilo: a pessoa escreve o que gosta, sem vídeo; a IA arruma nas partes, e contar mais não repete o que já está.
+  await T('media-styles').click();
+  await T('styles-new').click();
+  await T('styles-mode-own').click();
+  await T('styles-own-text').fill('gosto de riser antes das viradas, som de câmera nas fotos, o vídeo deslizando para cima e para baixo com um pouco de blur, animações 3D e grid');
+  await foto('12-meu-estilo-novo');
+  const antesMeu = pedidos().length;
+  await T('styles-own-go').click();
+  await pageS.waitForFunction(() => window.__diretor.styles.get().current?.source.kind === 'meu' && !window.__diretor.styles.get().busy, null, { timeout: 60_000 });
+  const meuEstilo = (await st()).current;
+  const pediuMeu = pedidos().slice(antesMeu).find((p) => p.capa);
+  await T('styles-tell-text').fill('também gosto de legenda amarela, e de riser');
+  await T('styles-tell-go').click();
+  await pageS.waitForFunction(() => window.__diretor.styles.get().current?.colors.length === 1 && !window.__diretor.styles.get().telling, null, { timeout: 60_000 });
+  const contou = (await st()).current;
+  const partes = await pageS.locator('[data-testid^=styles-block-]').count();
+  await foto('13-meu-estilo');
+  check(
+    'Meu estilo: o que a pessoa escreveu vira linhas nas partes certas, sem vídeo, e contar mais não repete',
+    meuEstilo.name === 'Meu estilo' && meuEstilo.prints.length === 0 && meuEstilo.blocks.musica.points.length === 2 && meuEstilo.blocks.animacoes.points.length === 2 && meuEstilo.blocks.design.points[0].text === 'Usar grid no fundo' && /gosto de riser/.test(pediuMeu?.text ?? '') && !pediuMeu.images &&
+      contou.blocks.musica.points.length === 2 && contou.blocks.textos.points.length === 1 && contou.colors[0].hex === '#ffd400' && partes === 7,
+    JSON.stringify({ nome: meuEstilo.name, musica: contou.blocks.musica, textos: contou.blocks.textos, cores: contou.colors, partes, pediu: pediuMeu?.text?.slice(0, 80) }),
+  );
+  await T('styles-new').click();
+  await T('styles-mode-own').click();
+  await T('styles-own-name').fill('Vazio');
+  await T('styles-own-blank').click();
+  await pageS.waitForFunction(() => window.__diretor.styles.get().current?.name === 'Vazio');
+  const vazio = await pageS.evaluate(() => ({ partes: document.querySelectorAll('[data-testid^=styles-block-]').length, marcaveis: document.querySelectorAll('[data-testid^=styles-check-]:not(:disabled)').length }));
+  await T('styles-add-musica').click();
+  await pageS.locator('[data-testid=styles-block-musica] textarea, [data-testid=styles-block-musica] input[type=text]').last().fill('Usar whoosh nas passagens');
+  await pageS.keyboard.press('Enter');
+  await pageS.waitForFunction(() => window.__diretor.styles.get().current?.blocks.musica?.points.length === 1);
+  const escreveu = await pageS.evaluate(() => document.querySelector('[data-testid=styles-check-musica]').disabled === false);
+  check('Meu estilo em branco: as sete partes abertas para escrever, e a parte escrita já dá para usar', vazio.partes === 7 && vazio.marcaveis === 0 && escreveu, JSON.stringify({ vazio, escreveu }));
+  await pageS.keyboard.press('Escape');
+  if (await T('styles-dialog').count()) await T('styles-close').click();
+  await T('styles-dialog').waitFor({ state: 'detached', timeout: 5000 });
+  const nChat = doChat().length;
+  await T('ai-input').fill('muda o título usando só os sons do meu estilo');
+  await T('ai-input').press('Enter');
+  const soSons = (await chegou(nChat)).text;
+  check('Meu estilo no chat: "só os sons do meu estilo" manda só essa parte, e lembra a IA dos sons guardados', /Usar riser antes das viradas/.test(soSons) && /search_sounds/.test(soSons) && /gosto dele/.test(soSons) && !/grid no fundo/.test(soSons), soSons.slice(0, 300));
+
+  // Meus sons: guardar um som da Mídia com nome, para todos os projetos; a IA acha pelo nome e traz aquele arquivo.
+  const origem = join(pasta, 'sons de origem');
+  mkdirSync(origem);
+  const riser = join(origem, 'tension_riser-01.wav');
+  const impacto = join(origem, 'Deep Impact.wav');
+  execFileSync(FFMPEG, ['-y', '-loglevel', 'error', '-f', 'lavfi', '-i', 'sine=frequency=330:duration=2', riser]);
+  execFileSync(FFMPEG, ['-y', '-loglevel', 'error', '-f', 'lavfi', '-i', 'sine=frequency=90:duration=1', impacto]);
+  await pageS.evaluate((p) => window.__diretor.importPaths(p, { timeline: 'never' }), [riser, impacto]);
+  await pageS.locator('[data-media-id]', { hasText: 'tension_riser' }).click({ button: 'right' });
+  await T('media-menu-keep-sound').click();
+  const guardados = join(pasta, 'sons', 'Meus sons');
+  await untilMs(() => existsSync(guardados) && readdirSync(guardados).length === 1, 10_000);
+  await T('media-sounds').click();
+  await T('my-sound').waitFor({ timeout: 10_000 });
+  const nomeDoArquivo = await T('my-sound-name').textContent();
+  await T('my-sound-rename').click();
+  await T('my-sound-name-input').fill('Riser');
+  await T('my-sound-name-input').press('Enter');
+  await pageS.waitForFunction(() => /^Riser/.test(document.querySelector('[data-testid=my-sound-name]')?.textContent ?? ''));
+  const tipo = await T('my-sound-kind').textContent();
+  await T('my-sound-add').click();
+  const naFaixa = await untilMs(() => pageS.evaluate(() => window.__diretor.session.project.clips.some((c) => c.kind === 'audio' && c.trackId === 'trk_sounds' && c.name === 'Riser')), 10_000);
+  const impactoId = await pageS.evaluate(() => window.__diretor.session.project.media.find((m) => /Deep Impact/.test(m.name)).id);
+  const videoId = await pageS.evaluate(() => window.__diretor.session.project.media.find((m) => m.width > 0).id);
+  const j = async (name, args) => JSON.parse((await toolS(name, args))[0].text);
+  const meusAntes = await j('search_sounds', { mine: true });
+  const guardou = await j('save_sound', { mediaId: impactoId, name: 'Deep Impact' });
+  const deNovo = await j('save_sound', { mediaId: impactoId, name: 'Outro nome' });
+  const naoSom = await j('save_sound', { mediaId: videoId });
+  const trouxe = await j('add_sound', { soundId: guardou.soundId });
+  const sumiu = await j('add_sound', { soundId: 'meu:meu_naoexiste1' });
+  await pageS.waitForFunction(() => document.querySelectorAll('[data-testid=my-sound]').length === 2);
+  await foto('14-meus-sons');
+  check(
+    'Meus sons: guarda o som da Mídia com o nome do arquivo, troca o nome, e Pôr no vídeo vai para a faixa Sons',
+    /tension riser 01/.test(nomeDoArquivo ?? '') && tipo === 'Efeito' && naFaixa && existsSync(riser),
+    JSON.stringify({ nomeDoArquivo, tipo, naFaixa }),
+  );
+  check(
+    'Meus sons pelo Claude de fora: vê os guardados, guarda outro com nome (uma vez só), recusa vídeo e traz o arquivo guardado pelo nome',
+    meusAntes.mine.length === 1 && meusAntes.mine[0].name === 'Riser' && /^meu:meu_/.test(guardou.soundId) && guardou.name === 'Deep Impact' && deNovo.already === true && deNovo.name === 'Deep Impact' && naoSom.error === 'invalid_param' && trouxe.name === 'Deep Impact' && /"track":"sounds"/.test(trouxe.hint) && sumiu.error === 'import_failed' && readdirSync(guardados).length === 2,
+    JSON.stringify({ meusAntes, guardou, deNovo, naoSom, trouxe, sumiu, arquivos: readdirSync(guardados) }),
+  );
+  await appS.evaluate(({ shell }) => (shell.trashItem = async (f) => void (globalThis.__somLixo = f)));
+  await pageS.locator('[data-testid=my-sound]', { hasText: 'Deep Impact' }).getByTestId('my-sound-remove').click();
+  const pergunta = await T('my-sound-ask').textContent();
+  await T('my-sound-remove-ok').click();
+  await pageS.waitForFunction(() => document.querySelectorAll('[data-testid=my-sound]').length === 1);
+  const somLixo = await appS.evaluate(() => globalThis.__somLixo);
+  const restou = JSON.parse(readFileSync(join(pasta, 'perfil', 'meus-sons.json'), 'utf8'));
+  check('Meus sons: tirar pergunta antes, manda a cópia para a Lixeira e não mexe no arquivo de origem', /Deep Impact/.test(pergunta ?? '') && String(somLixo).startsWith(guardados) && restou.length === 1 && restou[0].name === 'Riser' && existsSync(impacto), JSON.stringify({ pergunta, somLixo, restou }));
+  await pageS.keyboard.press('Escape');
+  await T('sound-fx-gallery').waitFor({ state: 'detached', timeout: 5000 });
   await cliS.close();
 
   // Excluir: a confirmação mostra o nome e as imagens; Cancelar não muda nada.
+  await T('tab-media').click(); // o som posto na linha do tempo ficou escolhido, e o painel foi para as Propriedades
   await T('media-styles').click();
   const item = pageS.locator('[data-testid=styles-item]', { hasText: 'Mistura' });
   await item.getByTestId('styles-more').click();
@@ -16266,12 +16365,13 @@ await app.close();
   const titulo = await T('styles-delete').locator('.ph-confirm-title').textContent();
   await T('styles-delete-cancel').click();
   const ficou = (await st()).entries.length;
+  const todos = 6; // dois de vídeo, a mistura, o do Claude de fora e os dois escritos pela pessoa
   await item.click({ button: 'right' });
   await T('styles-menu-delete').click();
   await appS.evaluate(({ shell }) => (shell.trashItem = async (f) => void (globalThis.__lixeira = f)));
   await T('styles-delete-ok').click();
   const lixo = await untilMs(() => appS.evaluate(() => globalThis.__lixeira), 5000).then(() => appS.evaluate(() => globalThis.__lixeira));
-  check('Estilos: excluir pergunta com o nome e as imagens, Cancelar mantém, e o estilo vai para a Lixeira', /Mistura/.test(titulo ?? '') && ficou === 4 && String(lixo).endsWith(`${misto.id}.json`), JSON.stringify({ titulo, ficou, lixo }));
+  check('Estilos: excluir pergunta com o nome e as imagens, Cancelar mantém, e o estilo vai para a Lixeira', /Mistura/.test(titulo ?? '') && ficou === todos && String(lixo).endsWith(`${misto.id}.json`), JSON.stringify({ titulo, ficou, lixo }));
   await appS.evaluate(({ BrowserWindow }) => BrowserWindow.getAllWindows()[0].setContentSize(960, 700));
   await pageS.waitForTimeout(400);
   await foto('11-estreita');

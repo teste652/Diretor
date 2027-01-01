@@ -3,7 +3,7 @@
 import { type ReactNode, useEffect, useLayoutEffect, useRef, useState, useSyncExternalStore } from 'react';
 import { CLOCK_HINT, clockText } from '../core/download';
 import { fontDef, FONTS, userFontList } from '../core/fonts';
-import { type BlockId, filledBlocks, STYLE_BLOCKS, STYLE_MAX_SECONDS, type StyleEntry, type VideoStyle } from '../core/videoStyle';
+import { type BlockId, filledBlocks, OWN_STYLE_NAME, OWN_TEXT_MAX, STYLE_BLOCKS, STYLE_MAX_SECONDS, type StyleEntry, type VideoStyle } from '../core/videoStyle';
 import { answeredByText } from '../shared/aiModels';
 import { AskModel } from './AskModel';
 import { ContextMenu } from './ContextMenu';
@@ -60,7 +60,7 @@ function Card() {
       <div className="st-card" role="dialog" aria-label="Estilos" tabIndex={-1} ref={card}>
         <div className="st-head">
           <h3>Estilos</h3>
-          <span className="hint">O jeito dos vídeos que inspiram você, para usar nos seus.</span>
+          <span className="hint">O jeito dos vídeos que inspiram você, e o seu, para usar nos seus.</span>
           <button className="btn icon" aria-label="Fechar" onClick={styles.hide} data-testid="styles-close">
             ✕
           </button>
@@ -90,7 +90,7 @@ function Side({ onDelete }: { onDelete: (e: StyleEntry) => void }) {
           <button className={`st-item busy ${s.view === 'novo' ? 'on' : ''}`} onClick={styles.newOne}>
             <i className="st-spin" />
             <span>
-              <strong>Analisando…</strong>
+              <strong>{s.busy.own ? 'Organizando…' : 'Analisando…'}</strong>
               <small>{s.busy.title}</small>
             </span>
           </button>
@@ -100,7 +100,7 @@ function Side({ onDelete }: { onDelete: (e: StyleEntry) => void }) {
           return (
             <div key={e.id} className={`st-item ${s.view === 'estilo' && s.current?.id === e.id ? 'on' : ''}`} onContextMenu={(ev) => (ev.preventDefault(), setMenu({ e, x: ev.clientX, y: ev.clientY }))} data-testid="styles-item" data-style-id={e.id}>
               <button className="st-open" onClick={() => void styles.open(e.id)} title={e.summary}>
-                {e.cover ? <img src={e.cover} alt="" /> : <i className="st-noimg" />}
+                {e.cover ? <img src={e.cover} alt="" /> : <i className={`st-noimg ${e.source.kind === 'meu' ? 'own' : ''}`}>{e.source.kind === 'meu' ? Icon.pencil : null}</i>}
                 <span>
                   <strong>{e.name}</strong>
                   <span className="st-dots">
@@ -213,13 +213,70 @@ function NewStyle() {
   const { writer, cli } = useSyncExternalStore(studio.subscribe, studio.get);
   const media = useSession().project.media.filter((m) => mediaKind(m) === 'video');
   const [link, setLink] = useState('');
+  const [mode, setMode] = useState<'video' | 'meu'>('video');
+  const [mine, setMine] = useState({ name: OWN_STYLE_NAME, text: '' });
   const go = (v: string) => {
     if (v.trim()) void styles.addLink(v).then((made) => made && setLink(''));
   };
+  const own = (text: string) => void styles.addOwn(text, mine.name).then((made) => made && setMine({ name: OWN_STYLE_NAME, text: '' }));
   if (s.busy) return <Progress />;
   if (s.choosing) return <Piece key={s.choosing.title} />;
+  const who = (
+    <>
+      {cli?.claude && cli.codex && (
+        <>
+          <label className="st-label">Quem descreve</label>
+          <select className="input" value={writer} aria-label="Quem descreve o estilo" onChange={(e) => studio.setWriter(e.target.value as 'claude' | 'codex')}>
+            <option value="claude">Claude</option>
+            <option value="codex">Codex</option>
+          </select>
+        </>
+      )}
+      {(cli?.claude || cli?.codex) && <AskModel screen="estilos" disabled={false} />}
+    </>
+  );
+  const tabs = (
+    <div className="seg st-modes" role="radiogroup" aria-label="De onde vem o estilo">
+      <button role="radio" aria-checked={mode === 'video'} className={mode === 'video' ? 'on' : ''} onClick={() => setMode('video')} data-testid="styles-mode-video">
+        De um vídeo
+      </button>
+      <button role="radio" aria-checked={mode === 'meu'} className={mode === 'meu' ? 'on' : ''} onClick={() => setMode('meu')} data-testid="styles-mode-own">
+        Do meu jeito
+      </button>
+    </div>
+  );
+  if (mode === 'meu')
+    return (
+      <div className="st-new">
+        {tabs}
+        <h2>O seu estilo, sem vídeo</h2>
+        <p className="hint">Escreva solto o que você gosta de usar. A IA separa nas sete partes, e você muda quando quiser.</p>
+        <label className="st-label">Nome</label>
+        <input className="input st-wide" value={mine.name} maxLength={60} aria-label="Nome do estilo" onChange={(e) => setMine({ ...mine, name: e.target.value })} data-testid="styles-own-name" />
+        <label className="st-label">Como você gosta dos seus vídeos</label>
+        <textarea
+          className="input st-own-text"
+          value={mine.text}
+          maxLength={OWN_TEXT_MAX}
+          rows={7}
+          placeholder="Ex.: gosto de riser antes das viradas, som de câmera nas fotos, o vídeo deslizando para cima com um pouco de desfoque, animações 3D, grid no fundo…"
+          aria-label="Como você gosta dos seus vídeos"
+          onChange={(e) => setMine({ ...mine, text: e.target.value })}
+          data-testid="styles-own-text"
+        />
+        {who}
+        <button className="btn primary lg st-go" disabled={!mine.text.trim()} onClick={() => own(mine.text)} data-testid="styles-own-go">
+          {Icon.spark} Organizar com a IA
+        </button>
+        <button className="btn st-go st-blank" title="Cria o estilo vazio, com as sete partes abertas para você escrever" onClick={() => own('')} data-testid="styles-own-blank">
+          Começar em branco
+        </button>
+        <Failure />
+      </div>
+    );
   return (
     <div className="st-new">
+      {tabs}
       <h2>Novo estilo a partir de um vídeo</h2>
       <p className="hint">Funciona melhor com vídeo curto. Fica guardada só a análise com umas imagens pequenas, não o vídeo.</p>
       <label className="st-label">Link do vídeo (YouTube, Instagram, TikTok…)</label>
@@ -244,16 +301,7 @@ function NewStyle() {
           </select>
         </>
       )}
-      {cli?.claude && cli.codex && (
-        <>
-          <label className="st-label">Quem descreve</label>
-          <select className="input" value={writer} aria-label="Quem descreve o estilo" onChange={(e) => studio.setWriter(e.target.value as 'claude' | 'codex')}>
-            <option value="claude">Claude</option>
-            <option value="codex">Codex</option>
-          </select>
-        </>
-      )}
-      {(cli?.claude || cli?.codex) && <AskModel screen="estilos" disabled={false} />}
+      {who}
       <button className="btn primary lg st-go" disabled={!link.trim()} onClick={() => go(link)} data-testid="styles-go">
         {Icon.spark} Analisar o estilo
       </button>
@@ -310,10 +358,10 @@ function Progress() {
   }, []);
   return (
     <div className="st-new" role="status" data-testid="styles-busy">
-      <h2>Analisando o vídeo</h2>
+      <h2>{busy.own ? 'Organizando o seu estilo' : 'Analisando o vídeo'}</h2>
       <p className="hint st-cut">{busy.title}</p>
       <div className="st-note">
-        {STEPS.map((x) => (
+        {STEPS.filter((x) => !busy.own || x.id === 'ia').map((x) => (
           <StepLine key={x.id} label={x.label} s={busy.steps[x.id]} />
         ))}
       </div>
@@ -367,12 +415,20 @@ function Piece() {
 
 // ---------- o estilo aberto ----------
 function Detail({ style: s, onDelete }: { style: VideoStyle; onDelete: (e: StyleEntry) => void }) {
-  const { picks, entries, undo } = useStyles();
+  const { picks, entries, undo, telling } = useStyles();
+  const own = s.source.kind === 'meu';
+  const [more, setMore] = useState('');
+  const tell = () =>
+    void styles.tellMore(more).then((n) => {
+      if (n === null) return;
+      setMore('');
+      showToast(n ? `${n} ${n === 1 ? 'coisa nova guardada' : 'coisas novas guardadas'} no seu estilo.` : 'Isso já estava no seu estilo.');
+    });
   const mine = picks.find((p) => p.id === s.id)?.blocks ?? [];
   const filled = filledBlocks(s);
   const all = filled.length > 0 && filled.every((b) => mine.includes(b));
   const entry = entries.find((e) => e.id === s.id);
-  const from = s.source.kind === 'mistura' ? `Juntou: ${s.source.title}` : `${s.source.title}${s.source.channel ? ` · ${s.source.channel}` : ''}`;
+  const from = own ? 'Escrito por você' : s.source.kind === 'mistura' ? `Juntou: ${s.source.title}` : `${s.source.title}${s.source.channel ? ` · ${s.source.channel}` : ''}`;
   return (
     <div className="st-detail" data-testid="styles-detail">
       <div className="st-top">
@@ -396,8 +452,26 @@ function Detail({ style: s, onDelete }: { style: VideoStyle; onDelete: (e: Style
             Abrir o vídeo
           </button>
         )}
-        {s.by && <span title="Quem descreveu. O que tem a marca “medido” foi contado pelo Diretor no próprio vídeo.">· {answeredByText(s.by)}</span>}
+        {s.by && <span title={own ? 'Quem separou o que você escreveu nas partes.' : 'Quem descreveu. O que tem a marca “medido” foi contado pelo Diretor no próprio vídeo.'}>· {own ? 'organizado por ' : ''}{answeredByText(s.by)}</span>}
       </p>
+      {own && (
+        <div className="st-more-box" data-testid="styles-tell">
+          <textarea
+            className="input st-own-text"
+            value={more}
+            rows={2}
+            maxLength={OWN_TEXT_MAX}
+            disabled={telling}
+            placeholder="Contar mais do que você gosta… A IA guarda só o que é novo, na parte certa."
+            aria-label="Contar mais do que você gosta"
+            onChange={(e) => setMore(e.target.value)}
+            data-testid="styles-tell-text"
+          />
+          <button className="btn primary" disabled={telling || !more.trim()} onClick={tell} data-testid="styles-tell-go">
+            {telling ? <i className="st-spin" /> : Icon.spark} {telling ? 'Organizando…' : 'Acrescentar'}
+          </button>
+        </div>
+      )}
       {s.prints.length > 0 && (
         <div className={`st-prints ${s.source.height > s.source.width ? 'tall' : ''}`}>
           {s.prints.map((p) => (
@@ -412,7 +486,7 @@ function Detail({ style: s, onDelete }: { style: VideoStyle; onDelete: (e: Style
         </label>
       </div>
       <div className="st-blocks">
-        {STYLE_BLOCKS.filter((b) => s.blocks[b.id] || filled.includes(b.id)).map((b) => (
+        {STYLE_BLOCKS.filter((b) => own || s.blocks[b.id] || filled.includes(b.id)).map((b) => (
           <Block key={b.id} style={s} id={b.id} label={b.label} hint={b.hint} on={mine.includes(b.id)} empty={!filled.includes(b.id)} />
         ))}
       </div>

@@ -67,6 +67,11 @@ if (codex ? !argv.some((a) => a.startsWith('mcp_servers.')) : !valueOf('--mcp-co
     copyFileSync(from, join(dir, 'exec-1.png'));
     end('pronto');
   }
+  // Meu estilo: arruma nas partes o que a pessoa escreveu; ao acrescentar, devolve uma linha repetida (que não pode entrar duas vezes).
+  if (/^O que a pessoa escreveu sobre o próprio estilo:/.test(ask)) {
+    if (/Já está guardado/.test(ask)) end(JSON.stringify({ summary: 'Sons marcando as viradas, movimento com desfoque, 3D e legenda amarela.', musica: ['Usar riser antes das viradas'], textos: ['Usar legenda amarela nas palavras fortes'], colors: [{ hex: '#ffd400', role: 'legenda' }] }));
+    end('```json\n' + JSON.stringify({ summary: 'Sons marcando as viradas, movimento com desfoque e 3D.', design: ['Usar grid no fundo'], animacoes: ['Deslizar o vídeo para cima e para baixo com um pouco de desfoque', 'Usar animações 3D'], musica: ['Usar riser antes das viradas', 'Usar som de câmera (shutter) nas fotos'], estrutura: [] }) + '\n```');
+  }
   // Estilos: descreve o vídeo medido, com uma cor lida "no olho" (perto da medida) e uma fonte que não existe na lista.
   if (/Vídeo analisado: /.test(ask)) {
     if (process.env.DIRETOR_IA_ESTILO_FALHA && !existsSync(process.env.DIRETOR_IA_ESTILO_FALHA)) (writeFileSync(process.env.DIRETOR_IA_ESTILO_FALHA, '1'), end('Não consegui responder agora.'));

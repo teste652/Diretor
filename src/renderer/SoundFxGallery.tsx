@@ -9,13 +9,13 @@ import { type RefObject, useEffect, useLayoutEffect, useRef, useState, useSyncEx
 import { SOUND_FX, SOUND_FX_GROUPS, type SoundFxGroup, soundFxPreset } from '../core/audio/soundFx';
 import { beginFxDrag } from './fxDrag';
 import { applySoundFx, commonFx, listenSoundFx, soundFxGallery, soundTargets, soundUnder, stopSample, useFxBusy, useSampleState } from './soundFx';
-import { ReadySounds, WebSounds } from './SoundLibrary';
+import { MySounds, ReadySounds, WebSounds } from './SoundLibrary';
 import { fmtTime, useSession } from './store';
 import './sound-fx.css';
 
-type Tab = SoundFxGroup | 'prontos' | 'internet';
+type Tab = SoundFxGroup | 'meus' | 'prontos' | 'internet';
 let lastTab: Tab = 'vozes';
-const TABS: ({ id: Tab; label: string } | null)[] = [{ id: 'prontos', label: 'Sons prontos' }, { id: 'internet', label: 'Da internet' }, null, ...SOUND_FX_GROUPS];
+const TABS: ({ id: Tab; label: string } | null)[] = [{ id: 'meus', label: 'Meus sons' }, { id: 'prontos', label: 'Sons prontos' }, { id: 'internet', label: 'Da internet' }, null, ...SOUND_FX_GROUPS];
 
 export function SoundFxGallery({ anchor }: { anchor: RefObject<HTMLElement | null> }) {
   const isOpen = useSyncExternalStore(soundFxGallery.subscribe, soundFxGallery.get);
@@ -30,7 +30,7 @@ function SoundFxPop({ anchor }: { anchor: RefObject<HTMLElement | null> }) {
   const { clips, range, block, lane } = soundTargets(s.view);
   const cur = block ? block.soundFx : commonFx(clips);
   const [tab, setTab] = useState<Tab>(() => soundFxGallery.wanted() ?? soundFxPreset(cur?.preset)?.group ?? lastTab);
-  const sounds = tab === 'prontos' || tab === 'internet';
+  const sounds = tab === 'meus' || tab === 'prontos' || tab === 'internet';
   const [amount, setAmount] = useState<number | null>(null);
   const [pos, setPos] = useState<{ left: number; bottom?: number; top?: number } | null>(null);
   const busy = useFxBusy(s.view, clips, block);
@@ -122,7 +122,9 @@ function SoundFxPop({ anchor }: { anchor: RefObject<HTMLElement | null> }) {
           </span>
         )}
       </div>
-      {tab === 'prontos' ? (
+      {tab === 'meus' ? (
+        <MySounds />
+      ) : tab === 'prontos' ? (
         <ReadySounds />
       ) : tab === 'internet' ? (
         <WebSounds />

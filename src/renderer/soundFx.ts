@@ -17,7 +17,7 @@ import { markedRange } from './timelineLogic';
 import { run, showToast } from './ui';
 
 let open = false;
-let wantedTab: 'prontos' | 'internet' | null = null;
+let wantedTab: 'meus' | 'prontos' | 'internet' | null = null;
 const listeners = new Set<() => void>();
 /** A galeria de efeitos de som aberta ou fechada (o botão Efeitos de som abre e fecha; Esc ou um clique fora fecham). */
 export const soundFxGallery = {
@@ -29,7 +29,7 @@ export const soundFxGallery = {
   },
   toggle: () => soundFxGallery.set(!open),
   /** Abre direto numa aba (o botão de sons da Mídia). */
-  openAt(tab: 'prontos' | 'internet') {
+  openAt(tab: 'meus' | 'prontos' | 'internet') {
     wantedTab = tab;
     if (open) soundFxGallery.set(false);
     soundFxGallery.set(true);

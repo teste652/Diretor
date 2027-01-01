@@ -106,3 +106,14 @@ li:hover > .st-x, .st-color:hover > .st-x, .st-font:hover > .st-x, .st-x:focus-v
 .style-bar-parts { display: flex; flex-wrap: wrap; gap: 5px 12px; padding: 5px 0 4px; }
 .style-bar-parts small { width: 100%; color: var(--muted); }
 .style-bar-parts label { display: flex; align-items: center; gap: 5px; cursor: pointer; white-space: nowrap; }
+
+/* Meu estilo: escrito pela própria pessoa, sem vídeo. */
+.st-modes { margin-bottom: 16px; }
+.st-wide { width: 100%; height: 36px; box-sizing: border-box; user-select: text; }
+.st-own-text { width: 100%; box-sizing: border-box; padding: 9px 11px; line-height: 1.45; resize: vertical; user-select: text; font: inherit; font-size: 13.5px; }
+.st-blank { margin-top: 8px; }
+.st-noimg.own { display: grid; place-items: center; color: var(--muted); }
+.st-noimg.own svg { width: 22px; height: 22px; }
+.st-more-box { display: flex; gap: 8px; align-items: flex-end; margin: 0 0 16px; }
+.st-more-box .st-own-text { flex: 1; min-height: 40px; }
+.st-more-box .btn { flex: none; height: 40px; display: inline-flex; align-items: center; gap: 6px; }

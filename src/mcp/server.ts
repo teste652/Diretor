@@ -471,19 +471,30 @@ export function createServer(call: typeof callEditor = callEditor): McpServer {
 
   server.tool(
     'search_sounds',
-    'Procura músicas e efeitos sonoros livres na internet (Openverse), só com licenças que deixam usar em vídeo comercial e cortar. Devolve soundId, título, autor, duração, licença e, quando a licença pede, credit. Veja antes se um dos sons prontos do add_sound já resolve. Não baixa nada.',
+    'Procura sons: primeiro entre os que o usuário guardou (Sons e músicas › Meus sons, valem para todos os projetos; vêm em "mine") e depois músicas e efeitos livres na internet (Openverse), só com licenças que deixam usar em vídeo comercial e cortar. Quando o usuário pedir "o meu riser", "aquele impacto que eu uso", chame com "mine": true (ou com o nome em query) e use o de mine, nunca um parecido da internet. Da internet devolve soundId, título, autor, duração, licença e, quando a licença pede, credit. Veja antes se um dos sons prontos do add_sound já resolve. Não baixa nada.',
     {
-      query: z.string().min(1).describe('O que procurar; em inglês acha muito mais, ex.: "rain on roof", "calm piano".'),
-      kind: z.enum(['music', 'sound_effect']).optional().describe('Só músicas ou só efeitos.'),
+      query: z.string().min(1).optional().describe('O que procurar; em inglês acha muito mais na internet, ex.: "rain on roof", "calm piano". Nos guardados, procure pelo nome que o usuário disse.'),
+      kind: z.enum(['music', 'sound_effect']).optional().describe('Só músicas ou só efeitos (vale para a internet).'),
+      mine: z.boolean().optional().describe('true = só a lista dos sons guardados do usuário, sem internet.'),
     },
     async (args, extra) => text(await call('search_sounds', args, extra.signal)),
   );
 
   server.tool(
     'add_sound',
-    `Traz um som para a Mídia: um som pronto do Diretor (feito na hora, sem internet e sem crédito) ou um achado pelo search_sounds. Devolve o mediaId; ponha na linha do tempo com addClip (kind "audio"; som pronto e efeito com "track":"sounds", a faixa Sons, em 0 dB; música sem track, na faixa Música) em propose_edit, no tempo que o usuário pediu. Sons prontos: ${READY_SOUNDS_HELP}. Os de fundo repetem sem emenda: ponha um depois do outro para cobrir mais tempo.`,
-    { soundId: z.string().min(1).max(256).describe('Um som pronto (ex.: "batida") ou o soundId do search_sounds.') },
+    `Traz um som para a Mídia: um som guardado do usuário ("meu:...", de search_sounds), um som pronto do Diretor (feito na hora, sem internet e sem crédito) ou um achado pelo search_sounds. Devolve o mediaId; ponha na linha do tempo com addClip (kind "audio"; som pronto e efeito com "track":"sounds", a faixa Sons, em 0 dB; música sem track, na faixa Música) em propose_edit, no tempo que o usuário pediu. Sons prontos: ${READY_SOUNDS_HELP}. Os de fundo repetem sem emenda: ponha um depois do outro para cobrir mais tempo.`,
+    { soundId: z.string().min(1).max(256).describe('Um som guardado ("meu:..."), um som pronto (ex.: "batida") ou o soundId do search_sounds.') },
     async (args, extra) => text(await call('add_sound', args, extra.signal)),
+  );
+
+  server.tool(
+    'save_sound',
+    'Guarda um som da Mídia nos Meus sons do usuário (Sons e músicas › Meus sons): uma cópia do arquivo, com nome, que vale para todos os projetos e volta com search_sounds ("mine": true) e add_sound. Use quando o usuário pedir para guardar, salvar ou favoritar um som que ele gosta de usar sempre. Só arquivo de som. Não guarde sem ele pedir.',
+    {
+      mediaId: z.string().min(1).max(128).describe('O id do som na Mídia (media[].id do get_context).'),
+      name: z.string().min(1).max(60).optional().describe('O nome que o usuário vai usar para pedir (ex.: "Riser", "Deep Impact"). Sem ele, o nome do arquivo.'),
+    },
+    async (args, extra) => text(await call('save_sound', args, extra.signal)),
   );
 
   server.tool(
@@ -556,7 +567,7 @@ export function createServer(call: typeof callEditor = callEditor): McpServer {
 
   server.tool(
     'get_styles',
-    'Os Estilos do usuário (Mídia › Estilos): o jeito de vídeos que inspiram ele, já analisado (Design, Cor, Textos, Animações, Cortes e transições, Música e batida, Estrutura). Use quando ele pedir "no estilo tal", "com as cores do estilo tal" ou "parecido com aquele vídeo que eu guardei". Sem style, a lista; com style, a análise pronta para seguir e uma folha com os quadros. Se ele quiser só uma parte, passe blocks e siga SÓ essas partes. Copie a aparência e o jeito de montar, nunca o conteúdo (frases, nomes, marcas, imagens, música).',
+    'Os Estilos do usuário (Mídia › Estilos): o jeito de vídeos que inspiram ele, já analisado, e o estilo que ele mesmo escreveu (o gosto dele; "no meu estilo" é esse) (Design, Cor, Textos, Animações, Cortes e transições, Música e sons, Estrutura). Use quando ele pedir "no estilo tal", "com as cores do estilo tal" ou "parecido com aquele vídeo que eu guardei". Sem style, a lista; com style, a análise pronta para seguir e uma folha com os quadros. Se ele quiser só uma parte, passe blocks e siga SÓ essas partes. Copie a aparência e o jeito de montar, nunca o conteúdo (frases, nomes, marcas, imagens, música).',
     {
       style: z.string().min(1).max(80).optional().describe('Nome ou id do estilo.'),
       blocks: z.array(z.enum(['design', 'cor', 'textos', 'animacoes', 'cortes', 'musica', 'estrutura'])).max(7).optional().describe('Só estas partes (sem isto, todas).'),

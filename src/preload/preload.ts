@@ -320,6 +320,12 @@ const api = {
   /** Um som pronto (src/core/audio/sounds.ts) como arquivo WAV na pasta Música/Diretor. */
   soundReady: (id: string): Promise<import('../main/sounds').SoundFile | { error: string }> => ipcRenderer.invoke('sounds:ready', id),
   soundsSearch: (o: { query: string; kind?: import('../core/stockSounds').StockSoundKind }): Promise<{ sounds: import('../core/stockSounds').SoundResult[] } | { error: string }> => ipcRenderer.invoke('sounds:search', o),
+  soundsMine: (): Promise<import('../core/mySounds').MySound[]> => ipcRenderer.invoke('sounds:mine'),
+  soundsMineAdd: (o: { path: string; name?: string; credit?: string }): Promise<{ sound: import('../core/mySounds').MySound; already?: true } | { error: string }> => ipcRenderer.invoke('sounds:mineAdd', o),
+  soundsMinePick: (): Promise<string[]> => ipcRenderer.invoke('sounds:minePick'),
+  soundsMineRename: (id: string, name: string): Promise<import('../core/mySounds').MySound[] | { error: string }> => ipcRenderer.invoke('sounds:mineRename', id, name),
+  soundsMineKind: (id: string, kind: import('../core/mySounds').MySoundKind): Promise<import('../core/mySounds').MySound[] | { error: string }> => ipcRenderer.invoke('sounds:mineKind', id, kind),
+  soundsMineRemove: (id: string): Promise<import('../core/mySounds').MySound[] | { error: string }> => ipcRenderer.invoke('sounds:mineRemove', id),
   soundDownload: (id: string): Promise<import('../main/sounds').SoundFile | { error: string }> => ipcRenderer.invoke('sounds:download', id),
   /** O andamento e o tempo de cada batida (s do arquivo); null: sem batida clara. */
   /** Onde começa cada palavra, pelo som (s do arquivo). */
