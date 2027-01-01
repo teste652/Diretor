@@ -575,7 +575,7 @@ export function filterInstructions(spec: FilterSpec): string {
     `{"formato":"um dos ids de FORMATOS","formato_confianca":"alta, media ou baixa","suposicoes":"o que você supôs sobre o público e o objetivo, ou vazio","fatos":{"fim_da_frase_do_hook_s":1.0,"primeira_mudanca_s":2.5,"texto_inicial":"o primeiro texto que aparece na tela, ou vazio"},"textos_lidos":[{"de_s":0,"ate_s":1.0,"texto":"..."}],"blocos":[{"bloco":"id do bloco","inicio_s":0,"fim_s":1.0}],"criterios":[{"codigo":"H1","nota":"${aiNotes.map((n) => n.id).join(' | ')}","segundo":2.5,"motivo":"uma frase"}],"resumo":"uma frase que descreve o problema principal do vídeo, sem dizer se ele está pronto ou não","correcoes":[{"prioridade":1,"bloco":"id do bloco","o_que_fazer":"...","origem_s":[9.3,12.8],"destino_s":0}],"limites":["o que não deu para avaliar e por quê"]}`,
     '- "criterios": uma entrada para cada critério da lista, menos os que o Diretor marcou como sem nota.',
     '- "segundo": um número, ou [início, fim] quando a nota vale para um trecho. null só nos critérios que valem para o vídeo inteiro e nas notas sem segundo.',
-    '- "primeira_mudanca_s": o segundo de uma das mudanças medidas, a primeira que mostra algo novo. Se ela não estiver na lista, o segundo que você vê nos quadros (o Diretor avisa que é aproximado). null se nada de novo aparece.',
+    '- "primeira_mudanca_s": o segundo em que a primeira prova entra, pela regra do passo 1. Se a primeira prova for só fala, o segundo em que essa fala começa. Quando ela entra em uma das mudanças medidas, use o segundo medido; senão, o segundo que você vê nos quadros ou na fala (o Diretor avisa que é aproximado). null só se não houver primeira prova nenhuma, nem em fala.',
     '- Nenhum segundo pode passar da duração do vídeo.',
     '- "textos_lidos": só quando o texto na tela não veio medido. Até 12 textos, com os tempos pelos quadros.',
     `- "correcoes": no máximo ${spec.correcoes.maximo}. "origem_s" e "destino_s" só quando a correção move ou corta um trecho; senão, null.`,
@@ -693,7 +693,7 @@ export interface AiReading {
   suposicoes: string;
   fim_da_frase_do_hook_s: number | null;
   primeira_mudanca_s: number | null;
-  /** A IA apontou a primeira mudança pelos quadros, fora das medidas. */
+  /** A IA apontou a entrada da primeira prova fora das mudanças medidas (pelos quadros ou pela fala). */
   primeira_mudanca_aproximada: boolean;
   texto_inicial: string;
   textos_lidos: { de_s: number; ate_s: number; texto: string }[];
@@ -832,8 +832,9 @@ export function parseAnswer(spec: FilterSpec, answer: string, m: MeasuredFacts, 
   }
   blocos.sort((x, y) => spec.blocos.findIndex((b) => b.id === x.bloco) - spec.blocos.findIndex((b) => b.id === y.bloco));
   const f = obj(r.fatos);
-  // A primeira prova costuma ser uma das mudanças MEDIDAS: o segundo dito pela IA vai para a mudança mais perto (até 0,35 s).
-  // Fora da lista (a prova nem sempre é um corte), vale o segundo que ela viu nos quadros, marcado como aproximado.
+  // "primeira_mudanca_s" guarda o segundo em que a PRIMEIRA PROVA entra (o nome do campo ficou, para não quebrar as avaliações guardadas).
+  // Ela costuma ser uma das mudanças MEDIDAS: o segundo dito pela IA vai para a mudança mais perto (até 0,35 s).
+  // Fora da lista (a prova nem sempre é um corte, e pode ser só fala), vale o segundo que a IA apontou, marcado como aproximado.
   let first = seen(f.primeira_mudanca_s);
   let approx = false;
   if (first !== null) {
@@ -841,7 +842,7 @@ export function parseAnswer(spec: FilterSpec, answer: string, m: MeasuredFacts, 
     if (near && Math.abs(near.s - first) <= 0.35) first = near.s;
     else {
       approx = true;
-      limites.push(`A primeira mudança que mostra algo novo (${secText(first)}) foi apontada pela IA nos quadros, fora das mudanças medidas: o segundo é aproximado.`);
+      limites.push(`A primeira prova (${secText(first)}) foi apontada pela IA fora das mudanças medidas, pelos quadros ou pela fala: o segundo é aproximado.`);
     }
   }
   for (const l of pre.limited) {
