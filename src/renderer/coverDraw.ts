@@ -1,5 +1,5 @@
 // O desenho da thumb: o mesmo na tela, na miniatura de celular e no arquivo salvo.
-import { COVER_H, COVER_W, type Cover, type CoverImage, type CoverLayer, type CoverText } from '../core/cover';
+import type { Cover, CoverImage, CoverLayer, CoverSize, CoverText } from '../core/cover';
 import { cssFont } from '../core/fonts';
 import { mediaUrl } from './video';
 import { forgetOnCanvasLoss } from '../core/lostCanvases';
@@ -124,17 +124,40 @@ function drawText(ctx: CanvasRenderingContext2D | OffscreenCanvasRenderingContex
   lines.forEach((t, i) => ctx.fillText(t, 0, y(i)));
 }
 
-/** Desenha a thumb inteira em COVER_W × COVER_H. */
-export function drawCover(ctx: CanvasRenderingContext2D | OffscreenCanvasRenderingContext2D, bg: Cover['bg'], layers: readonly CoverLayer[]): void {
-  const [a, b] = bg ?? ['#3a4048', '#22262c'];
-  const g = ctx.createRadialGradient(COVER_W / 2, COVER_H * 0.42, 60, COVER_W / 2, COVER_H / 2, COVER_W * 0.62);
-  g.addColorStop(0, a);
-  g.addColorStop(1, b);
-  ctx.fillStyle = g;
-  ctx.fillRect(0, 0, COVER_W, COVER_H);
+/** As faixas escuras dos textos, todas antes deles: a de uma linha nunca escurece a de cima. */
+function drawBands(ctx: CanvasRenderingContext2D | OffscreenCanvasRenderingContext2D, layers: readonly CoverLayer[], W: number): void {
+  for (const l of layers) {
+    if (l.kind !== 'text' || l.hidden || !l.band) continue;
+    const half = measureText(l).h * 0.5 + l.size * 0.9;
+    const g = ctx.createLinearGradient(0, l.y - half, 0, l.y + half);
+    const a = l.band / 100;
+    g.addColorStop(0, 'rgba(0,0,0,0)');
+    g.addColorStop(0.35, `rgba(0,0,0,${a})`);
+    g.addColorStop(0.65, `rgba(0,0,0,${a})`);
+    g.addColorStop(1, 'rgba(0,0,0,0)');
+    ctx.fillStyle = g;
+    ctx.fillRect(0, l.y - half, W, half * 2);
+  }
+}
+
+/** Desenha a capa inteira no tamanho `size` (px da thumb). `scene`: o cenário já na mão, no lugar do fundo. */
+export function drawCover(ctx: CanvasRenderingContext2D | OffscreenCanvasRenderingContext2D, bg: Cover['bg'], layers: readonly CoverLayer[], { w: W, h: H }: CoverSize, scene?: { image: CanvasImageSource; ar: number }): void {
   ctx.imageSmoothingQuality = 'high';
+  if (scene) {
+    const w = Math.max(W, H / scene.ar);
+    ctx.drawImage(scene.image, (W - w) / 2, (H - w * scene.ar) / 2, w, w * scene.ar);
+  } else {
+    const [a, b] = bg ?? ['#3a4048', '#22262c'];
+    const g = ctx.createRadialGradient(W / 2, H * 0.42, 60, W / 2, H / 2, Math.max(W, H) * 0.62);
+    g.addColorStop(0, a);
+    g.addColorStop(1, b);
+    ctx.fillStyle = g;
+    ctx.fillRect(0, 0, W, H);
+  }
+  let bands = false;
   for (const l of layers) {
     if (l.hidden) continue;
+    if (l.kind === 'text' && !bands) (drawBands(ctx, layers, W), (bands = true));
     ctx.save();
     ctx.translate(l.x, l.y);
     ctx.rotate((l.rot * Math.PI) / 180);

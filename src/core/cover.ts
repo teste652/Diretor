@@ -3,9 +3,19 @@
 // para o vídeo ser feito em cima do título e da thumb. Aqui, o que não depende de tela nem de disco: o formato, as
 // regras que vão para a IA, a leitura da resposta e a montagem da thumb.
 
-/** A thumb é sempre deitada, no tamanho do YouTube em alta (px). */
+/** A thumb deitada, no tamanho do YouTube em alta (px). */
 export const COVER_W = 1920;
 export const COVER_H = 1080;
+/** A capa em pé (Reels, TikTok e Shorts) tem os mesmos lados, trocados. */
+export interface CoverSize {
+  w: number;
+  h: number;
+}
+export const sizeOf = (tall: boolean): CoverSize => (tall ? { w: COVER_H, h: COVER_W } : { w: COVER_W, h: COVER_H });
+/** O perfil do Instagram mostra a capa em pé cortada em 3:4, pelo meio: o que fica fora disto some lá (px da capa em pé). */
+export const PROFILE_CROP = { y: 240, h: 1440 };
+/** Vídeo curto, em pé como a tela do celular: é ele que usa capa em pé. */
+export const isShort = (s: { width: number; height: number }): boolean => s.height / s.width >= 1.5;
 /** Mais letras que isso o YouTube costuma cortar no celular e na lista de vídeos. */
 export const TITLE_GOOD = 60;
 export const TITLE_MAX = 100;
@@ -67,6 +77,12 @@ export interface CoverImage extends LayerBase {
   /** Força das cores e da luz (100: como está). */
   sat: number;
   light: number;
+  /** O cenário é um quadro do vídeo: de que segundo, e que camadas do projeto ficam de fora (as legendas, um título). */
+  still?: CoverStill;
+}
+export interface CoverStill {
+  at: number;
+  hide: string[];
 }
 export interface CoverText extends LayerBase {
   kind: 'text';
@@ -77,12 +93,16 @@ export interface CoverText extends LayerBase {
   color: string;
   stroke: number;
   strokeColor: string;
+  /** Faixa escura e suave atrás do texto, de lado a lado (0 a 100), para ler em cima de qualquer imagem. */
+  band?: number;
 }
 export type CoverLayer = CoverImage | CoverText;
 
 export type CoverPerson = 'ia' | 'foto' | 'sem';
 
 export interface Cover {
+  /** Em pé (1080×1920) ou deitada (1920×1080). Sem isto: coverTall decide pelo projeto. */
+  tall?: boolean;
   theme?: string;
   /** Uma thumb que deu certo, para a IA se inspirar no jeito dela (arquivo no computador). */
   reference?: string;
@@ -98,6 +118,9 @@ export interface Cover {
   /** Do fundo para a frente. */
   layers?: CoverLayer[];
 }
+
+/** Uma capa que já tem camadas e nunca escolheu o formato é de antes da capa em pé: fica deitada. */
+export const coverTall = (c: Cover | undefined, project: { width: number; height: number }): boolean => c?.tall ?? (c?.layers?.length ? false : isShort(project));
 
 // ---------- o que entra no projeto ----------
 const isObj = (v: unknown): v is Record<string, unknown> => !!v && typeof v === 'object' && !Array.isArray(v);
@@ -146,7 +169,7 @@ function cleanIdea(v: unknown): CoverIdea | null {
 
 function cleanLayer(v: unknown, ids: Set<string>): CoverLayer | null {
   if (!isObj(v) || typeof v.id !== 'string' || !v.id || ids.has(v.id)) return null;
-  const base = { id: v.id, x: between(v.x, -COVER_W, COVER_W * 2, COVER_W / 2), y: between(v.y, -COVER_H, COVER_H * 2, COVER_H / 2), rot: between(v.rot, -180, 180, 0), ...(v.hidden === true ? { hidden: true } : {}) };
+  const base = { id: v.id, x: between(v.x, -COVER_W, COVER_W * 2, COVER_W / 2), y: between(v.y, -COVER_W, COVER_W * 2, COVER_H / 2), rot: between(v.rot, -180, 180, 0), ...(v.hidden === true ? { hidden: true } : {}) };
   let out: CoverLayer;
   if (v.kind === 'image') {
     if (typeof v.path !== 'string' || !v.path) return null;
@@ -163,6 +186,7 @@ function cleanLayer(v: unknown, ids: Set<string>): CoverLayer | null {
       outlineColor: hex(v.outlineColor, '#ffffff'),
       sat: between(v.sat, 0, 200, 100),
       light: between(v.light, 40, 180, 100),
+      ...(isObj(v.still) && typeof v.still.at === 'number' && v.still.at >= 0 ? { still: { at: v.still.at, hide: list(v.still.hide).filter((h): h is string => typeof h === 'string').slice(0, 2000) } } : {}),
     };
   } else if (v.kind === 'text') {
     // Aqui a quebra de linha é da pessoa: fica.
@@ -178,6 +202,7 @@ function cleanLayer(v: unknown, ids: Set<string>): CoverLayer | null {
       color: hex(v.color, '#ffffff'),
       stroke: between(v.stroke, 0, 60, 14),
       strokeColor: hex(v.strokeColor, '#000000'),
+      ...(typeof v.band === 'number' && v.band > 0 ? { band: between(v.band, 0, 100, 0) } : {}),
     };
   } else return null;
   ids.add(out.id);
@@ -188,6 +213,7 @@ function cleanLayer(v: unknown, ids: Set<string>): CoverLayer | null {
 export function normalizeCover(raw: unknown): Cover | undefined {
   if (!isObj(raw)) return undefined;
   const out: Cover = {};
+  if (typeof raw.tall === 'boolean') out.tall = raw.tall;
   const theme = typeof raw.theme === 'string' ? raw.theme.trim().slice(0, 2000) : '';
   if (theme) out.theme = theme;
   if (typeof raw.reference === 'string' && raw.reference) out.reference = raw.reference;
@@ -250,8 +276,12 @@ export const IDEA_RULES = [
   HONEST,
 ].join('\n');
 
-export function ideasPrompt(o: { theme: string; title: string; person: CoverPerson; hasReference: boolean }): string {
+const TALL_IDEAS =
+  'ATENÇÃO: desta vez é a CAPA EM PÉ de um vídeo curto (Reels, TikTok, Shorts), na proporção 9:16. No perfil ela aparece cortada em 3:4, pelo meio: nada importante no alto nem embaixo de tudo. Pense em cima, meio e embaixo no lugar dos terços: a pessoa ou o objeto principal no meio, grande, e o texto em cima ou embaixo dele. Não há duração escrita na imagem.';
+
+export function ideasPrompt(o: { theme: string; title: string; person: CoverPerson; hasReference: boolean; tall?: boolean }): string {
   return [
+    o.tall ? TALL_IDEAS : '',
     `Título do vídeo: ${o.title}`,
     o.theme.trim() ? `Tema, nas palavras de quem vai gravar:\n${o.theme.trim()}` : '',
     o.person === 'sem'
@@ -290,14 +320,14 @@ export function parseIdeas(reply: string, person: CoverPerson = 'ia'): CoverIdea
 const FREE: Record<CoverSide, string> = { esquerda: 'O terço da esquerda', centro: 'O terço do centro', direita: 'O terço da direita' };
 
 /** O pedido do cenário (vale também colado no site do ChatGPT). */
-export function scenePrompt(i: CoverIdea): string {
+export function scenePrompt(i: CoverIdea, tall = false): string {
   return [
-    'Crie uma imagem deitada, na proporção 16:9, para o fundo de uma thumb do YouTube.',
+    tall ? 'Crie uma imagem em pé, na proporção 9:16, para o fundo da capa de um vídeo curto.' : 'Crie uma imagem deitada, na proporção 16:9, para o fundo de uma thumb do YouTube.',
     `Cena: ${i.scene}`,
     i.person ? `${FREE[i.person.side]} fica livre, só com o fundo: ali entra depois a foto de uma pessoa. Não desenhe ninguém.` : 'Não desenhe nenhuma pessoa.',
     `Cores principais: ${i.colors.join(', ')}.`,
     'Estilo: foto de publicidade, muito nítida, luz forte e bem distribuída, cores um pouco saturadas, fundo simples, objetos grandes e fáceis de reconhecer numa imagem pequena.',
-    'Sem nenhuma letra, número, logotipo, marca, borda ou moldura. O canto de baixo à direita fica sem nada importante.',
+    `Sem nenhuma letra, número, logotipo, marca, borda ou moldura. ${tall ? 'O alto e a parte de baixo ficam sem nada importante: eles são cortados no perfil.' : 'O canto de baixo à direita fica sem nada importante.'}`,
   ].join('\n');
 }
 
@@ -313,28 +343,36 @@ export function personPrompt(i: CoverIdea): string {
 }
 
 // ---------- a montagem ----------
-/** O meio de cada terço (px). */
-const THIRD: Record<CoverSide, number> = { esquerda: 480, centro: 960, direita: 1440 };
+/** O meio de cada terço (parte da largura). Em pé, a pessoa quase não sai do meio: o quadro é estreito. */
+const THIRD: Record<CoverSide, number> = { esquerda: 0.25, centro: 0.5, direita: 0.75 };
 
 /** O cenário cobre a thumb inteira, sem esticar. */
-export function sceneLayer(path: string, ar: number): CoverImage {
-  return { id: 'cena', kind: 'image', role: 'scene', path, ...coverSize(ar), ar, rot: 0, shadow: 0, outline: 0, outlineColor: '#ffffff', sat: 110, light: 100 };
+export function sceneLayer(path: string, ar: number, tall = false): CoverImage {
+  return { id: 'cena', kind: 'image', role: 'scene', path, ...fill(ar, sizeOf(tall)), ar, rot: 0, shadow: 0, outline: 0, outlineColor: '#ffffff', sat: 110, light: 100 };
 }
-function coverSize(ar: number): { x: number; y: number; w: number } {
-  return { x: COVER_W / 2, y: COVER_H / 2, w: Math.max(COVER_W, COVER_H / ar) };
+function fill(ar: number, { w, h }: CoverSize): { x: number; y: number; w: number } {
+  return { x: w / 2, y: h / 2, w: Math.max(w, h / ar) };
 }
 
 /** A pessoa recortada, grande, apoiada embaixo, no terço dela. */
-export function personLayer(path: string, ar: number, side: CoverSide): CoverImage {
-  const w = Math.min(1250, 1030 / ar);
-  return { id: 'pessoa', kind: 'image', role: 'person', path, w, ar, x: THIRD[side], y: COVER_H - (w * ar) / 2 + 2, rot: 0, shadow: 55, outline: 0, outlineColor: '#ffffff', sat: 112, light: 106 };
+export function personLayer(path: string, ar: number, side: CoverSide, tall = false): CoverImage {
+  const { w: W, h: H } = sizeOf(tall);
+  const w = Math.min(tall ? 1040 : 1250, (tall ? 1250 : 1030) / ar);
+  const at = tall ? 0.5 + (THIRD[side] - 0.5) * 0.4 : THIRD[side];
+  return { id: 'pessoa', kind: 'image', role: 'person', path, w, ar, x: W * at, y: H - (w * ar) / 2 + 2, rot: 0, shadow: 55, outline: 0, outlineColor: '#ffffff', sat: 112, light: 106 };
 }
 
 /**
  * Os textos da ideia, cada um no lugar dele e no tamanho que cabe. `measure`: a largura do texto com tamanho 100 (a tela
  * mede com a fonte de verdade).
  */
-export function textLayers(i: CoverIdea, measure: (text: string) => number): CoverText[] {
+export function textLayers(i: CoverIdea, measure: (text: string) => number, tall = false): CoverText[] {
+  if (tall) {
+    // Em pé não cabem dois textos lado a lado: os de cima ficam juntos, e os de baixo também.
+    const up = i.texts.filter((t) => t.place.startsWith('cima'));
+    const down = i.texts.filter((t) => !t.place.startsWith('cima'));
+    return [...phraseLayers(up, 'cima', measure), ...phraseLayers(down, 'baixo', measure)].map((t, n) => ({ ...t, id: `texto${n + 1}` }));
+  }
   return i.texts.map((t, n) => {
     const col = t.place.includes('esquerda') ? 0 : t.place.includes('direita') ? 2 : 1;
     const row = t.place.startsWith('cima') ? 0 : t.place.startsWith('baixo') ? 2 : 1;
@@ -345,6 +383,48 @@ export function textLayers(i: CoverIdea, measure: (text: string) => number): Cov
     const x = col === 0 ? 60 + half : col === 2 ? COVER_W - 60 - half : COVER_W / 2;
     const y = row === 0 ? 50 + size * 0.6 : row === 2 ? COVER_H - 60 - size * 0.6 : COVER_H / 2;
     return { id: `texto${n + 1}`, kind: 'text', text: t.text, font: 'Montserrat', weight: 900, size, color: t.color, stroke: Math.round(size * 0.085), strokeColor: '#000000', x: Math.round(x), y: Math.round(y), rot: 0 };
+  });
+}
+
+export const PHRASE_PLACES = ['cima', 'meio', 'baixo'] as const;
+export type PhrasePlace = (typeof PHRASE_PLACES)[number];
+export interface PhraseLine {
+  text: string;
+  color: string;
+}
+
+/** O meio da frase em cada lugar (px da capa em pé), sempre dentro do corte do perfil. */
+const PHRASE_Y: Record<PhrasePlace, number> = { cima: 450, meio: 960, baixo: 1440 };
+
+/** A frase da capa em pé: uma linha por camada, uma embaixo da outra, cada uma tão grande quanto cabe. */
+export function phraseLayers(lines: readonly PhraseLine[], place: PhrasePlace, measure: (text: string) => number): CoverText[] {
+  const { w: W } = sizeOf(true);
+  // A borda do texto conta: 860 px de letra mais o contorno ficam dentro dos 1080.
+  const sizes = lines.map((l, i) => Math.round(Math.min(i === 0 ? 220 : 165, (860 / Math.max(1, measure(l.text))) * 100)));
+  const LINE = 1.06;
+  const total = sizes.reduce((a, b) => a + b * LINE, 0);
+  // Inteira dentro do corte do perfil, com folga.
+  const mid = Math.min(PROFILE_CROP.y + PROFILE_CROP.h - 70 - total / 2, Math.max(PROFILE_CROP.y + 70 + total / 2, PHRASE_Y[place]));
+  let y = mid - total / 2;
+  return lines.map((l, i) => {
+    const size = sizes[i];
+    const at = y + (size * LINE) / 2;
+    y += size * LINE;
+    return { id: `frase${i + 1}`, kind: 'text', text: l.text, font: 'Montserrat', weight: 900, size, color: l.color, stroke: Math.round(size * 0.07), strokeColor: '#000000', x: W / 2, y: Math.round(at), rot: 0, band: 55 };
+  });
+}
+
+/** Deitada ou em pé: cada camada fica no mesmo lugar em proporção, e o cenário volta a cobrir tudo. */
+export function turnCover(layers: readonly CoverLayer[], from: boolean, to: boolean): CoverLayer[] {
+  if (from === to) return [...layers];
+  const a = sizeOf(from);
+  const b = sizeOf(to);
+  return layers.map((l) => {
+    if (l.kind === 'image' && l.role === 'scene') return { ...l, ...fill(l.ar, b) };
+    const at = { x: Math.round((l.x / a.w) * b.w), y: Math.round((l.y / a.h) * b.h) };
+    // Em pé é mais estreito: o que passava da largura encolhe (e volta ao desvirar só se a pessoa aumentar).
+    const k = to ? 0.75 : 1;
+    return l.kind === 'image' ? { ...l, ...at, w: Math.round(l.w * k) } : { ...l, ...at, size: Math.max(20, Math.round(l.size * k)), stroke: Math.round(l.stroke * k) };
   });
 }
 
@@ -370,23 +450,32 @@ const words = (s: string) => s.toLowerCase().normalize('NFD').replace(/[\u0300-\
 const roughWidth = (l: CoverText) => Math.max(...l.text.split('\n').map((s) => s.length)) * l.size * 0.62;
 
 /** O que conferir antes de salvar: só o que dá para saber sem adivinhar. */
-export function coverNotes(c: Cover | undefined): CoverNote[] {
+export function coverNotes(c: Cover | undefined, tall = false): CoverNote[] {
   const out: CoverNote[] = [];
   const title = c?.title ?? '';
-  if (title) out.push(title.length <= TITLE_GOOD ? { ok: true, text: `Título com ${title.length} letras: cabe inteiro` } : { ok: false, text: `Título com ${title.length} letras: passa de ${TITLE_GOOD} e pode aparecer cortado` });
+  if (title && !tall) out.push(title.length <= TITLE_GOOD ? { ok: true, text: `Título com ${title.length} letras: cabe inteiro` } : { ok: false, text: `Título com ${title.length} letras: passa de ${TITLE_GOOD} e pode aparecer cortado` });
   const layers = (c?.layers ?? []).filter((l) => !l.hidden);
   if (!layers.length) return out;
   const texts = layers.filter((l): l is CoverText => l.kind === 'text');
   const count = texts.reduce((n, l) => n + l.text.split(/\s+/).filter(Boolean).length, 0);
   // "R$ 7" e "R$ 7.000" são duas palavras cada, e lidas de uma vez.
   out.push(count <= 6 && texts.length <= 2 ? { ok: true, text: texts.length ? 'Pouco texto na imagem' : 'Sem texto: a imagem fala sozinha' } : { ok: false, text: 'Texto demais: deixe no máximo 2, com 1 a 3 palavras cada' });
-  const small = texts.find((l) => l.size < 100);
+  const small = texts.find((l) => l.size < (tall ? 80 : 100));
   if (small) out.push({ ok: false, text: `“${small.text.slice(0, 20)}” fica pequeno demais no celular` });
   const extra = layers.filter((l) => l.kind === 'image' && l.role !== 'scene').length + texts.length;
   if (extra > 4) out.push({ ok: false, text: 'Muitos elementos: 3 é o bastante' });
   const said = new Set(words(title).filter((w) => w.length > 3));
   const repeat = texts.find((l) => words(l.text).some((w) => said.has(w)));
   if (repeat) out.push({ ok: false, text: `“${repeat.text.slice(0, 20)}” repete o título` });
+  if (tall) {
+    const cut = texts.find((l) => {
+      const half = (l.size * 1.02 * l.text.split('\n').length) / 2;
+      return l.y - half < PROFILE_CROP.y || l.y + half > PROFILE_CROP.y + PROFILE_CROP.h;
+    });
+    if (cut) out.push({ ok: false, text: `“${cut.text.slice(0, 20)}” é cortado no perfil do Instagram` });
+    else if (texts.length) out.push({ ok: true, text: 'O texto aparece inteiro no perfil do Instagram' });
+    return out;
+  }
   const under = texts.find((l) => l.x + roughWidth(l) / 2 > TIME_BOX.x && l.y + (l.size * 0.55 * l.text.split('\n').length) > TIME_BOX.y);
   if (under) out.push({ ok: false, text: 'Um texto fica embaixo da duração do vídeo' });
   else if (texts.length) out.push({ ok: true, text: 'Nada embaixo da duração do vídeo' });

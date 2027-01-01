@@ -2,12 +2,15 @@
 // e ajusta. A ordem é a do trabalho: primeiro o título, depois a imagem dele, e só então o vídeo.
 
 import { type PointerEvent as RPointerEvent, type ReactNode, useEffect, useLayoutEffect, useRef, useState, useSyncExternalStore } from 'react';
-import { COVER_H, COVER_W, TIME_BOX, TITLE_GOOD, TITLE_MAX, type Cover, type CoverImage, type CoverLayer, type CoverPerson, type CoverText, coverNotes, youtubeId } from '../core/cover';
+import { COVER_H, COVER_W, coverTall, type CoverSize, PROFILE_CROP, sizeOf, TIME_BOX, TITLE_GOOD, TITLE_MAX, type Cover, type CoverImage, type CoverLayer, type CoverPerson, type CoverText, coverNotes, youtubeId } from '../core/cover';
 import { fontWeight } from '../core/fonts';
 import { coverImage, coverImages, drawCover, layerAt, layerBox } from './coverDraw';
 import { answeredByText } from '../shared/aiModels';
 import { AskModel } from './AskModel';
 import { type CoverJob, setCover, studio } from './coverStudio';
+import { titlesAt } from '../core/coverPicks';
+import { CoverPicks } from './CoverPicks';
+import { ErrorLine, JobLine, useStudio } from './CoverStatus';
 import { fontsReady } from './fonts';
 import { useSession } from './store';
 import { FontPicker } from './TextTemplates';
@@ -15,87 +18,51 @@ import { ColorField, Icon, showToast, TextField } from './ui';
 import { mediaUrl } from './video';
 import './cover.css';
 
-const JOB_TEXT: Record<CoverJob, string> = {
-  titulos: 'Pensando em títulos…',
-  ideias: 'Pensando em ideias de thumb…',
-  cena: 'O Codex está criando o cenário…',
-  pessoa: 'O Codex está criando a pessoa…',
-  recorte: 'Recortando a pessoa…',
-};
-
-const useStudio = () => useSyncExternalStore(studio.subscribe, studio.get);
-
-/** Segundos desde que o trabalho começou: uma imagem leva perto de um minuto, e sem isso parece travado. */
-function JobLine() {
-  const { job } = useStudio();
-  const [, tick] = useState(0);
-  useEffect(() => {
-    if (!job) return;
-    const t = setInterval(() => tick((n) => n + 1), 1000);
-    return () => clearInterval(t);
-  }, [job]);
-  if (!job) return null;
-  return (
-    <div className="cv-job" role="status" data-testid="cover-job">
-      <span className="cv-spin" aria-hidden="true" />
-      <span>
-        {JOB_TEXT[job.what]} <small>{Math.floor((Date.now() - job.since) / 1000)} s</small>
-      </span>
-      {job.what !== 'recorte' && (
-        <button className="btn small" onClick={() => studio.stop()} data-testid="cover-stop">
-          Parar
-        </button>
-      )}
-    </div>
-  );
-}
-
-function ErrorLine() {
-  const { error } = useStudio();
-  if (!error) return null;
-  const name = error.kind === 'codex' ? 'Codex' : 'Claude';
-  const fix = error.missing ? (['install', `Instalar o ${name}`] as const) : error.fix === 'update_codex' ? (['update', 'Atualizar o Codex'] as const) : error.fix === 'git' ? (['git', 'Instalar o Git'] as const) : error.login ? (['login', 'Entrar na conta'] as const) : null;
-  return (
-    <div className="cv-error" role="alert" data-testid="cover-error">
-      <p>{error.message}</p>
-      <div className="row">
-        {fix && (
-          <button
-            className="btn small primary"
-            onClick={() =>
-              void window.diretor?.aiTerminal(error.kind, fix[0]).then((r) => (r.error ? showToast(r.error, true) : showToast('Siga a janela que abriu e depois tente de novo aqui.', false, { ms: 6000 })))
-            }
-            data-testid="cover-fix"
-          >
-            {fix[1]}
-          </button>
-        )}
-        <button className="btn small" onClick={studio.clearError}>
-          Fechar
-        </button>
-      </div>
-    </div>
-  );
-}
-
 /** O que a IA trouxe chega abaixo do que se vê: a lista rola até lá. */
 const reveal = (step: string) => (ok: boolean) => ok && requestAnimationFrame(() => document.querySelector(`[data-testid=${step}]`)?.scrollIntoView({ block: 'start', behavior: 'smooth' }));
 
 export function CoverPage() {
   const s = useSession();
   const c: Cover = s.project.cover ?? {};
+  const tall = coverTall(c, s.project.settings);
   useEffect(() => void studio.check(), []);
+  const scratch = (
+    <>
+      <TitleSteps c={c} />
+      <ThumbSteps c={c} tall={tall} />
+    </>
+  );
   return (
     <div className="cover-page">
       <section className="panel cv-steps">
         <div className="scroll">
-          <h2>Título e thumb</h2>
-          <p className="hint cv-why">Faça antes de gravar. É por eles que a pessoa decide clicar, e o vídeo é feito para cumprir o que os dois prometem.</p>
-          <TitleSteps c={c} />
-          <ThumbSteps c={c} />
+          <h2>{tall ? 'Título e capa' : 'Título e thumb'}</h2>
+          <div className="seg cv-turn" role="radiogroup" aria-label="Formato da capa">
+            <button role="radio" aria-checked={tall} className={tall ? 'on' : ''} title="Capa de Reels, TikTok e Shorts (1080×1920)" onClick={() => studio.turn(true)} data-testid="cover-tall">
+              Em pé
+            </button>
+            <button role="radio" aria-checked={!tall} className={tall ? '' : 'on'} title="Thumb do YouTube (1920×1080)" onClick={() => studio.turn(false)} data-testid="cover-wide">
+              Deitada
+            </button>
+          </div>
+          {tall ? (
+            <>
+              <CoverPicks />
+              <details className="cv-scratch">
+                <summary data-testid="cover-scratch">Criar do zero com a IA</summary>
+                <p className="hint">Para quando o vídeo não tem uma imagem boa, ou ainda nem foi gravado.</p>
+                {scratch}
+              </details>
+            </>
+          ) : (
+            <>
+              <p className="hint cv-why">Faça antes de gravar. É por eles que a pessoa decide clicar, e o vídeo é feito para cumprir o que os dois prometem.</p>
+              {scratch}
+            </>
+          )}
         </div>
       </section>
-      <ThumbStudio key={s.loads} c={c} hasVideo={s.project.clips.length > 0} />
+      <ThumbStudio key={s.loads} c={c} tall={tall} hasVideo={s.project.clips.length > 0} />
     </div>
   );
 }
@@ -237,14 +204,14 @@ function Reference({ c }: { c: Cover }) {
   );
 }
 
-function ThumbSteps({ c }: { c: Cover }) {
+function ThumbSteps({ c, tall }: { c: Cover; tall: boolean }) {
   const { job } = useStudio();
   const person = c.person ?? 'ia';
   const ideas = c.ideas ?? [];
   return (
     <div className="cv-step">
       <h3>
-        <b>3</b> Thumb
+        <b>3</b> {tall ? 'Capa' : 'Thumb'}
       </h3>
       <label className="cv-label">Quem aparece?</label>
       <div className="seg" role="radiogroup" aria-label="Quem aparece na thumb">
@@ -257,7 +224,7 @@ function ThumbSteps({ c }: { c: Cover }) {
       <label className="cv-label">Inspirar numa thumb que deu certo (opcional)</label>
       <Reference c={c} />
       <button className="btn primary cv-wide" disabled={!c.title || !!job} title={c.title ? undefined : 'Escolha o título antes: a thumb é a imagem dele.'} onClick={() => void studio.suggestIdeas().then(reveal('cover-ideas'))} data-testid="cover-ideas">
-        {Icon.spark} {ideas.length ? 'Outras 3 ideias' : 'Sugerir 3 ideias de thumb'}
+        {Icon.spark} {ideas.length ? 'Outras 3 ideias' : `Sugerir 3 ideias de ${tall ? 'capa' : 'thumb'}`}
       </button>
       {!c.title && <p className="hint">Escolha o título antes: a thumb é a imagem dele.</p>}
       {ideas.length > 0 && <Answered what="ideias" />}
@@ -290,7 +257,7 @@ function ThumbSteps({ c }: { c: Cover }) {
             onClick={() => void studio.build(n)}
             data-testid={`cover-build-${n}`}
           >
-            {c.pick === n ? 'Criar de novo' : 'Criar esta thumb'}
+            {c.pick === n ? 'Criar de novo' : `Criar esta ${tall ? 'capa' : 'thumb'}`}
           </button>
         </div>
       ))}
@@ -300,11 +267,12 @@ function ThumbSteps({ c }: { c: Cover }) {
 
 // ---------- a thumb ----------
 const SNAP = 14;
-const LINES_X = [COVER_W / 4, COVER_W / 2, (COVER_W * 3) / 4];
 
 const layerName = (l: CoverLayer): string => (l.kind === 'text' ? l.text.split('\n')[0].slice(0, 18) : l.role === 'scene' ? 'Cenário' : l.role === 'person' ? 'Pessoa' : 'Imagem');
 
-function ThumbStudio({ c, hasVideo }: { c: Cover; hasVideo: boolean }) {
+function ThumbStudio({ c, tall, hasVideo }: { c: Cover; tall: boolean; hasVideo: boolean }) {
+  const size = sizeOf(tall);
+  const { w: W, h: H } = size;
   const { job } = useStudio();
   useSyncExternalStore(coverImages.subscribe, coverImages.version);
   const [sel, setSel] = useState<string | null>(null);
@@ -323,11 +291,13 @@ function ThumbStudio({ c, hasVideo }: { c: Cover; hasVideo: boolean }) {
   useLayoutEffect(() => {
     const g = canvas.current?.getContext('2d');
     if (!g) return;
-    drawCover(g, c.bg, layers);
+    drawCover(g, c.bg, layers, size);
     const p = phone.current?.getContext('2d');
     if (!p) return;
     p.imageSmoothingQuality = 'high';
-    p.drawImage(canvas.current!, 0, 0, p.canvas.width, p.canvas.height);
+    // Em pé, o que aparece no perfil: o meio da capa, em 3:4.
+    if (tall) p.drawImage(canvas.current!, 0, PROFILE_CROP.y, W, PROFILE_CROP.h, 0, 0, p.canvas.width, p.canvas.height);
+    else p.drawImage(canvas.current!, 0, 0, p.canvas.width, p.canvas.height);
   });
   void fonts;
 
@@ -349,14 +319,14 @@ function ThumbStudio({ c, hasVideo }: { c: Cover; hasVideo: boolean }) {
     commit(next, dir > 0 ? 'Trazer para a frente' : 'Levar para trás');
   };
   const addText = () => {
-    const l: CoverText = { id: `txt${Date.now().toString(36)}`, kind: 'text', text: 'TEXTO', font: 'Montserrat', weight: 900, size: 200, color: '#ffffff', stroke: 17, strokeColor: '#000000', x: 960, y: 180, rot: 0 };
+    const l: CoverText = { id: `txt${Date.now().toString(36)}`, kind: 'text', text: 'TEXTO', font: 'Montserrat', weight: 900, size: 200, color: '#ffffff', stroke: tall ? 14 : 17, strokeColor: '#000000', x: W / 2, y: tall ? 1440 : 180, rot: 0, ...(tall ? { band: 55 } : {}) };
     setSel(l.id);
-    commit([...saved, l], 'Texto na thumb');
+    commit([...saved, l], tall ? 'Texto na capa' : 'Texto na thumb');
   };
 
   const at = (e: { clientX: number; clientY: number }) => {
     const r = box.current!.getBoundingClientRect();
-    return { x: ((e.clientX - r.left) / r.width) * COVER_W, y: ((e.clientY - r.top) / r.height) * COVER_H };
+    return { x: ((e.clientX - r.left) / r.width) * W, y: ((e.clientY - r.top) / r.height) * H };
   };
   /** Segue o mouse até soltar; `step` devolve a camada para cada posição. */
   const drag = (e: RPointerEvent, step: (p: { x: number; y: number }) => CoverLayer, label: string) => {
@@ -388,9 +358,9 @@ function ThumbStudio({ c, hasVideo }: { c: Cover; hasVideo: boolean }) {
       (q) => {
         let x = hit.x + q.x - p.x;
         const y = hit.y + q.y - p.y;
-        const line = LINES_X.find((v) => Math.abs(v - x) < SNAP);
+        const line = [W / 4, W / 2, (W * 3) / 4].find((v) => Math.abs(v - x) < SNAP);
         if (line !== undefined) x = line;
-        return { ...hit, x: Math.round(x), y: Math.round(Math.abs(y - COVER_H / 2) < SNAP ? COVER_H / 2 : y) };
+        return { ...hit, x: Math.round(x), y: Math.round(Math.abs(y - H / 2) < SNAP ? H / 2 : y) };
       },
       'Mover na thumb',
     );
@@ -411,9 +381,10 @@ function ThumbStudio({ c, hasVideo }: { c: Cover; hasVideo: boolean }) {
     change({ ...cur, x: cur.x + d[0] * k, y: cur.y + d[1] * k }, 'Mover na thumb');
   };
 
-  const notes = coverNotes({ ...c, layers });
+  const notes = coverNotes({ ...c, layers }, tall);
   const idea = c.pick !== undefined ? c.ideas?.[c.pick] : undefined;
-  const size = cur && layerBox(cur);
+  const box2 = cur && layerBox(cur);
+  const word = tall ? 'capa' : 'thumb';
   const gone = layers.filter((l): l is CoverImage => l.kind === 'image' && coverImage(l.path).failed);
   return (
     <section className="panel cv-studio">
@@ -427,33 +398,50 @@ function ThumbStudio({ c, hasVideo }: { c: Cover; hasVideo: boolean }) {
           <button className="btn small" onClick={() => void studio.bring('extra')} disabled={!!job}>
             {Icon.image} Imagem
           </button>
-          <button className="btn small" onClick={() => void studio.fromVideo()} disabled={!hasVideo || !!job} title={hasVideo ? 'O quadro onde a agulha está vira o cenário da thumb' : 'Vale quando o projeto já tem vídeo na linha do tempo'} data-testid="cover-from-video">
+          <button className="btn small" onClick={() => void studio.fromVideo()} disabled={!hasVideo || !!job} title={hasVideo ? 'O quadro onde a agulha está vira o fundo da capa' : 'Vale quando o projeto já tem vídeo na linha do tempo'} data-testid="cover-from-video">
             {Icon.snapshot} Quadro do vídeo
           </button>
-          <button className={`btn small ${grid ? 'on' : ''}`} aria-pressed={grid} onClick={() => setGrid(!grid)} title="Mostra a grade 3x3: um elemento grande em cada terço" data-testid="cover-grid">
-            Grade
+          <button
+            className={`btn small ${grid ? 'on' : ''}`}
+            aria-pressed={grid}
+            onClick={() => setGrid(!grid)}
+            title={tall ? 'O perfil do Instagram corta a capa em 3:4: mostra o que some lá' : 'Mostra a grade 3x3: um elemento grande em cada terço'}
+            data-testid="cover-grid"
+          >
+            {tall ? 'Corte do perfil' : 'Grade'}
           </button>
           <span className="spacer" />
           <button className="btn primary" disabled={!layers.length || !!job} onClick={() => void studio.save()} data-testid="cover-save">
-            {Icon.export} Salvar thumb
+            {Icon.export} {tall ? 'Baixar capa' : 'Salvar thumb'}
           </button>
         </div>
-        <div className="cv-canvas" ref={box} tabIndex={0} aria-label="Thumb" onPointerDown={onDown} onKeyDown={onKey} data-testid="cover-canvas">
-          <canvas ref={canvas} width={COVER_W} height={COVER_H} />
+        <div className={`cv-body ${tall ? 'tall' : ''}`}>
+        <div className={`cv-canvas ${tall ? 'tall' : ''}`} ref={box} tabIndex={0} aria-label={tall ? 'Capa' : 'Thumb'} onPointerDown={onDown} onKeyDown={onKey} data-testid="cover-canvas">
+          <canvas ref={canvas} width={W} height={H} />
           {!layers.length && (
             <div className="cv-empty">
-              <strong>A thumb aparece aqui</strong>
-              <span>Escolha o título e peça 3 ideias, ou monte a sua com Texto e Imagem.</span>
+              <strong>A {word} aparece aqui</strong>
+              <span>{tall ? 'Escolha um momento do vídeo ao lado, ou monte a sua com Texto e Imagem.' : 'Escolha o título e peça 3 ideias, ou monte a sua com Texto e Imagem.'}</span>
             </div>
           )}
-          {grid && <div className="cv-grid" aria-hidden="true" />}
-          {grid && (
+          {grid && !tall && <div className="cv-grid" aria-hidden="true" />}
+          {grid && tall && (
+            <>
+              <div className="cv-cut" style={{ top: 0, height: pct(PROFILE_CROP.y, H) }}>
+                some no perfil
+              </div>
+              <div className="cv-cut" style={{ bottom: 0, height: pct(H - PROFILE_CROP.y - PROFILE_CROP.h, H) }}>
+                some no perfil
+              </div>
+            </>
+          )}
+          {grid && !tall && (
             <div className="cv-time" style={{ left: pct(TIME_BOX.x, COVER_W), top: pct(TIME_BOX.y, COVER_H), width: pct(TIME_BOX.w, COVER_W), height: pct(TIME_BOX.h, COVER_H) }}>
               duração
             </div>
           )}
-          {cur && size && !cur.hidden && (
-            <div className="cv-sel" style={{ left: pct(cur.x - size.w / 2, COVER_W), top: pct(cur.y - size.h / 2, COVER_H), width: pct(size.w, COVER_W), height: pct(size.h, COVER_H), transform: `rotate(${cur.rot}deg)` }}>
+          {cur && box2 && !cur.hidden && (
+            <div className="cv-sel" style={{ left: pct(cur.x - box2.w / 2, W), top: pct(cur.y - box2.h / 2, H), width: pct(box2.w, W), height: pct(box2.h, H), transform: `rotate(${cur.rot}deg)` }}>
               {['tl', 'tr', 'bl', 'br'].map((k) => (
                 <i key={k} className={k} onPointerDown={(e) => onCorner(e, cur)} data-testid={`cover-corner-${k}`} />
               ))}
@@ -467,7 +455,7 @@ function ThumbStudio({ c, hasVideo }: { c: Cover; hasVideo: boolean }) {
         ))}
         <div className="cv-under">
           <div className="cv-edit">
-            <div className="cv-chips" role="group" aria-label="Camadas da thumb">
+            <div className="cv-chips" role="group" aria-label={`Camadas da ${word}`}>
               {[...layers].reverse().map((l) => (
                 <button key={l.id} className={`cv-chip ${sel === l.id ? 'on' : ''} ${l.hidden ? 'off' : ''}`} onClick={() => setSel(sel === l.id ? null : l.id)} data-testid={`cover-layer-${l.id}`}>
                   {l.kind === 'text' ? Icon.text : Icon.image} {layerName(l)}
@@ -481,20 +469,31 @@ function ThumbStudio({ c, hasVideo }: { c: Cover; hasVideo: boolean }) {
               </>
             )}
             {cur ? (
-              <LayerProps l={cur} live={setLive} change={change} remove={() => remove(cur.id)} move={(d) => move(cur.id, d)} />
+              <LayerProps key={cur.id} l={cur} W={W} live={setLive} change={change} remove={() => remove(cur.id)} move={(d) => move(cur.id, d)} />
             ) : (
-              layers.length > 0 && <p className="hint">Clique numa parte da thumb para mover ou ajustar.</p>
+              layers.length > 0 && <p className="hint">Clique numa parte da {word} para mover ou ajustar.</p>
             )}
           </div>
           <div className="cv-side">
-            <div className="cv-phone" title="Do tamanho que aparece no celular">
-              <div className="cv-phone-img">
-                <canvas ref={phone} width={504} height={284} />
-                <span>10:24</span>
+            {tall ? (
+              <div className="cv-profile" title="No perfil do Instagram a capa aparece deste jeito, entre as outras">
+                <div>
+                  <i />
+                  <canvas ref={phone} width={264} height={352} />
+                  <i />
+                </div>
+                <small>No perfil fica deste tamanho</small>
               </div>
-              <strong>{c.title || 'O título aparece aqui'}</strong>
-              <small>No celular fica deste tamanho</small>
-            </div>
+            ) : (
+              <div className="cv-phone" title="Do tamanho que aparece no celular">
+                <div className="cv-phone-img">
+                  <canvas ref={phone} width={504} height={284} />
+                  <span>10:24</span>
+                </div>
+                <strong>{c.title || 'O título aparece aqui'}</strong>
+                <small>No celular fica deste tamanho</small>
+              </div>
+            )}
             <ul className="cv-notes" data-testid="cover-notes">
               {notes.map((n) => (
                 <li key={n.text} className={n.ok ? 'ok' : 'warn'}>
@@ -513,6 +512,7 @@ function ThumbStudio({ c, hasVideo }: { c: Cover; hasVideo: boolean }) {
               </div>
             )}
           </div>
+        </div>
         </div>
       </div>
     </section>
@@ -580,7 +580,37 @@ function Slide(props: { label: string; value: number; min: number; max: number; 
   );
 }
 
-function LayerProps({ l, live, change, remove, move }: { l: CoverLayer; live: (l: CoverLayer) => void; change: (l: CoverLayer, label: string) => void; remove: () => void; move: (d: 1 | -1) => void }) {
+/** Os textos do próprio vídeo que aparecem no quadro: dá para tirar um (ele briga com a frase) ou trazer a legenda de volta. */
+function StillTexts({ l }: { l: CoverImage }) {
+  const s = useSession();
+  const { job } = useStudio();
+  const [busy, setBusy] = useState(false);
+  const still = l.still!;
+  const texts = titlesAt(s.project, still.at);
+  if (!texts.length) return null;
+  const toggle = async (id: string) => {
+    setBusy(true);
+    await studio.still(still.at, still.hide.includes(id) ? still.hide.filter((h) => h !== id) : [...still.hide, id]);
+    setBusy(false);
+  };
+  return (
+    <div>
+      <label className="cv-label">Textos do vídeo neste quadro</label>
+      <div className="cv-chips">
+        {texts.map((t) => {
+          const on = !still.hide.includes(t.id);
+          return (
+            <button key={t.id} className={`cv-chip ${on ? 'on' : 'off'}`} aria-pressed={on} disabled={busy || !!job} title={on ? 'Clique para tirar da capa' : 'Clique para mostrar na capa'} onClick={() => void toggle(t.id)} data-testid={`cover-still-${t.id}`}>
+              {t.text}
+            </button>
+          );
+        })}
+      </div>
+    </div>
+  );
+}
+
+function LayerProps({ l, W, live, change, remove, move }: { l: CoverLayer; W: number; live: (l: CoverLayer) => void; change: (l: CoverLayer, label: string) => void; remove: () => void; move: (d: 1 | -1) => void }) {
   const slide = <K extends string>(label: string, key: K, min: number, max: number, unit = '', testId?: string): ReactNode => (
     <Slide label={label} value={(l as unknown as Record<K, number>)[key]} min={min} max={max} unit={unit} testId={testId} onLive={(v) => live({ ...l, [key]: v } as CoverLayer)} onDone={(v) => change({ ...l, [key]: v } as CoverLayer, `${label} na thumb`)} />
   );
@@ -596,11 +626,13 @@ function LayerProps({ l, live, change, remove, move }: { l: CoverLayer; live: (l
           </div>
           <Slide label="Tamanho" value={l.size} min={60} max={500} onLive={(v) => live(scaled(l, v / l.size))} onDone={(v) => change(scaled(l, v / l.size), 'Tamanho do texto')} testId="cover-size" />
           {slide('Contorno', 'stroke', 0, 60)}
+          <Slide label="Fundo" value={l.band ?? 0} min={0} max={100} onLive={(v) => live({ ...l, band: v })} onDone={(v) => change({ ...l, band: v }, 'Fundo escuro do texto')} testId="cover-band" />
           {slide('Giro', 'rot', -45, 45, '°')}
         </>
       ) : (
         <>
-          <Slide label="Tamanho" value={Math.round((l.w / COVER_W) * 100)} min={5} max={250} unit="%" onLive={(v) => live({ ...l, w: (v / 100) * COVER_W })} onDone={(v) => change({ ...l, w: (v / 100) * COVER_W }, 'Tamanho da imagem')} testId="cover-size" />
+          {l.still && <StillTexts l={l} />}
+          <Slide label="Tamanho" value={Math.round((l.w / W) * 100)} min={5} max={250} unit="%" onLive={(v) => live({ ...l, w: (v / 100) * W })} onDone={(v) => change({ ...l, w: (v / 100) * W }, 'Tamanho da imagem')} testId="cover-size" />
           {slide('Cores', 'sat', 0, 200, '%')}
           {slide('Luz', 'light', 40, 180, '%')}
           {l.role !== 'scene' && (

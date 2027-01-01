@@ -4,6 +4,11 @@ Este arquivo registra mudanças para quem usa o Diretor e para continuar o traba
 
 ## Ainda não publicado
 
+- **Capa para vídeos curtos:** num vídeo em pé, a tela Exportar mostra sozinha até quatro capas tiradas dos momentos mais bonitos do próprio vídeo, sem a legenda. Escolha uma e clique em **Baixar capa** (PNG ou JPG, 1080×1920). Não usa IA nem gasta o plano.
+  - **Com frase, pela IA:** com um clique, a IA escolhe três quadros e escreve uma frase curta e grande em cada um, só com o que o vídeo diz.
+  - **Ajustar** abre a capa na tela Título e thumb, que agora tem **Em pé** e **Deitada**: mude a frase, a cor, o lugar e a faixa escura de trás, e tire ou ponha de volta cada texto do vídeo que aparece no quadro. Criar a capa do zero com a IA também funciona em pé.
+  - **Corte do perfil** mostra o que o Instagram esconde na grade do perfil, e a tela avisa quando a frase fica cortada lá.
+  - Pela IA: `suggest_covers` mostra os quadros e `create_cover` grava a capa, sem trocar a que você já montou.
 - **Vídeo novo começa por duas perguntas,** no resumo do pedido (Completar pedido): **qual estilo usar** e se você quer **fazer o título e a thumb antes**.
   - **Estilo:** aparecem os estilos guardados em Mídia › Estilos. Os que você marcar com **Já vir marcado nos vídeos novos** (na janela Estilos) já vêm escolhidos; dá para trocar, juntar ou ficar sem estilo na hora, e escolher só algumas partes.
   - **Título e thumb:** “Fazer antes” abre a tela Título e thumb e guarda o pedido no chat; “Depois” manda direto. Com o título já escolhido, a pergunta some e o título vai no resumo, para o vídeo cumprir o que ele promete. Não pergunta quando o pedido já fala da thumb.
