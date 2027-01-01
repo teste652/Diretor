@@ -37,6 +37,8 @@ import {
   reportText,
   SPEECH_QUESTION,
   SPEECH_STOP,
+  SPEECH_WARNING_LIMIT,
+  warningsLimited,
   waitingAnswer,
   warningLines,
   restTimes,
@@ -674,6 +676,24 @@ describe('a resposta da IA', () => {
       expect(reportText(e)).toContain('PARA OUVIR COM ATENÇÃO (avisos, não são notas)\n- corte sem pausa entre as palavras: 3,2s, 7,9s');
       expect(evaluationJson(e).avisos_de_fala).toEqual(warnings);
       expect(parseEvaluation(JSON.parse(JSON.stringify(e)))).toEqual(e);
+    });
+
+    it('vídeo já exportado: a lista de avisos, mesmo vazia, diz que só os cortes de imagem aparecem; no projeto aberto, não', () => {
+      const file = made(facts({ origem: 'midia' }));
+      expect(file.avisos_de_fala).toBeUndefined();
+      expect(warningsLimited(file)).toBe(true);
+      expect(reportText(file)).toContain('PARA OUVIR COM ATENÇÃO (avisos, não são notas)\n- Nenhum segundo para avisar.\nAqui só vejo cortes de imagem. Cortes só na fala não aparecem.');
+      expect(evaluationJson(file).limite_dos_avisos_de_fala).toBe(SPEECH_WARNING_LIMIT);
+      const link = made(facts({ origem: 'link' }), {}, [{ tipo: 'imagem_parada', de_s: 12, ate_s: 12.5 }]);
+      expect(reportText(link)).toContain('- imagem parada: 12s a 12,5s\nAqui só vejo cortes de imagem. Cortes só na fala não aparecem.');
+      const project = made(facts({ origem: 'projeto' }));
+      expect(warningsLimited(project)).toBe(false);
+      expect(reportText(project)).not.toContain('PARA OUVIR COM ATENÇÃO');
+      expect(evaluationJson(project).limite_dos_avisos_de_fala).toBeUndefined();
+      // Sem pergunta (ninguém fala), não há lista nem aviso do limite.
+      const quiet = made(facts({ fala: [], fala_obs: 'ninguém fala no vídeo' }));
+      expect(warningsLimited(quiet)).toBe(false);
+      expect(reportText(quiet)).not.toContain('Aqui só vejo cortes de imagem');
     });
 
     it('resposta com o filtro de outra versão é recusada, com o motivo', () => {

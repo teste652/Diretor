@@ -60,6 +60,7 @@
 .sf-listen { margin-top: 10px; font-size: 13px; }
 .sf-listen p { margin: 0; }
 .sf-listen ul { margin: 4px 0 0; padding-left: 18px; }
+.sf-listen p.sf-listen-limit { margin-top: 6px; color: var(--warn); }
 .sf-proof { margin-bottom: 6px; font-size: 13px; }
 .sf-proof summary { cursor: pointer; color: var(--muted); }
 .sf-proof summary strong { color: var(--text); }

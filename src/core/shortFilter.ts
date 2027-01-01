@@ -1129,6 +1129,10 @@ export const SPEECH_QUESTION = 'Ouviu o vídeo inteiro? A fala soa natural?';
 export const WAITING_WORDS = 'falta ouvir';
 /** Quando o criador respondeu "não": este não é sugestão. */
 export const SPEECH_STOP = 'Não poste antes de corrigir a fala';
+/** Num vídeo já exportado (arquivo ou link), o que os avisos para ouvir não alcançam. Vai junto da lista, mesmo vazia: lista vazia não quer dizer fala conferida. */
+export const SPEECH_WARNING_LIMIT = 'Aqui só vejo cortes de imagem. Cortes só na fala não aparecem';
+/** A avaliação tem pergunta sobre a fala e veio de um vídeo pronto: os cortes da própria fala não são conhecidos. */
+export const warningsLimited = (e: Pick<Evaluation, 'origem' | 'perguntas'>): boolean => !!e.perguntas?.length && e.origem.tipo !== 'projeto';
 export const SPEECH_WARNING_WORDS: Record<SpeechWarningKind, string> = { corte_sem_pausa: 'corte sem pausa entre as palavras', imagem_parada: 'imagem parada', silencio_total: 'silêncio total' };
 const questionOf = (c: FilterCriterion): string => (c.fatos.obrigatorios.includes('fala') ? SPEECH_QUESTION : `${c.criterio.replace(/[.?!]+$/, '')}?`);
 /** Falta alguma resposta do criador. Não é avaliação parcial: o veredito vale, mas ainda falta ouvir. */
@@ -1416,7 +1420,9 @@ export function reportText(e: Evaluation): string {
     'NOTAS (bloco | código | nota | segundo | motivo)',
     ...sortedCriteria(e).map((c) => `${c.bloco_nome} | ${c.codigo} ${c.criterio} | ${c.nota_nome}${c.pesa_no_veredito === false ? ' (sugestão)' : ''}${c.criterio_inicial ? ' (critério inicial)' : ''} | ${criterionSecond(e, c) || 'sem segundo'} | ${c.motivo}`),
     ...(e.perguntas?.length ? ['', 'PERGUNTA AO CRIADOR', ...e.perguntas.map((q) => `${q.codigo} ${q.pergunta} ${q.resposta === null ? 'Sem resposta ainda.' : q.resposta === 'sim' ? 'Sim.' : 'Não.'}`)] : []),
-    ...(e.avisos_de_fala?.length ? ['PARA OUVIR COM ATENÇÃO (avisos, não são notas)', ...warningLines(e.avisos_de_fala).map((l) => `- ${l}`)] : []),
+    ...(e.avisos_de_fala?.length || warningsLimited(e)
+      ? ['PARA OUVIR COM ATENÇÃO (avisos, não são notas)', ...(e.avisos_de_fala?.length ? warningLines(e.avisos_de_fala).map((l) => `- ${l}`) : ['- Nenhum segundo para avisar.']), ...(warningsLimited(e) ? [`${SPEECH_WARNING_LIMIT}.`] : [])]
+      : []),
     '',
     'CORREÇÕES',
     ...(e.correcoes.length ? e.correcoes.map((c) => `${c.prioridade}. ${c.o_que_fazer}${c.origem_s ? ` (trecho de ${secText(c.origem_s[0])} a ${secText(c.origem_s[1])}${c.destino_s !== null ? `, para ${secText(c.destino_s)}` : ''})` : ''}`) : ['Nenhuma.']),
@@ -1449,6 +1455,7 @@ export function evaluationJson(e: Evaluation): Record<string, unknown> {
     avaliacao_parcial: e.avaliacao_parcial,
     ...(e.perguntas?.length ? { perguntas: e.perguntas.map((q) => ({ codigo: q.codigo, pergunta: q.pergunta, resposta: q.resposta })), falta_ouvir: waitingAnswer(e), ...(answeredNo(e) ? { aviso: SPEECH_STOP } : {}) } : {}),
     ...(e.avisos_de_fala?.length ? { avisos_de_fala: e.avisos_de_fala } : {}),
+    ...(warningsLimited(e) ? { limite_dos_avisos_de_fala: SPEECH_WARNING_LIMIT } : {}),
     resumo: e.resumo,
     correcoes: e.correcoes,
     limites: e.limites,

@@ -17013,6 +17013,8 @@ await app.close();
     const faltaOuvir = (await T('filter-waiting').textContent()) ?? '';
     const perguntaNaTela = (await T('filter-ask').locator('strong').textContent()) ?? '';
     const ouvir = await T('filter-listen').locator('li').allTextContents();
+    // Num vídeo já exportado, a lista avisa o que não alcança.
+    const limiteDosAvisos = (await T('filter-listen-limit').textContent()) ?? '';
     const pedidoDaIa = pedidos().slice(pedidosAntes).map((x) => [x.text, ...(x.args ?? [])].join('\n')).join('\n');
     await T('filter-ask').scrollIntoViewIfNeeded();
     await foto('6c-pergunta-ao-criador');
@@ -17025,8 +17027,8 @@ await app.close();
     );
     check(
       'Filtro, segundos para ouvir: o corte de imagem com a voz soando, a imagem parada por mais de 0,2 s e o silêncio total entram como avisos (a pausa natural não), sem mudar nota',
-      tipos.length === 3 && tipos[0][0] === 'corte_sem_pausa' && perto(tipos[0][1], 4) && tipos[1][0] === 'imagem_parada' && perto(tipos[1][1], 2) && perto(tipos[1][2], 2.5) && tipos[2][0] === 'silencio_total' && perto(tipos[2][1], 5.2) && perto(tipos[2][2], 5.7) && ouvir.length === 3 && /corte sem pausa entre as palavras: 4(,0\d)?s/.test(ouvir[0]) && /imagem parada/.test(ouvir[1]) && /silêncio total/.test(ouvir[2]),
-      JSON.stringify({ tipos, ouvir }),
+      tipos.length === 3 && tipos[0][0] === 'corte_sem_pausa' && perto(tipos[0][1], 4) && tipos[1][0] === 'imagem_parada' && perto(tipos[1][1], 2) && perto(tipos[1][2], 2.5) && tipos[2][0] === 'silencio_total' && perto(tipos[2][1], 5.2) && perto(tipos[2][2], 5.7) && limiteDosAvisos === 'Aqui só vejo cortes de imagem. Cortes só na fala não aparecem.' && ouvir.length === 3 && /corte sem pausa entre as palavras: 4(,0\d)?s/.test(ouvir[0]) && /imagem parada/.test(ouvir[1]) && /silêncio total/.test(ouvir[2]),
+      JSON.stringify({ tipos, ouvir, limiteDosAvisos }),
     );
     await T('filter-ask-nao').click();
     await pageF.waitForFunction(() => window.__diretor.shortFilter.get().current?.perguntas?.[0]?.resposta === 'nao', null, { timeout: 5000 });

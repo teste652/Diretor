@@ -3,7 +3,7 @@
 // shortFilterStudio.ts; os critérios, num arquivo de dados com versão (src/core/shortFilter/filtro-videos-curtos-<versão>.json).
 import { useEffect, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore } from 'react';
 import { projectDuration } from '../core/model';
-import { answeredNo, criterionSecond, type Evaluation, type EvaluationEntry, evaluationJson, FILTER_MAX_SECONDS, HOOK_WORDS, postIndicators, reportText, secText, sortedCriteria, SOURCE_WORDS, SPEECH_STOP, verdictWhy, waitingAnswer, WAITING_WORDS, warningLines } from '../core/shortFilter';
+import { answeredNo, criterionSecond, type Evaluation, type EvaluationEntry, evaluationJson, FILTER_MAX_SECONDS, HOOK_WORDS, postIndicators, reportText, secText, sortedCriteria, SOURCE_WORDS, SPEECH_WARNING_LIMIT, warningsLimited, SPEECH_STOP, verdictWhy, waitingAnswer, WAITING_WORDS, warningLines } from '../core/shortFilter';
 import { answeredByText } from '../shared/aiModels';
 import { AskModel } from './AskModel';
 import { studio } from './coverStudio';
@@ -528,15 +528,26 @@ function Detail({ e, onDelete }: { e: Evaluation; onDelete: (x: EvaluationEntry)
             <p className="hint">
               {q.codigo} · {q.criterio}. {q.como_checar}.
             </p>
-            {lines.length > 0 && (
+            {(lines.length > 0 || warningsLimited(e)) && (
               <div className="sf-listen" data-testid="filter-listen">
-                <p>Ouça com atenção estes segundos (são avisos, não notas):</p>
-                <ul>
-                  {lines.map((l) => (
-                    <li key={l}>{l}</li>
-                  ))}
-                </ul>
-                {e.origem.tipo !== 'projeto' && e.avisos_de_fala?.some((a) => a.tipo === 'corte_sem_pausa') && <p className="hint">Num vídeo pronto o Diretor só enxerga o corte da imagem: uma troca de imagem com a fala corrida também aparece aqui. Avaliando o projeto aberto, ele avisa só os cortes da fala.</p>}
+                {lines.length > 0 ? (
+                  <>
+                    <p>Ouça com atenção estes segundos (são avisos, não notas):</p>
+                    <ul>
+                      {lines.map((l) => (
+                        <li key={l}>{l}</li>
+                      ))}
+                    </ul>
+                  </>
+                ) : (
+                  <p>Nenhum segundo para avisar.</p>
+                )}
+                {/* Num vídeo já exportado, a lista (mesmo vazia) não cobre os cortes feitos só na fala. */}
+                {warningsLimited(e) && (
+                  <p className="sf-listen-limit" data-testid="filter-listen-limit">
+                    {SPEECH_WARNING_LIMIT}.
+                  </p>
+                )}
               </div>
             )}
           </div>
