@@ -124,3 +124,33 @@ body:has(.projects-home) .toast { bottom: 28px; }
 .open-request-text strong { overflow-wrap: anywhere; font-size: 14.5px; }
 .open-request-text p { margin: 4px 0 0; color: var(--muted); font-size: 13px; line-height: 1.45; overflow-wrap: anywhere; }
 .open-request-actions { display: flex; justify-content: flex-end; gap: 8px; width: 100%; margin-top: 6px; }
+
+/* ---------- Diretor no celular ---------- */
+.phone-dialog { width: min(560px, calc(100vw - 24px)); }
+.phone-steps { margin: 4px 0; padding-left: 20px; display: flex; flex-direction: column; gap: 14px; font-size: 13.5px; line-height: 1.5; }
+.phone-steps li > span, .phone-steps label { display: block; }
+.phone-links { display: flex !important; gap: 8px; margin-top: 7px; }
+.phone-steps .input { width: 100%; margin-top: 7px; }
+.phone-accounts, .phone-row { display: flex; align-items: center; flex-wrap: wrap; gap: 8px; font-size: 13.5px; }
+.phone-row { padding: 10px 0; }
+.phone-row > span { flex: 1; min-width: 0; overflow-wrap: anywhere; }
+.phone-error { color: var(--warn) !important; }
+.phone-alone { border-bottom: 1px solid var(--line); font-size: 14px; }
+.phone-notes { margin: 0; padding-left: 18px; color: var(--muted); font-size: 12.5px; line-height: 1.5; }
+.phone-pair { display: flex; align-items: center; gap: 18px; padding: 10px 0; }
+.phone-qr { width: 210px; height: 210px; flex: none; border-radius: 10px; }
+.phone-queue { display: flex; flex-direction: column; }
+.phone-task { display: flex; align-items: center; gap: 8px; padding: 10px 0; border-bottom: 1px solid var(--line); font-size: 13.5px; }
+.phone-task > span { flex: 1; min-width: 0; display: flex; flex-direction: column; gap: 2px; }
+.phone-task small { color: var(--muted); font-size: 12.5px; }
+.phone-task .phone-want { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: var(--text); }
+.phone-off { margin-right: auto; }
+.phone-sure { margin-right: auto; align-self: center; color: var(--muted); font-size: 13px; line-height: 1.4; }
+.phone-pill {
+  position: fixed; top: 64px; left: 50%; transform: translateX(-50%); z-index: 69; -webkit-app-region: no-drag;
+  display: flex; align-items: center; gap: 16px; max-width: min(520px, calc(100vw - 32px)); padding: 10px 10px 10px 16px;
+  border: 1px solid var(--accent); border-radius: 14px; background: var(--panel); box-shadow: 0 10px 32px rgba(0, 0, 0, 0.5);
+}
+.phone-pill > span { min-width: 0; display: flex; flex-direction: column; font-size: 13.5px; }
+.phone-pill b { font-weight: 600; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.phone-pill small { color: var(--muted); font-size: 12.5px; }

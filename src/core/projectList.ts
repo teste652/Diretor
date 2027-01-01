@@ -11,6 +11,8 @@ export const pathKey = (path: string): string => path.replace(/\\/g, '/').toLowe
 
 /** Um projeto da lista, como a tela Projetos mostra. */
 export interface ProjectCard {
+  /** O id na lista (o caminho muda ao renomear; este não). */
+  id: string;
   path: string;
   name: string;
   width: number;

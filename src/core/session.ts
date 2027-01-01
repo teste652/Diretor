@@ -308,6 +308,8 @@ export class EditorSession {
   dirty = false;
   activity: ActivityEntry[] = [];
   notes: UserNote[] = [];
+  /** Um pedido do celular em andamento: cada etapa da IA entra na hora, mesmo com o "aplicar direto" desligado. */
+  applyDirect = false;
   settings: Settings = { economy: true, contextCeilingBytes: 6000, autoApply: false, pexelsKey: '' };
   /**
    * Pedido do assistente para enviar um contexto maior que o teto. `scope` é o
@@ -1190,7 +1192,7 @@ export class EditorSession {
         if (firstTarget && !this.selection.clipIds.length) this.selection = { clipIds: [firstTarget] };
         this.emit();
         // Aplicar direto: a etapa entra no projeto na hora, sem esperar o Aceitar (Ctrl+Z desfaz).
-        if (this.settings.autoApply) this.acceptStep(p.id, true);
+        if (this.settings.autoApply || this.applyDirect) this.acceptStep(p.id, true);
         return;
       } catch (e) {
         s.status = 'invalid';

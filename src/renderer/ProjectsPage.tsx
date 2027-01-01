@@ -13,6 +13,7 @@ import { ContextMenu } from './ContextMenu';
 import { Icon } from './ui';
 import { UpdateButton } from './UpdateButton';
 import { CacheSpaceButton } from './CacheSpace';
+import { PhoneButton } from './PhoneDialog';
 import { mediaUrl } from './video';
 
 /** Caixinha na proporção do projeto, no lugar da miniatura que ainda não existe. */
@@ -274,6 +275,7 @@ export function ProjectsPage({ version }: { version: string | null }) {
         <UpdateButton place="home" />
         <span className="spacer" />
         <Activity />
+        <PhoneButton />
         <CacheSpaceButton />
       </header>
       <div className="ph-scroll">

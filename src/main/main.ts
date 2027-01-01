@@ -40,6 +40,7 @@ import { registerCover } from './cover';
 import { registerMoments } from './moments';
 import { registerStyles } from './styles';
 import { registerShortFilter } from './shortFilter';
+import { registerPhone } from './phone';
 import { registerErases } from './erases';
 import { registerFrameReaders } from './frameReader';
 import { registerReferenceAnalyzer, type ReferenceRequest } from './referenceAnalyzer';
@@ -150,6 +151,15 @@ const separating = registerSeparate({ ffmpegPath: () => ffmpegPath() || null, ge
 const moments = registerMoments(downloader.reader);
 const styles = registerStyles({ ffmpegPath: () => ffmpegPath() || null });
 registerShortFilter({ ffmpegPath: () => ffmpegPath() || null, window: () => win });
+/** Um pedido do celular em andamento: a janela não pode ser segurada em segundo plano. */
+let phoneWorking = false;
+const phone = registerPhone({
+  window: () => win,
+  working: (on) => {
+    phoneWorking = on;
+    exportPace();
+  },
+});
 const covers = registerCover({ still: cutouts.still, window: () => win, workDir: () => join(app.getPath('userData'), 'ia-thumb') });
 
 // Apagar do vídeo (riscos e manchas refeitos com os quadros vizinhos): conta pesada, num processo à parte.
@@ -725,7 +735,7 @@ let unthrottled = false;
 function exportPace(): void {
   const busy = [...jobs.values()].some((j) => !j.cache);
   // Já na conferência dos vídeos e imagens, antes de haver um ffmpeg gravando.
-  const awake = busy || preparing;
+  const awake = busy || preparing || phoneWorking;
   if (awake !== unthrottled) {
     unthrottled = awake;
     try {
@@ -1660,6 +1670,7 @@ app.whenReady().then(async () => {
   protocol.handle('media', serveMedia);
   createWindow();
   clearAiImages();
+  phone.start();
   // A limpeza do cache espera o projeto abrir (as cópias dele ficam protegidas) e a prévia começar.
   setTimeout(() => cacheSpace.auto(), Number(process.env.DIRETOR_CACHE_CLEAN_MS) >= 0 && process.env.DIRETOR_CACHE_CLEAN_MS ? Number(process.env.DIRETOR_CACHE_CLEAN_MS) : 30_000);
   iniciarAtualizacao({
@@ -1667,6 +1678,7 @@ app.whenReady().then(async () => {
     // O que um reinício sozinho (para atualizar) interromperia, do lado do processo principal.
     ocupado: () => {
       if ([...jobs.values()].some((j) => !j.cache)) return 'Exportando um vídeo';
+      if (phone.active()) return 'Fazendo um pedido do celular';
       if (screenRecord.active()) return 'Gravando a tela';
       if (downloader.active()) return 'Baixando vídeos';
       if (aiRuns.size) return 'A IA está respondendo';
@@ -1711,6 +1723,7 @@ app.on('will-quit', (event) => {
   covers.stopAll();
   moments.stopAll();
   styles.stopAll();
+  phone.stop();
   if (!jobs.size && !downloader.active() && !proxies.active() && !audioCache.active()) return;
   event.preventDefault();
   void Promise.all([abortAllExports(), downloader.stopAll(), proxies.stopAll(), audioCache.stopAll()]).finally(() => app.quit());

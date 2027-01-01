@@ -266,7 +266,33 @@ const tool = async (name, args = {}) => {
 const exporting = /\bexporta/i.test(text);
 const ctx = exporting ? null : await tool('get_context');
 const clipId = ctx?.selection?.[0]?.id;
-if (exporting) {
+if (/^\[Pedido feito pelo celular/.test(text)) {
+  // O pedido do celular: lê o projeto, põe um título em cada marcação (ou o que a marcação manda), e termina com uma linha
+  // para cada uma. "limite-teste": o uso da assinatura acabou no meio, com uma edição já feita.
+  const conferir = async (ops) => {
+    await tool('create_visual_reference', { frames: [{ time: 0, layers: [] }] });
+    await tool('preview_visual_edit', { baseRevision: ctx.revision, times: [0], ops });
+  };
+  if (/limite-teste/.test(text)) {
+    const ops = [{ op: 'addClip', clip: { kind: 'title', id: 'metade', text: 'METADE', start: 0, duration: 1 } }];
+    await conferir(ops);
+    const p = await tool('propose_edit', { requestId: randomUUID(), baseRevision: ctx.revision, title: 'Pela metade', summary: '', steps: [{ label: 'Metade', ops }] });
+    if (process.env.DIRETOR_IA_LOG) appendFileSync(process.env.DIRETOR_IA_LOG, JSON.stringify({ celular: p }) + '\n');
+    finish(false, "You've hit your session limit · resets 3pm");
+    process.exit(1);
+  }
+  if (/devagar-teste/.test(text)) await new Promise((r) => setTimeout(r, 60_000));
+  const marcas = [...text.matchAll(/^(\d+)\. Em [\d:]+ \(([\d.]+) s\), "Celular \d+": (.*)$/gm)].map((m) => ({ n: Number(m[1]), at: Number(m[2]), text: m[3] }));
+  // Um roteiro, como a IA às vezes manda mesmo sem precisar: não pode segurar a edição.
+  const board = await tool('propose_storyboard', { title: 'Plano', scenes: [{ start: 0, end: 2, title: 'Um', what: 'Título' }] });
+  const ok = marcas.filter((m) => !/impossível/.test(m.text));
+  const steps = ok.map((m) => ({ label: `Marca ${m.n}`, ops: [{ op: 'addClip', clip: { kind: 'title', text: `PEDIDO ${m.n}`, start: m.at, duration: 1 } }] }));
+  if (steps.length) await conferir(steps.flatMap((s) => s.ops));
+  const p = steps.length ? await tool('propose_edit', { requestId: randomUUID(), baseRevision: ctx.revision, title: 'Pedido do celular', summary: '', steps }) : {};
+  if (process.env.DIRETOR_IA_LOG) appendFileSync(process.env.DIRETOR_IA_LOG, JSON.stringify({ celular: p, roteiro: board.status, etiquetas: ctx.etiquetas }) + '\n');
+  say(['Pronto.', ...marcas.map((m) => (/impossível/.test(m.text) ? `${m.n}: NÃO DEU: isso faz parte do vídeo gravado` : `**${m.n}**: Pus o título PEDIDO ${m.n}`)), ...(/^Pedido para o vídeo todo/m.test(text) ? ['Geral: Deixei como está'] : [])].join('\n'));
+  finish(true);
+} else if (exporting) {
   const a = await tool('export_video', { format: 'vertical', platform: 'tiktok' });
   const b = await tool('export_video', { format: 'youtube' });
   const ok = !!(a.queued && b.queued);
