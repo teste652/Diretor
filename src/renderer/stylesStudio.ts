@@ -7,6 +7,7 @@ import { userFontList } from '../core/fonts';
 import type { MediaItem } from '../core/model';
 import { type AnimEvent, CUT_BEFORE, CUT_FRAMES, CUT_SPAN, designTimes, eventStats, flatColors, hookTimes, pickCuts, pickEvents, type Pixels, tonesOf, withCuts } from '../core/styleMeasure';
 import {
+  addToOwn,
   type BlockId,
   builtInFonts,
   filledBlocks,
@@ -15,6 +16,12 @@ import {
   measureOf,
   mentionedStyles,
   mixStyles,
+  OWN_STYLE_NAME,
+  OWN_STYLE_RULES,
+  ownStyle,
+  ownStylePrompt,
+  type OwnReading,
+  parseOwnReading,
   parseReading,
   picksLabel,
   STYLE_MAX_SECONDS,
@@ -68,7 +75,10 @@ interface StylesState {
   undo: VideoStyle | null;
   /** O vídeo passa do limite (ou não diz a duração): falta escolher o pedaço. */
   choosing: Target | null;
-  busy: { since: number; title: string; steps: Record<StyleStep, StepState> } | null;
+  /** `own`: não há vídeo, a IA só arruma o que a pessoa escreveu (Meu estilo). */
+  busy: { since: number; title: string; steps: Record<StyleStep, StepState>; own?: true } | null;
+  /** A IA está arrumando o que a pessoa contou a mais no estilo próprio aberto. */
+  telling: boolean;
   error: StylesError | null;
   /** O que vai junto do próximo pedido no chat. */
   picks: StylePick[];
@@ -76,7 +86,7 @@ interface StylesState {
   asking: string[];
 }
 
-let state: StylesState = { open: false, view: 'novo', entries: [], loaded: false, current: null, undo: null, choosing: null, busy: null, error: null, picks: [], asking: [] };
+let state: StylesState = { open: false, view: 'novo', entries: [], loaded: false, current: null, undo: null, choosing: null, busy: null, telling: false, error: null, picks: [], asking: [] };
 const listeners = new Set<() => void>();
 const set = (patch: Partial<StylesState>) => {
   state = { ...state, ...patch };
@@ -110,10 +120,10 @@ interface Material {
   cuts: { t: number; img: ImageBitmap }[];
 }
 
-async function work(title: string, first: Partial<Record<StyleStep, StepState>>, fn: (alive: () => void) => Promise<VideoStyle>): Promise<VideoStyle | null> {
+async function work(title: string, first: Partial<Record<StyleStep, StepState>>, fn: (alive: () => void) => Promise<VideoStyle>, own = false): Promise<VideoStyle | null> {
   const me = ++turn;
   halt = null;
-  set({ busy: { since: Date.now(), title, steps: { baixar: WAIT, medir: WAIT, quadros: WAIT, fala: WAIT, ia: WAIT, ...first } }, error: null, choosing: null, view: 'novo' });
+  set({ busy: { since: Date.now(), title, steps: { baixar: WAIT, medir: WAIT, quadros: WAIT, fala: WAIT, ia: WAIT, ...first }, ...(own ? { own: true as const } : {}) }, error: null, choosing: null, view: 'novo' });
   const alive = () => {
     if (me !== turn) throw new Halt({ message: '' });
   };
@@ -432,6 +442,22 @@ async function analyze(t: Target, section: Section | null, name?: string): Promi
   });
 }
 
+/** Meu estilo: a IA arruma nas sete partes o que a pessoa escreveu (com `have`, só o que é novo). */
+async function askOwn(said: string, have?: VideoStyle): Promise<{ got: OwnReading; by: VideoStyle['by'] } | { halt: StylesError }> {
+  const api = window.diretor!;
+  await studio.check();
+  const kind = studio.get().writer;
+  if (state.busy) setStep('ia', { state: 'doing', note: studio.asking('estilos', kind) });
+  const id = `estilos-meu-${Date.now().toString(36)}`;
+  halt = () => void api.coverStop(id);
+  const r = await studio.ask('estilos', { id, kind, instructions: OWN_STYLE_RULES, text: ownStylePrompt(said, have), jpegs: [] });
+  halt = null;
+  if ('cancelled' in r) return { halt: { message: '' } };
+  if ('error' in r) return { halt: { message: r.error, kind, login: r.login, fix: r.fix, missing: !!r.missing } };
+  const got = parseOwnReading(r.text);
+  return got ? { got, by: r.by } : { halt: { message: have ? 'A IA não achou nada novo para guardar no que você escreveu.' : 'A IA respondeu de um jeito que não entendi. Tente de novo ou comece em branco.', kind } };
+}
+
 /** A pessoa tirou o estilo que o pedido citava. */
 let refused = false;
 
@@ -537,6 +563,60 @@ export const styles = {
     set({ busy: null });
   },
   clearError: () => set({ error: null }),
+
+  // ---------- meu estilo ----------
+  /** Um estilo escrito pela própria pessoa: a IA arruma o texto nas sete partes. Sem texto, fica em branco para ela escrever. */
+  async addOwn(said: string, name = OWN_STYLE_NAME): Promise<VideoStyle | null> {
+    const api = window.diretor;
+    if (!api || state.busy) return null;
+    const make = async (fill?: { got: OwnReading; by: VideoStyle['by'] }) => {
+      await styles.refresh();
+      const style = ownStyle(newStyleId(), freeName(name.trim() || OWN_STYLE_NAME, state.entries.map((e) => e.name)), Date.now());
+      if (fill) (addToOwn(style, fill.got), (style.by = fill.by));
+      const saved = await api.stylesSave(style);
+      if ('error' in saved) throw new Halt({ message: saved.error });
+      await styles.refresh();
+      return style;
+    };
+    if (!said.trim()) {
+      const made = await make().catch((e) => (showToast(e instanceof Error ? e.message : String(e), true), null));
+      if (made) set({ current: made, undo: null, view: 'estilo', error: null });
+      return made;
+    }
+    const skip: StepState = { state: 'skip' };
+    return work(name.trim() || OWN_STYLE_NAME, { baixar: skip, medir: skip, quadros: skip, fala: skip }, async (alive) => {
+      const r = await askOwn(said);
+      alive();
+      if ('halt' in r) throw new Halt(r.halt);
+      return make(r);
+    }, true);
+  },
+  /** Contar mais no estilo próprio aberto: a IA guarda só o que é novo. Devolve quantas coisas entraram (null: não deu). */
+  async tellMore(said: string): Promise<number | null> {
+    const cur = state.current;
+    if (!cur || cur.source.kind !== 'meu' || state.telling || !said.trim()) return null;
+    set({ telling: true });
+    try {
+      const r = await askOwn(said, cur);
+      if ('halt' in r) {
+        if (r.halt.message) showToast(r.halt.message, true, { ms: 7000 });
+        return null;
+      }
+      // A pessoa pode ter aberto outro estilo enquanto a IA respondia: o que chegou entra no estilo certo.
+      if (state.current?.id === cur.id) {
+        let added = 0;
+        await styles.edit((s) => (added = addToOwn(s, r.got)));
+        return added;
+      }
+      const other = await window.diretor!.stylesLoad(cur.id);
+      if (!other) return null;
+      const added = addToOwn(other, r.got);
+      await styles.write(other);
+      return added;
+    } finally {
+      set({ telling: false });
+    }
+  },
 
   // ---------- mudar ----------
   /** Muda o estilo aberto e grava. `note`: o que dizer no aviso, com o Desfazer ao lado do nome. */

@@ -115,7 +115,7 @@ describe('servidor MCP', () => {
     expect(tools.map((t) => t.name).sort()).toEqual([
       'add_photo', 'add_sound', 'add_style', 'analyze_reference_video', 'bring_moment', 'cancel_proposal', 'check_behind_person', 'compare_videos', 'create_project', 'create_visual_reference', 'editor_status', 'export_status', 'export_video',
       'find_beats', 'find_breaths', 'find_flashes', 'find_moments', 'get_chat_history', 'get_context', 'get_moments', 'get_proposal', 'get_styles', 'get_user_messages', 'import_media', 'inspect_color_key', 'inspect_image_media', 'inspect_reference_video', 'inspect_stock_photos', 'list_projects', 'load_corners',
-      'open_project', 'preview_visual_edit', 'propose_edit', 'propose_storyboard', 'render_draft', 'review_edit', 'search_photos', 'search_sounds', 'separate_photo', 'track_mask_edge', 'track_object', 'track_point', 'track_scene3d',
+      'open_project', 'preview_visual_edit', 'propose_edit', 'propose_storyboard', 'render_draft', 'review_edit', 'save_sound', 'search_photos', 'search_sounds', 'separate_photo', 'track_mask_edge', 'track_object', 'track_point', 'track_scene3d',
     ]);
   });
 

@@ -16,7 +16,8 @@ import { compactItems, cutRanges, removeOps, savedSeconds, zigzagPlan } from '..
 import { readySound } from '../core/audio/sounds';
 import { beatsOnTimeline, wordsOnTimeline } from '../core/beats';
 import { findClip, projectDuration } from '../core/model';
-import { importSound, markBeats, markWords } from './sounds';
+import { importSound, loadMySounds, markBeats, markWords, refreshMySounds, saveMySound } from './sounds';
+import { matchMySounds, mySoundForAi, mySoundIdOf, soundNameFromFile } from '../core/mySounds';
 import { followCandidates } from '../core/tracking';
 import { playback } from './store';
 import { erases } from './erases';
@@ -95,6 +96,7 @@ const LABEL: Record<string, string> = {
   add_photo: 'baixou uma foto para a Mídia',
   search_sounds: 'procurou sons e músicas livres',
   add_sound: 'trouxe um som para a Mídia',
+  save_sound: 'guardou um som nos Meus sons',
   find_beats: 'achou as batidas da música',
   compare_videos: 'comparou dois vídeos quadro a quadro',
   import_media: 'conferiu um arquivo do computador para a Mídia',
@@ -441,31 +443,57 @@ async function addPhotoForChat(params: Record<string, unknown>): Promise<unknown
   };
 }
 
-/** Sons e músicas livres da internet (Openverse), com a licença de cada um. */
+/** Os sons que o usuário guardou (Meus sons) e os livres da internet (Openverse), com a licença de cada um. */
 async function searchSoundsForChat(params: Record<string, unknown>): Promise<unknown> {
   const api = window.diretor;
-  if (!api?.soundsSearch) return { error: 'unavailable', message: 'Esta versão do Diretor não busca sons.' };
+  const saved = await refreshMySounds();
+  const MINE = 'mine = sons que o usuário guardou em Sons e músicas › Meus sons, com o nome que ele deu. Quando ele pedir "o meu ..." ou disser o nome, use o de mine (add_sound com o soundId "meu:..."), nunca um parecido da internet; com mais de um parecido, pergunte qual.';
+  if (params.mine === true)
+    return { mine: saved.map(mySoundForAi), hint: saved.length ? MINE : 'O usuário ainda não guardou nenhum som. Ele guarda em Sons e músicas › Meus sons, ou você guarda um som da Mídia com save_sound.' };
   const query = typeof params.query === 'string' ? params.query.trim() : '';
-  if (!query) return { error: 'invalid_param', message: 'Passe query: o que procurar (ex.: "rain on roof").' };
+  if (!query) return { error: 'invalid_param', message: 'Passe query: o que procurar (ex.: "rain on roof"), ou "mine": true para ver só os sons guardados do usuário.' };
+  const mine = matchMySounds(query, saved).map(mySoundForAi);
+  if (!api?.soundsSearch) return mine.length ? { mine, sounds: [], hint: MINE } : { error: 'unavailable', message: 'Esta versão do Diretor não busca sons.' };
   const kind = (['music', 'sound_effect'] as const).find((v) => v === params.kind);
   const r = await api.soundsSearch({ query, ...(kind ? { kind } : {}) });
-  if ('error' in r) return r;
+  // Sem internet, os guardados continuam valendo.
+  if ('error' in r) return mine.length ? { mine, sounds: [], internet: r, hint: MINE } : r;
   return {
+    ...(mine.length ? { mine } : {}),
     sounds: r.sounds.map(({ id, ...s }) => ({ soundId: id, ...s })),
-    hint: r.sounds.length ? 'Traga o escolhido com add_sound. Você não ouve o som: escolha pelo título e pela duração e diga isso ao usuário. Se vier credit, informe o crédito.' : 'Nada encontrado. Tente outras palavras, em inglês (ex.: "rain on roof").',
+    hint: `${mine.length ? `${MINE} ` : ''}${r.sounds.length ? 'Traga o escolhido com add_sound. Você não ouve o som: escolha pelo título e pela duração e diga isso ao usuário. Se vier credit, informe o crédito.' : mine.length ? 'Na internet, nada encontrado.' : 'Nada encontrado. Tente outras palavras, em inglês.'}`,
   };
 }
 
-/** Traz um som pronto ou da internet para a Mídia (sem pôr na linha do tempo: isso é do propose_edit). */
+/** Traz um som guardado, um pronto ou um da internet para a Mídia (sem pôr na linha do tempo: isso é do propose_edit). */
 async function addSoundForChat(params: Record<string, unknown>): Promise<unknown> {
   if (typeof params.soundId !== 'string' || !params.soundId) return { error: 'invalid_param', message: 'Passe soundId: um som pronto ou um id da resposta do search_sounds.' };
   const r = await importSound(params.soundId);
   if ('error' in r) return { error: 'import_failed', message: r.error };
   const hit = readySound(params.soundId)?.hit;
+  const own = mySoundIdOf(params.soundId);
+  const effect = readySound(params.soundId) || (own && (await loadMySounds()).find((x) => x.id === own)?.kind === 'sound_effect');
   return {
     ...r,
     ...(hit ? { hit, hitHint: `O momento forte fica ${hit} s depois do começo: comece o clipe ${hit} s antes do corte.` } : {}),
-    hint: `Na Mídia (o usuário desfaz com Ctrl+Z). Para pôr na linha do tempo: {"op":"addClip","clip":{"kind":"audio",${readySound(params.soundId) ? '"track":"sounds",' : ''}"mediaId":"${r.mediaId}","start":<segundos>}}.${readySound(params.soundId) ? '' : ' Se for efeito (e não música), acrescente "track":"sounds".'}`,
+    hint: `Na Mídia (o usuário desfaz com Ctrl+Z). Para pôr na linha do tempo: {"op":"addClip","clip":{"kind":"audio",${effect ? '"track":"sounds",' : ''}"mediaId":"${r.mediaId}","start":<segundos>}}.${effect || own ? '' : ' Se for efeito (e não música), acrescente "track":"sounds".'}`,
+  };
+}
+
+/** save_sound: guarda um som da Mídia nos Meus sons do usuário (uma cópia, para todos os projetos). */
+async function saveSoundForChat(params: Record<string, unknown>): Promise<unknown> {
+  const media = session.project.media.find((m) => m.id === params.mediaId);
+  if (!media) return { error: 'target_not_found', message: 'Passe mediaId: um som da Mídia deste projeto (veja em get_context).' };
+  if (media.still || media.width > 0) return { error: 'invalid_param', message: 'Só arquivos de som entram nos Meus sons (este é vídeo ou imagem).' };
+  const name = typeof params.name === 'string' && params.name.trim() ? params.name.trim() : soundNameFromFile(media.name);
+  const r = await saveMySound({ path: media.path, name, ...(media.credit ? { credit: media.credit } : {}) }, true);
+  if ('error' in r) return { error: 'save_failed', message: r.error };
+  return {
+    ...mySoundForAi(r.sound),
+    ...(r.already ? { already: true } : {}),
+    hint: r.already
+      ? `Este arquivo já estava guardado, com o nome "${r.sound.name}" (o nome não mudou). Diga isso ao usuário.`
+      : `Guardado em Sons e músicas › Meus sons como "${r.sound.name}". Vale para todos os projetos: em outro projeto, traga com add_sound e este soundId. Diga ao usuário o nome com que ficou.`,
   };
 }
 
@@ -1299,6 +1327,7 @@ export function connectBridge(): () => void {
       else if (method === 'add_photo') result = await addPhotoForChat((params ?? {}) as Record<string, unknown>);
       else if (method === 'search_sounds') result = await searchSoundsForChat((params ?? {}) as Record<string, unknown>);
       else if (method === 'add_sound') result = await addSoundForChat((params ?? {}) as Record<string, unknown>);
+      else if (method === 'save_sound') result = await saveSoundForChat((params ?? {}) as Record<string, unknown>);
       else if (method === 'find_beats') result = await findBeatsForChat((params ?? {}) as Record<string, unknown>);
       else if (method === 'compare_videos') result = await compareForChat((params ?? {}) as Record<string, unknown>);
       else if (method === 'get_styles') result = await getStylesForChat(p);

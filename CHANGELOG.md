@@ -4,6 +4,13 @@ Este arquivo registra mudanças para quem usa o Diretor e para continuar o traba
 
 ## Ainda não publicado
 
+- **Meus sons** (Sons e músicas › **Meus sons**): os sons que você sempre usa ficam guardados com nome e valem para todos os projetos. Guarde pelo botão **Guardar um arquivo**, pelo botão direito num som da Mídia (**Guardar nos meus sons**) ou pela estrela nos sons prontos e nos da internet.
+  - Cada som guardado é uma cópia, na pasta Música › Diretor › Meus sons: apagar o arquivo de origem não tira o som da lista. Dá para ouvir, mudar o nome, dizer se é efeito ou música e pôr no vídeo.
+  - No chat, peça pelo nome (“põe o meu riser”): a IA usa aquele arquivo, nunca um parecido. Pela IA: `search_sounds` com `mine`, `add_sound` com o `soundId` “meu:...” e `save_sound` para guardar um som da Mídia.
+  - Com sons guardados, o botão Sons e músicas já abre nos seus.
+- **Meu estilo** (Mídia › Estilos › Novo estilo › **Do meu jeito**): um estilo seu, sem vídeo. Escreva solto o que você gosta de usar e a IA separa nas sete partes; depois dá para contar mais (entra só o que é novo), mudar cada linha ou começar em branco.
+  - No chat, “faz no meu estilo” usa esse estilo, como os outros. Quando a parte de sons vai junto, a IA procura primeiro nos Meus sons.
+  - A parte **Música e batida** dos estilos passou a se chamar **Música e sons**.
 - **Grupos um em cima do outro não se misturam mais.** O texto do grupo de trás saía por cima do cartão da frente. Agora as camadas de um grupo novo ficam seguidas na ordem.
   - Os grupos que já existem continuam como estão. Para juntar um deles, em Propriedades › **Grupo como peça só**, ligue **Juntas na ordem**. Pela IA: `setGroupLook` com `together`.
 - **Cor só em algumas letras:** em Propriedades › **Palavras**, escolha uma palavra e depois as letras em **Só estas letras**. Serve para um pedaço da palavra ou para a vírgula ficar de fora. Pela IA: `letters` em `words`.

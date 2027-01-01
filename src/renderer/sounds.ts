@@ -1,6 +1,7 @@
 // Sons prontos e sons da internet na tela: ouvir antes, pôr na agulha e os créditos que a licença pede.
 import { useSyncExternalStore } from 'react';
 import { type ReadySound, readySound } from '../core/audio/sounds';
+import { type MySound, type MySoundKind, mySoundIdOf, mySoundRef } from '../core/mySounds';
 import { type AudioClip, findClip, type MediaItem, newId, type Project } from '../core/model';
 import type { Op } from '../core/operations';
 import type { SoundResult } from '../core/stockSounds';
@@ -35,9 +36,17 @@ export function stopListening(): void {
   if (now) set(null);
 }
 
-type File = { path: string; name: string; credit?: string };
+/** `title`: o nome que o som leva na Mídia (sem ele, o nome do arquivo). */
+type File = { path: string; name: string; credit?: string; title?: string };
+const fileOfMine = (s: MySound): File => ({ path: s.file, name: s.name, title: s.name, ...(s.credit ? { credit: s.credit } : {}) });
 const fileOf = async (id: string): Promise<File | null> => {
   const api = window.diretor;
+  const own = mySoundIdOf(id);
+  if (own) {
+    const s = (await loadMySounds()).find((x) => x.id === own);
+    if (!s) showToast('Este som não está mais nos seus sons.', true);
+    return s ? fileOfMine(s) : null;
+  }
   const r = readySound(id) ? await api?.soundReady(id) : await api?.soundDownload(id);
   if (!r) return null;
   if ('error' in r) {
@@ -82,7 +91,7 @@ async function mediaFor(f: File): Promise<{ media: MediaItem; ops: Op[] } | null
     showToast(info && 'error' in info ? String(info.error) : 'Não consegui ler este som.', true);
     return null;
   }
-  const media: MediaItem = { id: newId('med'), path: f.path, name: info.name, duration: info.duration, width: 0, height: 0, hasAudio: true, ...(f.credit ? { credit: f.credit } : {}) };
+  const media: MediaItem = { id: newId('med'), path: f.path, name: f.title ?? info.name, duration: info.duration, width: 0, height: 0, hasAudio: true, ...(f.credit ? { credit: f.credit } : {}) };
   return { media, ops: [{ op: 'addMedia', media }] };
 }
 
@@ -94,7 +103,10 @@ export function soundStart(t: number, hit = 0): { start: number; in?: number } {
 /** Traz o som para a Mídia (sem linha do tempo). Usado pela IA. */
 export async function importSound(id: string): Promise<{ mediaId: string; name: string; duration: number; credit?: string } | { error: string }> {
   const api = window.diretor;
-  const f = readySound(id) ? await api?.soundReady(id) : await api?.soundDownload(id);
+  const own = mySoundIdOf(id);
+  const mine = own ? (await loadMySounds()).find((x) => x.id === own) : undefined;
+  if (own && !mine) return { error: 'Este som não está nos sons guardados do usuário (Meus sons). Veja a lista com search_sounds e "mine": true.' };
+  const f: File | { error: string } | undefined = mine ? fileOfMine(mine) : readySound(id) ? await api?.soundReady(id) : await api?.soundDownload(id);
   if (!f) return { error: 'Esta versão do Diretor não traz sons.' };
   if ('error' in f) return f;
   const m = await mediaFor(f);
@@ -127,6 +139,82 @@ export async function addSound(s: ReadySound | SoundResult): Promise<boolean> {
 export function addSoundOf(m: MediaItem): void {
   const id = newId('mus');
   if (run([{ op: 'addClip', clip: { kind: 'audio', id, mediaId: m.id, name: `Som de ${m.name}`, start: round(playback.get().time) } }], `Só o som de ${m.name}`)) show(id);
+}
+
+// ---------- meus sons ----------
+
+let mine: MySound[] = [];
+let mineLoaded = false;
+const mineListeners = new Set<() => void>();
+const setMine = (list: MySound[]) => {
+  mine = list;
+  mineLoaded = true;
+  for (const fn of mineListeners) fn();
+};
+export const useMySounds = (): MySound[] =>
+  useSyncExternalStore(
+    (fn) => {
+      mineListeners.add(fn);
+      return () => mineListeners.delete(fn);
+    },
+    () => mine,
+  );
+export async function refreshMySounds(): Promise<MySound[]> {
+  setMine((await window.diretor?.soundsMine?.().catch(() => [])) ?? []);
+  return mine;
+}
+/** A lista dos guardados (lida do disco na primeira vez). */
+export const loadMySounds = async (): Promise<MySound[]> => (mineLoaded ? mine : refreshMySounds());
+
+/** Guarda um arquivo de som nos Meus sons (uma cópia dele, para todos os projetos). `quiet`: sem o aviso na tela. */
+export async function saveMySound(o: { path: string; name?: string; credit?: string }, quiet = false): Promise<{ sound: MySound; already?: true } | { error: string }> {
+  const r = (await window.diretor?.soundsMineAdd?.(o)) ?? { error: 'Esta versão do Diretor não guarda sons.' };
+  if ('error' in r) {
+    if (!quiet) showToast(r.error, true);
+    return r;
+  }
+  await refreshMySounds();
+  if (!quiet) showToast(r.already ? `Já está nos seus sons, como “${r.sound.name}”.` : `Guardado em Meus sons, como “${r.sound.name}”.`);
+  return r;
+}
+
+/** Guarda um som pronto ou um da internet (baixa antes). */
+export async function saveSoundById(id: string, name: string): Promise<void> {
+  const f = await fileOf(id);
+  if (f) await saveMySound({ path: f.path, name, ...(f.credit ? { credit: f.credit } : {}) });
+}
+
+/** Escolher arquivos do computador para guardar. */
+export async function pickMySounds(): Promise<void> {
+  const paths = (await window.diretor?.soundsMinePick?.()) ?? [];
+  for (const path of paths) await saveMySound({ path }, paths.length > 1);
+  if (paths.length > 1) showToast(`${paths.length} arquivos guardados em Meus sons.`);
+}
+
+const changed = (r: MySound[] | { error: string } | undefined): boolean => {
+  if (!r || 'error' in r) {
+    showToast(r?.error ?? 'Esta versão do Diretor não guarda sons.', true);
+    return false;
+  }
+  setMine(r);
+  return true;
+};
+export const renameMySound = async (id: string, name: string): Promise<boolean> => changed(await window.diretor?.soundsMineRename?.(id, name));
+export const setMySoundKind = async (id: string, kind: MySoundKind): Promise<boolean> => changed(await window.diretor?.soundsMineKind?.(id, kind));
+export async function removeMySound(s: MySound): Promise<boolean> {
+  if (now?.id === mySoundRef(s.id)) stopListening();
+  return changed(await window.diretor?.soundsMineRemove?.(s.id));
+}
+
+/** Põe um som guardado na agulha: música na faixa Música, efeito na Sons. */
+export async function addMySound(s: MySound): Promise<boolean> {
+  const m = await mediaFor(fileOfMine(s));
+  if (!m) return false;
+  stopListening();
+  const id = newId('mus');
+  const ok = run([...m.ops, { op: 'addClip', clip: { kind: 'audio', ...(s.kind === 'music' ? {} : { track: 'sounds' as const }), id, mediaId: m.media.id, name: s.name, start: round(playback.get().time) } }], `Som: ${s.name}`);
+  if (ok) show(id);
+  return ok;
 }
 
 // ---------- créditos ----------
