@@ -92,7 +92,7 @@ import { cameraOf, EFFECT_PRESETS, effectName, effectPreset, effectTypeLabel, is
 import { effectGallery } from './EffectGallery';
 import { ClickSection, ExtrasSection, LookRow, ShapeSection } from './LookPanel';
 import { EraseSection } from './ErasePanel';
-import { FigureSection } from './FigurePanel';
+import { BendCard, FigureSection } from './FigurePanel';
 import { figureInfo, figureOf, MOVE_LABEL, moveOfTag } from '../core/figureInfo';
 import { EchoField } from './EchoPanel';
 import { ToneField } from './TonePanel';
@@ -385,6 +385,7 @@ function InspectorBody() {
       {(c.kind === 'title' || c.kind === 'caption') && <TextBoxSection key={`box-${c.id}`} clip={c} time={t} />}
       {(c.kind === 'title' || c.kind === 'caption') && <TextEffectsSection key={c.id} clip={c} time={t} />}
       {c.kind === 'title' && <MorphSection clip={c} />}
+      {c.kind === 'shape' && figureOf(s.view, c) && <BendCard key={`bend-${c.id}`} root={figureOf(s.view, c)!} clip={c} />}
       {c.kind === 'shape' && (
         <>
           <ShapeSection clip={c} time={t} project={s.view} />

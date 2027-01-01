@@ -1,7 +1,7 @@
 // Modelo de dados do projeto. Tudo aqui é JSON puro: é o que vai para o arquivo
 // .diretor.json, para o histórico de desfazer e (resumido) para o Claude.
 
-import { type FigureInfo, type JointInfo, readFigure, readJoint } from './figureInfo';
+import { type FigureInfo, type FollowSpec, type JointInfo, readFigure, readFollow, readJoint } from './figureInfo';
 import { type Cover, normalizeCover } from './cover';
 import { normalizeWords, type WordStyle } from './words';
 import { type ClipGlue, normalizeGlue } from './glue';
@@ -611,6 +611,8 @@ export interface ShapeSpec {
   /** As pontas de uma linha de 2 pontos presas em camadas (src/core/link.ts). */
   linkA?: LineLink;
   linkB?: LineLink;
+  /** Dentro de um personagem: as juntas com que a forma dobra junto (o pano com o braço, src/core/follow.ts). */
+  follow?: FollowSpec[];
 }
 
 /** Tipos de quadriculado: grade, linhas (de TV), pontos, cruzes, xadrez, listras na diagonal, grade retrô (chão em perspectiva) e a textura de papel (`size`: o grão; `width`: a força, em %). */
@@ -1739,6 +1741,7 @@ export function normalizeShape(raw: unknown): ShapeSpec {
     ...(normalizeKeyboard(r.keyboard) ? { keyboard: normalizeKeyboard(r.keyboard)! } : {}),
     // (Uma linha não tem miolo para virar vidro.)
     ...(normalizeGlass(r.glass) && !(r.type === 'path' && r.points) ? { glass: normalizeGlass(r.glass)! } : {}),
+    ...(readFollow(r.follow) ? { follow: readFollow(r.follow)! } : {}),
     ...normalizeLine(r),
   };
 }

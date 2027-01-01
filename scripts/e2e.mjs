@@ -17673,6 +17673,22 @@ await app.close();
   const mine = arm2.props.rotZ.keyframes.find((k) => Math.abs(k.t - 3.5) < 0.02 && !k.group);
   check('personagem: arrastar a bolinha do braço na prévia põe a pose na agulha, sem mexer nos outros gestos', !!mine && mine.v < -20 && JSON.stringify((await part('cabeca')).props) === JSON.stringify(head.props), JSON.stringify({ antes: arm.props.rotZ.keyframes.length, mine }));
 
+  // O pano dobra junto com o braço: o cartão muda todos os planos de cor dele de uma vez, e a prévia mostra onde se tocam.
+  const pano = (r) => window.__diretor.session.project.clips.filter((c) => c.id.startsWith(`${r}_`) && c.shape?.follow).map((c) => [c.id, c.shape.follow[0]]);
+  const antesPano = await pageP.evaluate(pano, root);
+  await pageP.evaluate((id) => window.__diretor.session.setSelection({ clipIds: [id] }), antesPano[0][0]);
+  await T('bend-amount-bracoD').fill('60');
+  await T('bend-amount-bracoD').press('Enter');
+  const toque = await T('touch-bracoD').boundingBox();
+  await pageP.mouse.move(toque.x + toque.width / 2, toque.y + toque.height / 2);
+  await pageP.mouse.down();
+  await pageP.mouse.move(toque.x + toque.width / 2 + 20, toque.y + toque.height / 2, { steps: 4 });
+  await pageP.mouse.up();
+  await pageP.screenshot({ path: join(out, 'personagens-3-dobra-junto.png') });
+  const depoisPano = await pageP.evaluate(pano, root);
+  check('personagem: o pano dobra junto com o braço, e quanto e onde mudam em todos os pedaços dele', depoisPano.length === antesPano.length && depoisPano.length > 5 && depoisPano.every(([, f]) => f.amount === 0.6 && f.at[0] > antesPano[0][1].at[0] + 5), JSON.stringify({ antes: antesPano[0], depois: depoisPano[0], quantos: depoisPano.length }));
+  await pageP.evaluate((id) => window.__diretor.session.setSelection({ clipIds: [id] }), root);
+
   // Seguir a voz: calado, a cabeça para; a pose feita à mão continua lá.
   await T('follow-voice').click();
   await pageP.waitForFunction((r) => !!window.__diretor.session.project.clips.find((c) => c.id === r).group.figure.moves.falar.speech, root, { timeout: 30_000 });

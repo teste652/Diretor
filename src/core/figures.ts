@@ -201,10 +201,10 @@ export function figureOps(p: Project, s: AddFigureSpec): Op[] {
   const ops: Op[] = [];
   const add = (clip: Omit<NewClipSpec, 'kind'>) => ops.push({ op: 'addClip', clip: { kind: 'shape', start: at, duration, ...clip } as NewClipSpec });
   add({ id, name: freshName(p, s.name?.trim() || def.label), group: { x: px(x0), y: px(y0), together: true, figure: { id: s.figure, ...(Object.keys(colors).length ? { colors } : {}) } }, ...(level ? { level } : {}) });
-  const plane = (pid: string, parentId: string, [name, tint, pts, color, color2, angle]: Plane, opacity = 1) => {
+  const plane = (pid: string, parentId: string, [name, tint, pts, color, color2, angle]: Plane, opacity = 1, bends?: FigurePart['with']) => {
     const { d, box } = planePath(pts, !!s.flip);
     const paint = (c: string) => (colors[tint] && base[tint] ? retint(c, base[tint], colors[tint]) : c);
-    const shape = { type: 'path' as const, radius: 0, d, width: size(box[2] * k), height: size(box[3] * k), color: paint(color), ...(color2 ? { color2: paint(color2), angle: s.flip ? flipAngle(angle ?? 90) : (angle ?? 90) } : {}) };
+    const shape = { type: 'path' as const, radius: 0, d, width: size(box[2] * k), height: size(box[3] * k), color: paint(color), ...(color2 ? { color2: paint(color2), angle: s.flip ? flipAngle(angle ?? 90) : (angle ?? 90) } : {}), ...(bends ? { follow: bends.map(([role, x, y, reach, amount]) => ({ role, at: [X(x), Y(y)] as [number, number], reach: px(reach * k), ...(amount !== undefined ? { amount } : {}) })) } : {}) };
     add({ id: pid, name, parentId, shape });
     // A caixa já vem espelhada: volta para o desenho antes de achar o lugar.
     const cx = X(side * (box[0] + box[2] / 2));
@@ -222,7 +222,7 @@ export function figureOps(p: Project, s: AddFigureSpec): Op[] {
       ids.set(part.key, gid);
       add({ id: gid, name: part.name, parentId: home, group: { x: X(part.at[0]), y: Y(part.at[1]), joint: { role: part.key, tip: tipOf(part, k, side) } } });
     }
-    part.planes.forEach((pl, i) => plane(`${gid}_${i + 1}`, part.at ? gid : home, pl));
+    part.planes.forEach((pl, i) => plane(`${gid}_${i + 1}`, part.at ? gid : home, pl, 1, part.with));
   }
   return ops;
 }

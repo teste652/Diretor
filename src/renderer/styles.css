@@ -180,6 +180,7 @@ textarea.input.text-edit { position: absolute; z-index: 4; height: auto; resize:
 .line-ghost { fill: none; stroke: var(--accent); stroke-width: 1.5; stroke-dasharray: 5 4; }
 /* As juntas do personagem: o osso fino, o ponto em que gira e a ponta que se arrasta. */
 .joint-bone { stroke: #fff; stroke-width: 1.5; stroke-opacity: 0.45; stroke-dasharray: 3 4; }
+.touch-ring { fill: none; stroke: var(--accent); stroke-width: 1.2; stroke-opacity: 0.7; stroke-dasharray: 5 4; }
 .joint-pivot { fill: #1a1d22; stroke: #fff; stroke-width: 1.2; stroke-opacity: 0.7; }
 .joint-tip { fill: var(--accent); stroke: #1a1d22; stroke-width: 1.5; pointer-events: auto; cursor: grab; touch-action: none; }
 .joint-overlay g:hover .joint-bone, .joint-overlay g.on .joint-bone { stroke: var(--accent); stroke-opacity: 1; stroke-dasharray: none; stroke-width: 2; }

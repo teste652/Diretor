@@ -17,7 +17,7 @@ import { chatErrors, type ChatInfo, isChat, readChatInfo } from './chatInfo';
 import { type MapInfo, readMapInfo } from './mapInfo';
 import { ADD_MAP_KEYS, ADD_TO_MAP_KEYS, type AddMapSpec, type AddToMapSpec, addToMapOps, mapErrors, mapOps } from './maps';
 import { ADD_FIGURE_KEYS, type AddFigureSpec, figureDef, figureErrors, figureOps, paintErrors, type PaintFigureSpec, paintOps } from './figures';
-import { type FigureInfo, type JointInfo, MOVE_LABEL, moveOfTag, readFigure, readJoint } from './figureInfo';
+import { type FigureInfo, followErrors, type FollowSpec, type JointInfo, MOVE_LABEL, moveOfTag, readFigure, readJoint } from './figureInfo';
 import { moveErrors, MOVE_FIGURE_KEYS, type MoveFigureSpec, moveOps } from './figureMoves';
 import { ADD_PIECE_KEYS, type AddPieceSpec, CLICK_KEYS, type ClickSpec, clickErrors, clickOps, pieceDef, pieceErrors, pieceOps } from './kit';
 import { changeExtras, extrasErrors, LEVEL_MAX, type LayerRepeat, type LayerShadow, readExtras } from './layerExtras';
@@ -417,7 +417,9 @@ export type VideoFxPatch = {
 };
 
 /** Mudança na forma: o quadriculado e as luzes mudam só o que vier (null tira). */
-export type ShapeChanges = Omit<Partial<ShapeSpec>, 'glass' | 'keyboard' | 'pattern' | 'lights' | 'tip' | 'tail' | 'linkA' | 'linkB'> & {
+export type ShapeChanges = Omit<Partial<ShapeSpec>, 'glass' | 'keyboard' | 'pattern' | 'lights' | 'tip' | 'tail' | 'linkA' | 'linkB' | 'follow'> & {
+  /** As juntas do personagem com que a forma dobra (null: nenhuma). */
+  follow?: FollowSpec[] | null;
   /** Linha: as pontas (null tira) e as camadas em que ela se prende (null solta). */
   tip?: LineTip | null;
   tail?: LineTip | null;
@@ -1199,7 +1201,7 @@ const CLIP_SPEC_KEYS = ['kind', 'track', 'id', 'name', 'start', 'duration', 'tex
 const MASK_FIELDS = ['shape', 'invert', 'points', 'person', 'retouch', 'edits', 'more'];
 const MASK_ITEM_FIELDS = ['retouch', 'shape', 'invert', 'points', 'mode', 'person', 'edits'];
 const MATTE_FIELDS = ['clipId', 'mode', 'invert'];
-const SHAPE_KEYS = ['keyboard', 'type', 'width', 'height', 'radius', 'color', 'color2', 'angle', 'radial', 'radialX', 'radialY', 'radialReach', 'color3At', 'stroke', 'strokeWidth', 'hollow', 'blur', 'color3', 'spin', 'pattern', 'lights', 'points', 'smooth', 'bend', 'sCurve', 'd', 'evenodd', 'from', 'to', 'drawStart', 'drawBack', 'tip', 'tail', 'dash', 'gap', 'dashMove', 'linkA', 'linkB', 'glass'];
+const SHAPE_KEYS = ['keyboard', 'type', 'width', 'height', 'radius', 'color', 'color2', 'angle', 'radial', 'radialX', 'radialY', 'radialReach', 'color3At', 'stroke', 'strokeWidth', 'hollow', 'blur', 'color3', 'spin', 'pattern', 'lights', 'points', 'smooth', 'bend', 'sCurve', 'd', 'evenodd', 'from', 'to', 'drawStart', 'drawBack', 'tip', 'tail', 'dash', 'gap', 'dashMove', 'linkA', 'linkB', 'glass', 'follow'];
 const PATTERN_KEYS = ['type', 'color', 'size', 'width', 'moveX', 'moveY', 'fade', 'react'];
 const FX_PICK_KEYS = ['effect', 'duration', 'amount', 'colors', 'soft', ...CURVE_KEYS, ...FX_EXTRA_KEYS, ...TYPING_KEYS];
 const SOLID_KEYS = ['depth', 'bevel', 'material', 'side', 'sideBack', 'drawn', 'round'];
@@ -1574,6 +1576,7 @@ function validateShape(p: Project, id: string | undefined, v: unknown, push: (co
   if (sh.spin !== undefined && (!isNum(sh.spin) || Math.abs(sh.spin) > SPIN_MAX)) push('out_of_range', `shape.spin (degradê girando, graus por segundo) vai de −${SPIN_MAX} a ${SPIN_MAX}.`);
   validatePattern(sh.pattern, push, !!cur?.pattern);
   validateReact(p, id, sh.pattern, push, cur);
+  for (const m of followErrors(sh.follow)) push(m.includes(' vai de ') ? 'out_of_range' : 'invalid_param', m);
   for (const m of glassErrors(sh.glass)) push(m.includes(' vai de ') ? 'out_of_range' : 'invalid_param', m);
   if (sh.glass && (sh.points ?? (sh.type === undefined || sh.type === 'path' ? cur?.points : undefined))) push('invalid_param', 'shape.glass (vidro) vale em retângulo, círculo e desenho fechado, não numa linha.');
   if (sh.keyboard !== undefined && sh.keyboard !== null) {

@@ -31,6 +31,19 @@ export interface JointInfo {
   tip: [number, number];
 }
 
+/** Uma forma que dobra junto com uma junta do mesmo personagem: o pano com o braço (src/core/follow.ts). */
+export interface FollowSpec {
+  /** O papel da junta (bracoD, pernaE...). */
+  role: string;
+  /** Onde ela e a junta se tocam (px a partir do meio do quadro, com o personagem na pose de fábrica). Sem: o meio da parte. */
+  at?: [number, number];
+  /** Até onde a dobra chega (px em volta desse ponto). Sem: conforme o tamanho da parte. */
+  reach?: number;
+  /** Quanto acompanha (1, sem: inteira no ponto em que se tocam). */
+  amount?: number;
+}
+export const FOLLOW_MAX = 4;
+
 const num = (v: unknown, a: number, b: number, d: number) => (typeof v === 'number' && Number.isFinite(v) ? Math.min(b, Math.max(a, v)) : d);
 export const FORCE = [0.1, 3] as const;
 export const SPEED = [0.3, 3] as const;
@@ -58,6 +71,33 @@ export function readJoint(raw: unknown): JointInfo | null {
   const r = raw as Partial<JointInfo> | undefined;
   if (!r || typeof r !== 'object' || typeof r.role !== 'string' || !NAME.test(r.role) || !Array.isArray(r.tip)) return null;
   return { role: r.role, tip: [num(r.tip[0], -20_000, 20_000, 0), num(r.tip[1], -20_000, 20_000, 60)] };
+}
+
+/** O que a forma acompanha, lido do disco ou pedido (undefined: nada). */
+export function readFollow(raw: unknown): FollowSpec[] | undefined {
+  const list = (Array.isArray(raw) ? raw : []).flatMap((v): FollowSpec[] => {
+    const r = v as Partial<FollowSpec> | null;
+    if (!r || typeof r !== 'object' || typeof r.role !== 'string' || !NAME.test(r.role)) return [];
+    const at = Array.isArray(r.at) && r.at.length === 2 && r.at.every((n) => Number.isFinite(n)) ? r.at : null;
+    const amount = num(r.amount, 0, 2, 1);
+    return amount ? [{ role: r.role, ...(at ? { at: [num(at[0], -20_000, 20_000, 0), num(at[1], -20_000, 20_000, 0)] } : {}), ...(r.reach !== undefined ? { reach: num(r.reach, 1, 20_000, 150) } : {}), ...(amount !== 1 ? { amount } : {}) }] : [];
+  });
+  return list.length ? list.slice(0, FOLLOW_MAX) : undefined;
+}
+/** O que está errado em shape.follow. */
+export function followErrors(v: unknown): string[] {
+  if (v === undefined || v === null) return [];
+  if (!Array.isArray(v) || v.length > FOLLOW_MAX) return [`shape.follow: até ${FOLLOW_MAX} juntas, [{"role","at"?:[x,y],"reach"?,"amount"?}], ou null (não acompanha).`];
+  return v.flatMap((q) => {
+    const r = (q ?? {}) as Record<string, unknown>;
+    const extra = Object.keys(r).filter((k) => !['role', 'at', 'reach', 'amount'].includes(k));
+    if (extra.length) return [`shape.follow.${extra[0]} não existe (use role, at, reach, amount).`];
+    if (typeof r.role !== 'string' || !NAME.test(r.role)) return ['shape.follow.role: o papel da junta (bracoD, pernaE...).'];
+    if (r.at !== undefined && (!Array.isArray(r.at) || r.at.length !== 2 || !r.at.every((n) => typeof n === 'number' && Number.isFinite(n)))) return ['shape.follow.at: [x, y], onde a forma toca a junta (px a partir do meio do quadro).'];
+    if (r.reach !== undefined && !(typeof r.reach === 'number' && r.reach >= 1 && r.reach <= 20_000)) return ['shape.follow.reach (até onde a dobra chega, px) vai de 1 a 20000.'];
+    if (r.amount !== undefined && !(typeof r.amount === 'number' && r.amount >= 0 && r.amount <= 2)) return ['shape.follow.amount (quanto acompanha) vai de 0 a 2.'];
+    return [];
+  });
 }
 
 export const figureInfo = (c: Clip | undefined): FigureInfo | undefined => (c?.kind === 'shape' ? c.group?.figure : undefined);

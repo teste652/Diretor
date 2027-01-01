@@ -6,9 +6,11 @@ import { useRef, useState } from 'react';
 import { applySim, groupPlaneSim } from '../core/attach';
 import { figureOf, jointsOf } from '../core/figureInfo';
 import { findClip, type Project, type ShapeClip } from '../core/model';
+import { bentAlike, follows, touchOf } from '../core/follow';
 import { evalClipProp } from '../core/properties';
 import { isActiveAt } from '../core/render';
 import { session } from './store';
+import { run } from './ui';
 
 type P2 = [number, number];
 interface Props {
@@ -42,6 +44,7 @@ export function JointOverlay({ project: p, root, time: t, k, offX, offY, width, 
     const r = svg.current!.getBoundingClientRect();
     return [(((e.clientX - r.left) * width) / Math.max(1, r.width) - offX) / k - W / 2, (((e.clientY - r.top) * height) / Math.max(1, r.height) - offY) / k - H / 2];
   };
+  const chosen = findClip(p, session.selection.clipIds[0] ?? '');
   const angle = (q: P2, o: P2) => (Math.atan2(q[1] - o[1], q[0] - o[0]) * 180) / Math.PI;
   const end = (keep: boolean) => {
     const d = drag.current;
@@ -91,7 +94,59 @@ export function JointOverlay({ project: p, root, time: t, k, offX, offY, width, 
           </g>
         );
       })}
+      {chosen && follows(chosen) && <TouchRings project={p} root={root} clip={chosen} time={t} k={k} S={S} at={at} />}
     </svg>
+  );
+}
+
+/** Onde o pedaço escolhido toca cada junta com que dobra (o ponto do meio) e até onde a dobra chega (o anel). */
+function TouchRings({ project: p, root, clip: c, time: t, k, S, at }: { project: Project; root: ShapeClip; clip: ShapeClip; time: number; k: number; S: (q: P2) => P2; at: (e: React.PointerEvent) => P2 }) {
+  const [drag, setDrag] = useState<{ role: string; to: P2 } | null>(null);
+  const sim = groupPlaneSim(p, root, t);
+  if (!sim) return null;
+  const undo = ([x, y]: P2): P2 => {
+    const [dx, dy] = [(x - sim.x) / sim.k, (y - sim.y) / sim.k];
+    return [Math.round(dx * Math.cos(sim.a) + dy * Math.sin(sim.a)), Math.round(dy * Math.cos(sim.a) - dx * Math.sin(sim.a))];
+  };
+  const list = c.shape.follow!;
+  return (
+    <>
+      {list.map((f) => {
+        const joint = jointsOf(p, root).find((j) => j.group!.joint!.role === f.role);
+        if (!joint) return null;
+        const own = touchOf(f, joint);
+        const [x, y] = S(applySim(sim, ...(drag?.role === f.role ? drag.to : own.at)) as P2);
+        const end = (keep: boolean) => {
+          if (keep && drag) run(bentAlike(p, root, c).map((q) => ({ op: 'updateClip', clipId: q.id, set: { shape: { follow: list.map((o) => (o.role === f.role ? { ...o, at: drag.to } : o)) } } })), 'Onde o pano toca');
+          setDrag(null);
+        };
+        return (
+          <g key={f.role} className="on">
+            <circle className="touch-ring" cx={x} cy={y} r={own.reach * sim.k * k} />
+            <rect
+              className="joint-tip"
+              x={x - 5}
+              y={y - 5}
+              width={10}
+              height={10}
+              transform={`rotate(45 ${x} ${y})`}
+              onPointerDown={(e) => {
+                if (e.button !== 0) return;
+                e.stopPropagation();
+                e.currentTarget.setPointerCapture(e.pointerId);
+                setDrag({ role: f.role, to: own.at });
+              }}
+              onPointerMove={(e) => drag && setDrag({ role: f.role, to: undo(at(e)) })}
+              onPointerUp={() => end(true)}
+              onPointerCancel={() => end(false)}
+              data-testid={`touch-${f.role}`}
+            >
+              <title>{`Onde ele toca ${joint.name}: arraste para mudar`}</title>
+            </rect>
+          </g>
+        );
+      })}
+    </>
   );
 }
 

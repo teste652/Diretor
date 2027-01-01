@@ -14,6 +14,8 @@ export interface FigurePart {
   at?: [number, number];
   tip?: [number, number];
   planes: Plane[];
+  /** Os planos dobram junto com estas juntas (o pano com o braço): papel, onde se tocam, alcance e quanto. */
+  with?: [role: string, x: number, y: number, reach: number, amount?: number][];
 }
 export interface FigureArt {
   id: string;
@@ -23,6 +25,9 @@ export interface FigureArt {
   foot?: [number, number];
   parts: FigurePart[];
 }
+
+/** O manto em cima do braço direito: a boca da manga vai inteira com ele; o ombro e a cintura ficam presos. */
+const PANO: FigurePart['with'] = [['bracoD', 760, 348, 168]];
 
 // prettier-ignore
 export const FIGURE_ART: FigureArt[] = [
@@ -41,9 +46,11 @@ export const FIGURE_ART: FigureArt[] = [
     ['Sola', 'couro', '569,905:4 575,902 725,903 736,908:5 736,916:5 728,921 575,921 569,914', '#4e1a01'],
    ] },
    { key: 'corpo', name: 'Corpo', at: [520, 800], tip: [520, 300], planes: [
+    ['Peito', 'pele', '440,196 491,185 567,183 612,190 606,262 470,262', '#d44505', '#ca3b03', 49],
+   ] },
+   { key: 'mantoAtras', name: '', in: 'corpo', with: PANO, planes: [
     ['Manto: atrás', 'manto', '690,335 763,342 763,590:8 757,610:10 735,645 728,652 700,640', '#bd0115', '#9a0207', 359],
     ['Manto: atrás, sombra', 'manto', '700,400 763,408 762,425 724,460 730,560 743,632 728,652 700,640', '#840003', '#650104', 347],
-    ['Peito', 'pele', '440,196 491,185 567,183 612,190 606,262 470,262', '#d44505', '#ca3b03', 49],
    ] },
    { key: 'cabeca', name: 'Cabeça', in: 'corpo', at: [524, 196], tip: [530, 24], planes: [
     ['Cabelo', 'cabelo', '418,131:3 430,118 450,102:2 449,85 452,73:6 465,59 502,27:3 557,16:4 563,17 579,30 590,40:4 592,52 591,62:5 580,80 565,100 540,130 500,195 470,206 446,206 436,193:5 420,175:5 418,165', '#6b1d0e', '#451204', 49],
@@ -73,12 +80,12 @@ export const FIGURE_ART: FigureArt[] = [
     ['Cinto: sombra de cima', 'couro', '441,384 503,385 470,397 441,403 436,395:4 437,389', '#842704', '#781e01', 254],
     ['Cinto: sombra', 'couro', '442,428 460,424 510,427 560,419 576,415:3 579,384 612,384 604,437 450,437:3', '#6b2301', '#5f2104', 275],
    ] },
-   { key: 'bracoDAtras', name: '', in: 'corpo', planes: [
+   { key: 'bracoDAtras', name: '', in: 'corpo', with: PANO, planes: [
     ['Manga por dentro', 'manto', '676,352 748,326:8 757,331 763,342 740,372 714,405 690,405', '#8a000c'],
    ] },
    // O punho: o braço acaba numa bola com o meio na junta e a mão começa reta em cima dela. Luz, sombra e contorno ficam à
    // mesma distância da junta nos dois lados: em qualquer giro as linhas se encontram.
-   { key: 'bracoD', name: 'Braço direito', in: 'corpo', at: [700, 370], tip: [800, 376], planes: [
+   { key: 'bracoD', name: 'Braço direito', in: 'corpo', at: [660, 335], tip: [800, 376], planes: [
     ['Braço', 'pele', '672,330 742,338 763,342 806,351:4 815.3,352.5:4 823.6,356.7:4 830.3,363.4:4 834.5,371.7:4 836,381:4 834.5,390.3:4 830.3,398.6:4 823.6,405.3:4 815.3,409.5:4 806,411:4 713,405 672,402', '#fc7233'],
     ['Braço: luz', 'pele', '672,330 742,338 763,342 806,351:2 813.8,352:2 821,355:2 827.2,359.8:2 832,366:2 835,373.2:2 827.3,375.3:2 825.1,370:2 821.6,365.4:2 817,361.9:2 811.7,359.7:2 806,359:2 730,352 672,345', '#fd7d33'],
     ['Braço: sombra', 'pele', '672,375 720,380 806,391:2 808.6,390.7:2 811,389.7:2 813.1,388.1:2 814.7,386:2 815.7,383.6:2 835,388.8:4 832,396:4 827.2,402.2:4 821,407:4 813.8,410:4 806,411:4 713,405 672,402', '#d2460e'],
@@ -92,7 +99,7 @@ export const FIGURE_ART: FigureArt[] = [
    ] },
    // O pano é preso no ombro e na cintura (parado com o corpo); só o que cai do cinto para baixo balança. As duas metades
    // passam um pouco uma por cima da outra, com as mesmas dobras, para a emenda não aparecer.
-   { key: 'mantoPreso', name: '', in: 'corpo', planes: [
+   { key: 'mantoPreso', name: '', in: 'corpo', with: PANO, planes: [
     ['Manto', 'manto', '576,204 583,190:4 600,179:6 612,181 650,193 661,204:8 700,276:8 718,300:6 748,322:6 757,330:6 763,342:6 742,338:2 728,352 719,378 712,405 711,440 713.3,478:0 576.6,478:0 585,450 597,400 600,386 462,386:2 485,370 510,350 535,325 552,302 566,275 577,245 588,215', '#e80720', '#c90113', 305],
     ['Gola do manto', 'couro', '576,204 583,190:4 600,179:6 610,181 590,214', '#8d2e05', '#721e03', 301],
     ['Dobra 1', 'manto', '600,180 612,181 650,193 661,204:8 655,222 640,245 620,270 600,300 580,330 560,350 535,368 500,381 475,387 462,386 485,370 510,350 535,325 552,302 566,275 577,245 590,213', '#fd1f33', '#f90522', 212],
@@ -101,7 +108,7 @@ export const FIGURE_ART: FigureArt[] = [
     ['Dobra 2: sombra', 'manto', '690,351 650,405 620,450 603.2,478:0 661,478:0 665,450 680,400 705,365 740,338 763,342:6 757,330:6 748,326 720,336', '#c40219', '#b40115', 323],
     ['Dobra 3', 'manto', '742,338 712,350 690,380 680,400 668,450 662.8,478:0 712.9,478:0 711,430 712,405 719,378 728,352', '#f10622', '#e4011d', 347],
    ] },
-   { key: 'manto', name: 'Ponta do manto', in: 'corpo', at: [579, 470], tip: [690, 770], planes: [
+   { key: 'manto', name: 'Ponta do manto', in: 'corpo', at: [579, 470], tip: [690, 770], with: PANO, planes: [
     ['Manto', 'manto', '712.8,470:0 714,490 724,590 731,640 732,700 736,745 737,765:8 731,778:10 718,789:8 705,793 696,794 692,800:6 680,808:6 665,815:8 655,814:8 645,806:8 638,790 636,770 600,757 570,745 545,727:10 539,710:10 538,690 542,650 550,610 560,560 570,500 579,470:0', '#f90a27', '#dc051b', 305],
     ['Dobra 2', 'manto', '580.4,470:0 570,510 556,575 565,553 590,500 608,470:0', '#fc152c', '#f50f29', 343],
     ['Dobra 2: sombra', 'manto', '608,470:0 590,500 562,558 548,620 541,676 580,700 620,718 625,690 640,600 655,520 662.1,470:0', '#d3021d', '#c10118', 323],

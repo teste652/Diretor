@@ -3,7 +3,8 @@
 
 import { useEffect, useLayoutEffect, useRef, useState } from 'react';
 import { type FigureDef, FIGURES, figureDef, figureTints, TINT_LABEL } from '../core/figures';
-import { figureInfo, jointsOf, MOVE_LABEL, type MoveId } from '../core/figureInfo';
+import { FOLLOW_MAX, type FollowSpec, figureInfo, jointsOf, MOVE_LABEL, type MoveId } from '../core/figureInfo';
+import { bentAlike, touchOf } from '../core/follow';
 import { type MoveRun, movesFor, runsOf, SHORT_MOVES } from '../core/figureMoves';
 import { type Clip, createProject, newId, type Project, type ShapeClip } from '../core/model';
 import { applyOps, type Op } from '../core/operations';
@@ -172,6 +173,57 @@ export function FigureSection({ root, clip, time }: { root: ShapeClip; clip: Cli
           </div>
         </details>
       )}
+    </div>
+  );
+}
+
+/** A roupa que dobra com o braço: com que parte este pedaço anda junto, quanto e até onde. */
+export function BendCard({ root, clip: c }: { root: ShapeClip; clip: ShapeClip }) {
+  const joints = jointsOf(session.view, root);
+  const list = c.shape.follow ?? [];
+  const alike = bentAlike(session.view, root, c);
+  const set = (follow: FollowSpec[], label: string) => run(alike.map((q): Op => ({ op: 'updateClip', clipId: q.id, set: { shape: { follow: follow.length ? follow : null } } })), label);
+  const change = (i: number, more: Partial<FollowSpec>, label: string) => set(list.map((f, j) => (j === i ? { ...f, ...more } : f)), label);
+  const free = joints.filter((j) => !list.some((f) => f.role === j.group!.joint!.role));
+  return (
+    <div className="section" data-testid="bend-card">
+      <h4 title="O pedaço dobra junto quando a parte se mexe, em qualquer pose, sem pontos de animação">Dobra junto com</h4>
+      {list.map((f, i) => {
+        const j = joints.find((q) => q.group!.joint!.role === f.role);
+        return (
+          <div key={f.role} className="figure-run">
+            <div className="row" style={{ justifyContent: 'space-between' }}>
+              <strong>{j?.name ?? f.role}</strong>
+              <button className="btn small" onClick={() => set(list.filter((_, n) => n !== i), 'Não dobrar junto')} data-testid={`bend-off-${f.role}`}>
+                Tirar
+              </button>
+            </div>
+            {j && (
+              <div className="figure-nums">
+                <label title="Quanto acompanha (100 = anda inteiro com a parte, onde os dois se tocam)">
+                  Quanto %
+                  <NumberField value={(f.amount ?? 1) * 100} min={5} max={200} step={5} digits={0} onCommit={(v) => change(i, { amount: v / 100 }, 'Quanto dobra junto')} testId={`bend-amount-${f.role}`} />
+                </label>
+                <label title="Até onde a dobra chega (px em volta do ponto em que se tocam)">
+                  Até onde
+                  <NumberField value={touchOf(f, j).reach} min={1} max={20_000} step={10} digits={0} onCommit={(v) => change(i, { reach: v }, 'Até onde dobra')} testId={`bend-reach-${f.role}`} />
+                </label>
+              </div>
+            )}
+          </div>
+        );
+      })}
+      {list.length < FOLLOW_MAX && free.length > 0 && (
+        <select className="input" value="" onChange={(e) => e.target.value && set([...list, { role: e.target.value }], 'Dobrar junto')} data-testid="bend-add">
+          <option value="">{list.length ? 'E também com...' : 'Nada (fica parado com a parte dele)'}</option>
+          {free.map((j) => (
+            <option key={j.id} value={j.group!.joint!.role}>
+              {j.name}
+            </option>
+          ))}
+        </select>
+      )}
+      {list.length > 0 && <p className="hint">{alike.length > 1 ? `Vale para os ${alike.length} pedaços do mesmo pano. ` : ''}O anel na prévia mostra onde os dois se tocam: arraste o meio dele para mudar.</p>}
     </div>
   );
 }

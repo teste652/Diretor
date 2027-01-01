@@ -4,11 +4,12 @@ import { FIGURE_ART } from '../src/core/figureArt';
 import { jointsOf } from '../src/core/figureInfo';
 import { movesFor, runsOf } from '../src/core/figureMoves';
 import { foldsAlone } from '../src/core/groupFold';
+import { followIndex, followKey, resolveFollow, touchOf } from '../src/core/follow';
 import { type Clip, createProject, parseProject, type Project, type ShapeClip } from '../src/core/model';
 import { applyOps, type Op, OpValidationError } from '../src/core/operations';
 import { evalClipProp } from '../src/core/properties';
 import { reframeProject } from '../src/core/reframe';
-import { outerOf } from '../src/core/attach';
+import { applySim, groupPlaneSim, outerOf, settle } from '../src/core/attach';
 
 const run = (p: Project, ...ops: Op[]) => applyOps(p, ops).project;
 const by = (p: Project, id: string) => p.clips.find((c) => c.id === id) as ShapeClip;
@@ -179,5 +180,120 @@ describe('personagem de um SVG com juntas', () => {
     p = run(p, { op: 'moveFigure', clipId: 's', move: 'falar' });
     expect(keys(by(p, 's_bracoD'), 'rotZ').length).toBeGreaterThan(5);
     expect(errors(p, { op: 'paintFigure', clipId: 's', colors: { pele: '#ffffff' } })).toContain('veio de um desenho');
+  });
+});
+
+describe('a roupa acompanha o braço', () => {
+  const T = 3;
+  const boxOf = (c: ShapeClip) => {
+    const [x, y] = [evalClipProp(c, 'x', T), evalClipProp(c, 'y', T)];
+    return { top: y - c.shape.height / 2, low: y + c.shape.height / 2, right: x + c.shape.width / 2, left: x - c.shape.width / 2 };
+  };
+  const cloth = (p: Project) => p.clips.filter((c): c is ShapeClip => c.kind === 'shape' && !!c.shape.follow && !c.group);
+  const bent = (p: Project) => cloth(p).map((c) => resolveFollow(followIndex(p), c, T));
+  const turn = (p: Project, v: number): Project => run(p, { op: 'setProperty', clipId: 'f_bracoD', prop: 'rotZ', value: v });
+
+  it('parado, nada muda; com o braço no alto, o pano sobe perto dele e a borda de longe fica', () => {
+    const p = withFigure('homem');
+    expect(cloth(p).length).toBeGreaterThan(5);
+    expect(bent(p)).toEqual(cloth(p));
+    const up = turn(p, -30);
+    const was = cloth(up);
+    const now = bent(up);
+    const moved = now.filter((c, i) => c !== was[i]);
+    expect(moved.length).toBeGreaterThan(3);
+    // O lado do braço anda; o ombro (o topo) e a barra (embaixo) ficam onde estavam.
+    const big = was.indexOf([...was].sort((a, b) => b.shape.width * b.shape.height - a.shape.width * a.shape.height)[0]);
+    expect(Math.abs(Math.min(...now.map((c) => boxOf(c).top)) - Math.min(...was.map((c) => boxOf(c).top)))).toBeLessThan(1);
+    expect(Math.abs(Math.max(...now.map((c) => boxOf(c).low)) - Math.max(...was.map((c) => boxOf(c).low)))).toBeLessThan(1);
+    expect(now[big].shape.d).not.toBe(was[big].shape.d);
+    expect(settle(up, T).clips.find((c) => c.id === was[big].id)).not.toEqual(was[big]);
+  });
+
+  it('virado, dobra espelhado', () => {
+    const wide = (flip: boolean) => {
+      const p = turn(withFigure('homem', { flip, x: 0 }), flip ? 30 : -30);
+      const b = bent(p).map(boxOf);
+      const [l, r] = [Math.min(...b.map((q) => q.left)), Math.max(...b.map((q) => q.right))];
+      return flip ? [-r, -l] : [l, r];
+    };
+    wide(true).forEach((v, i) => expect(v).toBeCloseTo(wide(false)[i], 0));
+  });
+
+  it('volta igual do arquivo, e o trecho preparado percebe o giro do braço', () => {
+    const p = withFigure('homem');
+    const again = parseProject(JSON.parse(JSON.stringify(p)));
+    expect(cloth(again).map((c) => c.shape.follow)).toEqual(cloth(p).map((c) => c.shape.follow));
+    const key = (q: Project) => JSON.stringify(followKey(followIndex(q), cloth(q)[0], 0, (c) => c.props));
+    expect(key(turn(p, -30))).not.toBe(key(p));
+  });
+
+  it('sem lugar nem alcance, usa o meio da parte; null solta; número errado é recusado', () => {
+    let p = withFigure('homem');
+    const id = cloth(p)[0].id;
+    p = run(p, { op: 'updateClip', clipId: id, set: { shape: { follow: [{ role: 'bracoD' }] } } });
+    const j = by(p, 'f_bracoD');
+    const { at, reach } = touchOf(by(p, id).shape.follow![0], j);
+    expect(Math.hypot(at[0] - j.group!.x, at[1] - j.group!.y)).toBeLessThan(Math.hypot(...j.group!.joint!.tip));
+    expect(reach).toBeGreaterThan(10);
+    p = run(p, { op: 'updateClip', clipId: id, set: { shape: { follow: null } } });
+    expect(by(p, id).shape.follow).toBeUndefined();
+    expect(errors(p, { op: 'updateClip', clipId: id, set: { shape: { follow: [{ role: 'bracoD', reach: 0 }] } } })).toContain('vai de 1');
+    expect(errors(p, { op: 'updateClip', clipId: id, set: { shape: { follow: [{ role: 'bracoD', at: [1] }] } } })).toContain('[x, y]');
+  });
+
+  it('num SVG, data-segue faz a roupa dobrar com a junta', () => {
+    const svg = `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 200 400"><g data-junta="corpo" data-pivot="100,390">
+      <g data-junta="bracoD" data-pivot="140,170" data-tip="190,170"><rect x="140" y="160" width="50" height="20" fill="#f96"/></g>
+      <g data-segue="bracoD 160,170 40 80%; perna 1,1" transform="translate(0 10)"><rect x="130" y="140" width="40" height="40" fill="#c00"/></g>
+      <rect x="60" y="150" width="40" height="40" fill="#c00" data-segue="bracoD"/></g></svg>`;
+    const p = run(base(), { op: 'addDrawing', svg, id: 'f', at: 0, duration: 6 });
+    const k = (p.settings.height / 400) * 0.6;
+    const list = cloth(p).map((c) => c.shape.follow!);
+    expect(list).toHaveLength(2);
+    expect(list[0]).toHaveLength(1);
+    expect(list[0][0]).toMatchObject({ role: 'bracoD', amount: 0.8 });
+    expect(list[0][0].at![1]).toBeCloseTo((180 - 200) * k, 0);
+    expect(list[0][0].reach).toBeCloseTo(40 * k, 0);
+    expect(list[1]).toEqual([{ role: 'bracoD' }]);
+    expect(boxOf(bent(turn(p, -30))[0]).top).toBeLessThan(boxOf(cloth(p)[0]).top);
+  });
+});
+
+describe('andar', () => {
+  it('a túnica vai com as pernas e o pé não desce abaixo do chão', () => {
+    const p = run(withFigure('homem'), { op: 'moveFigure', clipId: 'f', move: 'andar' });
+    expect(keys(by(p, 'f_saia'), 'rotZ').some((k) => Math.abs(Number(k.v)) > 1)).toBe(true);
+    for (const leg of ['f_pernaE', 'f_pernaD']) {
+      const g = by(p, leg);
+      const own = p.clips.filter((c): c is ShapeClip => c.kind === 'shape' && !c.group && c.parentId === leg);
+      const low = (t: number) => {
+        const [a, dy] = [(evalClipProp(g, 'rotZ', t) * Math.PI) / 180, evalClipProp(g, 'y', t)];
+        return Math.max(...own.flatMap((c) => [-1, 1].map((s) => {
+          const [x, y] = [c.props.x!.value + (s * c.shape.width) / 2 - g.group!.x, c.props.y!.value + c.shape.height / 2 - g.group!.y];
+          return dy + x * Math.sin(a) + y * Math.cos(a);
+        })));
+      };
+      const ground = low(0);
+      for (let t = 1; t < 9; t += 0.05) expect(low(t)).toBeLessThan(ground + 2);
+    }
+  });
+});
+
+describe('vento', () => {
+  it('a copa balança inteira: nenhum pedaço se descola do outro', () => {
+    const p = run(withFigure('arvore'), { op: 'moveFigure', clipId: 'f', move: 'vento', force: 3 });
+    const tops = jointsOf(p, by(p, 'f')).filter((j) => /^copa/.test(j.group!.joint!.role));
+    const at = (q: Project, [x, y]: [number, number], j: ShapeClip, t: number) => {
+      const s = groupPlaneSim(q, by(q, j.id), t)!;
+      return applySim(s, x, y);
+    };
+    expect(tops.length).toBeGreaterThan(2);
+    const spot: [number, number] = [tops[0].group!.x + 80, tops[0].group!.y - 60];
+    for (let t = 1; t < 9; t += 0.1) {
+      const all = tops.map((j) => at(p, spot, j, t));
+      for (const [x, y] of all) expect(Math.hypot(x - all[0][0], y - all[0][1])).toBeLessThan(1);
+    }
+    expect(Math.abs(evalClipProp(tops[0], 'rotZ', 3))).toBeGreaterThan(0.1);
   });
 });

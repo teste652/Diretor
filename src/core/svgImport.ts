@@ -2,6 +2,7 @@
 // cor, degradê e contorno próprios, tudo dentro de um grupo. Nada fica preso numa imagem: dá para trocar a cor de um
 // pedaço, animar outro e fazer o contorno se desenhar sozinho. Sem DOM: vale igual na tela, para a IA e nos testes.
 
+import { FOLLOW_MAX, type FollowSpec } from './figureInfo';
 import { FONT_NAMES } from './fonts';
 import { type Project, type ShapeSpec, type TextStyle, newId } from './model';
 import type { NewClipSpec, Op } from './operations';
@@ -237,6 +238,8 @@ export interface SvgPart {
   opacity: number;
   /** A junta em que ele está (o `key` de SvgJoint). */
   joint?: string;
+  /** As juntas com que ele dobra (data-segue), na unidade do arquivo. */
+  follow?: FollowSpec[];
   shape?: Partial<ShapeSpec>;
   text?: { text: string; size: number; font: string; weight: number; color: string; anchor: 'left' | 'center' | 'right'; spacing: number };
 }
@@ -334,6 +337,7 @@ export function readSvg(source: string): SvgDrawing | string {
   const joints: SvgJoint[] = [];
   /** A junta em que o passeio está agora. */
   let inJoint: string | undefined;
+  let bends: FollowSpec[] = [];
   const left = new Set<string>();
   const href = (n: Node) => ids.get((n.at.href ?? n.at['xlink:href'] ?? '').replace(/^#/, ''));
 
@@ -412,6 +416,15 @@ export function readSvg(source: string): SvgDrawing | string {
     return { key, name: label(n) || key, pivot, ...(tip ? { tip } : {}) };
   };
 
+  /** data-segue="bracoD 760,348 168 80%; maoD": a junta, e se vierem, onde se tocam, até onde a dobra chega e quanto. */
+  const readBends = (v: string, m: Mat): FollowSpec[] =>
+    v.split(';').flatMap((one): FollowSpec[] => {
+      if (!one.trim()) return [];
+      const r = /^\s*([a-z][a-z0-9]{0,30})(?:\s+(-?[\d.]+)\s*,\s*(-?[\d.]+))?(?:\s+([\d.]+)(?!\s*%|[\d.]))?(?:\s+([\d.]+)\s*%)?\s*$/i.exec(one);
+      if (!r) return left.add('data-segue que não deu para ler (use "bracoD x,y alcance")'), [];
+      return [{ role: r[1], ...(r[2] ? { at: on(m, +r[2], +r[3]) } : {}), ...(r[4] ? { reach: +r[4] * sizeOf(m) } : {}), ...(r[5] ? { amount: +r[5] / 100 } : {}) }];
+    });
+
   const walk = (n: Node, m0: Mat, from: Css, alpha: number, depth: number, group: string) => {
     if (depth > 40 || parts.length > 20_000) return;
     if (['defs', 'symbol', 'clipPath', 'mask', 'filter', 'linearGradient', 'radialGradient', 'pattern', 'marker', 'style', 'title', 'desc', 'metadata', 'script'].includes(n.tag)) return;
@@ -425,6 +438,15 @@ export function readSvg(source: string): SvgDrawing | string {
     if (st.mask && st.mask !== 'none') left.add('máscaras');
     if (st.filter && st.filter !== 'none') left.add('sombras e desfoques');
     let m = mul(m0, readTransform(n.at.transform));
+    const own = n.at['data-segue'];
+    if (own !== undefined && n.tag !== 'text') {
+      // Vale para tudo o que está dentro.
+      const was = bends;
+      bends = readBends(own, m);
+      walk({ ...n, at: { ...n.at, 'data-segue': undefined as unknown as string } }, m0, from, alpha, depth, group);
+      bends = was;
+      return;
+    }
     if (n.tag === 'g' || n.tag === 'a' || n.tag === 'switch') {
       const was = inJoint;
       const j = readJoint(n, m);
@@ -482,7 +504,7 @@ export function readSvg(source: string): SvgDrawing | string {
     if (straight && (n.tag === 'circle' || n.tag === 'ellipse')) shape.type = 'ellipse';
     else if (straight && n.tag === 'rect' && Math.abs(rx * Math.abs(m[0]) - ry * Math.abs(m[3])) < 0.01 * Math.max(w, h)) Object.assign(shape, { type: 'rect', radius: rx * Math.abs(m[0]) });
     else Object.assign(shape, { type: 'path', d: moved, ...(css['fill-rule'] === 'evenodd' ? { evenodd: true } : {}) });
-    parts.push({ name, ...(inJoint ? { joint: inJoint } : {}), x: x + w / 2, y: y + h / 2, w, h, opacity: a, shape });
+    parts.push({ name, ...(inJoint ? { joint: inJoint } : {}), ...(bends.length ? { follow: bends } : {}), x: x + w / 2, y: y + h / 2, w, h, opacity: a, shape });
   };
 
   const addText = (n: Node, m: Mat, css: Css, a: number, name: string) => {
@@ -529,7 +551,7 @@ export function readSvg(source: string): SvgDrawing | string {
 /** Pedaços vizinhos com a mesma tinta viram um só (ilustração com centenas de traços). */
 function joinSame(parts: readonly SvgPart[]): SvgPart[] {
   const out: SvgPart[] = [];
-  const paintKey = (q: SvgPart) => (q.shape?.type === 'path' && !q.shape.color2 ? JSON.stringify([{ ...q.shape, d: '' }, q.opacity, q.joint]) : '');
+  const paintKey = (q: SvgPart) => (q.shape?.type === 'path' && !q.shape.color2 ? JSON.stringify([{ ...q.shape, d: '' }, q.opacity, q.joint, q.follow]) : '');
   for (const q of parts) {
     const was = out[out.length - 1];
     const key = paintKey(q);
@@ -637,7 +659,9 @@ export function drawingOps(p: Project, s: AddDrawingSpec): Op[] {
     if (q.shape) {
       const sh = { ...q.shape };
       for (const f of ['strokeWidth', 'radius', 'dash', 'gap'] as const) if (sh[f] !== undefined) sh[f] = px(Math.min(f === 'strokeWidth' ? 200 : 2000, sh[f]! * k));
-      spec.shape = { ...sh, width: size(q.w * k), height: size(q.h * k) };
+      const follow = alone ? [] : (q.follow ?? []).filter((f) => d.joints.some((j) => j.key === f.role)).slice(0, FOLLOW_MAX);
+      const bends = follow.map((f) => ({ ...f, ...(f.at ? { at: spot(f.at) } : {}), ...(f.reach ? { reach: Math.max(1, px(f.reach * k)) } : {}) }));
+      spec.shape = { ...sh, width: size(q.w * k), height: size(q.h * k), ...(bends.length ? { follow: bends } : {}) };
     } else {
       const t = q.text!;
       const style: Partial<TextStyle> = { fontFamily: t.font, fontWeight: Math.max(100, Math.min(900, Math.round(t.weight / 100) * 100)), color: t.color, background: '', shadow: false, wrap: false, align: t.anchor, fontSize: px(Math.min(400, Math.max(6, t.size * k))) };

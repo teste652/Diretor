@@ -6,10 +6,11 @@ Este arquivo registra mudanças para quem usa o Diretor e para continuar o traba
 
 - **Personagens que se mexem, em recorte de papel** (Adicionar › **Personagens**): homem de túnica, três ovelhas, árvore, folhagem, nuvem, pedra, campo com céu e a textura de papel. Cada um já entra com movimento e é feito de partes com juntas.
   - **Movimentos prontos**, nas Propriedades: Falar, Acenar, Respirar, Andar, Pastar, Abaixar a cabeça, Vento e Passear. Cada um tem começo, fim, força e ritmo, e **Outros gestos** sorteia de novo.
+  - **A roupa acompanha o braço:** o pano sobe e desce junto com ele em qualquer pose e continua preso no ombro e na cintura. Num pedaço escolhido do personagem, **Dobra junto com** mostra com que parte ele anda, quanto e até onde; o anel na prévia é onde os dois se tocam. Ao andar, a túnica e os braços vão com o passo.
   - **Seguir a voz:** com a gravação na linha do tempo, o personagem gesticula só onde há fala e para nas pausas.
   - **Ajustar na prévia:** com o vídeo parado, arraste as bolinhas para girar o braço, a mão, a cabeça. Os movimentos são pontos de animação comuns: dá para mudar um gesto sem refazer o resto.
   - **Cores:** troque a túnica, a pele, o cabelo ou a lã, e a luz e a sombra acompanham.
-  - Um **SVG** com partes marcadas (`data-junta` e `data-pivot`) entra como personagem e usa os mesmos movimentos. A IA também sabe montar: `addFigure`, `moveFigure` e `paintFigure`.
+  - Um **SVG** com partes marcadas (`data-junta` e `data-pivot`; `data-segue` na roupa que dobra junto) entra como personagem e usa os mesmos movimentos. A IA também sabe montar: `addFigure`, `moveFigure` e `paintFigure`.
 - **Capa e vídeo final no celular,** para postar dali mesmo:
   - **Capa:** na página do projeto, arraste até a imagem de que gostou (**‹** e **›** andam um quadro) e toque em **Capa daqui**. Ou **Pedir sugestões à IA**, dizendo como quer, se quiser. O Diretor faz a capa no computador, do vídeo original (1080×1920 no vídeo em pé), e **Baixar capa** salva no celular. Sai sem a legenda; dá para deixar.
   - **Baixar vídeo:** o computador exporta a versão que você está vendo em alta qualidade, e o botão mostra a porcentagem e depois o tamanho. Fica guardado um vídeo em alta por projeto.

@@ -23,6 +23,7 @@ import { glueKey } from './glue';
 import { groupOf, pinKey } from './attach';
 import { hasWaves, waveRoles } from './waves';
 import { isKeyboard, keyboardKey } from './keyboard';
+import { type FollowIndex, followIndex, followKey, follows } from './follow';
 import { isLinked, linkKey } from './link';
 import { type EffectSpec, shineOf } from './effects';
 
@@ -120,6 +121,8 @@ interface ProjectIndex {
   pathOf: ReturnType<typeof levelPath>;
   waves: boolean;
   morphs: boolean;
+  /** Só com uma forma que dobra com a junta de um personagem. */
+  bends: FollowIndex | null;
   /** As frases que nascem de cada título (Virar a próxima frase). */
   next: Map<string, TitleClip[]>;
 }
@@ -165,6 +168,7 @@ function indexOf(p: Project): ProjectIndex {
     pathOf: levelPath(p),
     waves: hasWaves(p),
     morphs: hasMorphs(p),
+    bends: p.clips.some(follows) ? followIndex(p) : null,
     next: new Map(),
   };
   if (ix.morphs)
@@ -542,6 +546,8 @@ function clipSignature(p: Project, ix: ProjectIndex, c: Clip, a: number): { k: s
   if (c.kind === 'title' && c.anchor && is3D(c)) Object.assign(base, { v2: 1 });
   // 2: o grupo vale como uma peça só também na máscara, na sombra e no resto do visual, e a ordem dele no 3D mudou.
   if (c.kind === 'shape' && c.group) Object.assign(base, { v2: 2, ...(c.group.clipBy ? { cb: c.group.clipBy } : {}) });
+  // A forma que dobra com uma junta: o giro da junta muda o desenho dela.
+  if (ix.bends && follows(c)) Object.assign(base, { fw: followKey(ix.bends, c, a, propsKey) });
   // Onda em círculo: a onda em si, e nas cenas dela (a camada ou os grupos em que está) quando cada onda passa.
   if (c.kind === 'shape' && c.wave) Object.assign(base, { wv: c.wave });
   if (waves) {

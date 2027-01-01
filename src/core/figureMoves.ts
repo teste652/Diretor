@@ -31,7 +31,7 @@ export const MOVE_FIGURE_KEYS = ['clipId', 'move', 'from', 'to', 'force', 'speed
 
 type Key = [t: number, v: number, ease?: Easing];
 type Part = { clip: ShapeClip; role: string; pivot: [number, number]; tip: [number, number] };
-type Rig = { root: ShapeClip; parts: Part[]; by: (role: string) => Part | undefined; all: (re: RegExp) => Part[]; k: number; facing: 1 | -1 };
+type Rig = { root: ShapeClip; parts: Part[]; by: (role: string) => Part | undefined; all: (re: RegExp) => Part[]; k: number; facing: 1 | -1; dips: (q: Part, deg: number) => number };
 type Out = (part: Part | undefined, prop: 'rotZ' | 'x' | 'y' | 'scale', keys: Key[]) => void;
 type Ctx = MoveLook & { from: number; to: number; speech?: [number, number][]; rnd: () => number };
 
@@ -54,7 +54,18 @@ function rigOf(p: Project, root: ShapeClip): Rig {
   const tall = ys.length ? Math.max(...ys, root.group!.y) - Math.min(...ys) : 200;
   const head = by('cabeca');
   const body = by('corpo');
-  return { root, parts, by, all: (re) => parts.filter((q) => re.test(q.role)), k: tall / (by('pescoco') ? 300 : 1000), facing: head && body && head.pivot[0] + head.tip[0] < body.pivot[0] ? -1 : 1 };
+  // Quanto o pé desceria com a perna girada `deg` graus: os cantos de baixo do que está nela.
+  const dips = (q: Part, deg: number): number => {
+    const a = (deg * Math.PI) / 180;
+    const low = p.clips.flatMap((c) => {
+      if (c.kind !== 'shape' || c.group || c.parentId !== q.clip.id) return [];
+      const [x, y, h] = [c.props.x?.value ?? 0, (c.props.y?.value ?? 0) + c.shape.height / 2, c.shape.width / 2];
+      return [x - h, x + h].map((v) => [v - q.pivot[0], y - q.pivot[1]]);
+    });
+    if (!low.length) return 0;
+    return Math.max(...low.map(([x, y]) => x * Math.sin(a) + y * Math.cos(a))) - Math.max(...low.map(([, y]) => y));
+  };
+  return { root, parts, by, dips, all: (re) => parts.filter((q) => re.test(q.role)), k: tall / (by('pescoco') ? 300 : 1000), facing: head && body && head.pivot[0] + head.tip[0] < body.pivot[0] ? -1 : 1 };
 }
 
 // ---- os movimentos
@@ -136,8 +147,8 @@ const MOVES: Record<MoveId, { can: (r: Rig) => boolean; write: (r: Rig, c: Ctx, 
           const go = (0.3 + c.rnd() * 0.12) / c.speed;
           const rest = (0.3 + c.rnd() * 0.6) / c.speed;
           // Alterna alto e baixo: nunca duas poses quase iguais seguidas.
-          openTo = openTo > 2 ? -5 - c.rnd() * 11 : 14 + c.rnd() * 18;
-          if (first && openTo < 0) openTo = 14 + c.rnd() * 12;
+          openTo = openTo > 2 ? -4 - c.rnd() * 9 : 12 + c.rnd() * 13;
+          if (first && openTo < 0) openTo = 12 + c.rnd() * 10;
           first = false;
           pose(hand, t, openTo * up * c.force, go);
           pose(palm, t + 0.07, (openTo > 0 ? 1 : -1) * (6 + c.rnd() * 12) * up * c.force, go);
@@ -228,8 +239,17 @@ const MOVES: Record<MoveId, { can: (r: Rig) => boolean; write: (r: Rig, c: Ctx, 
       legs.forEach((q, i) => {
         // Quatro patas andam em diagonal; duas pernas, uma de cada vez.
         const first = legs.length > 2 ? i === 0 || i === 3 : i === 0;
-        out(q, 'rotZ', Array.from({ length: n + 1 }, (_, j): Key => [c.from + j * each, j === 0 || j === n ? 0 : (j % 2 === (first ? 1 : 0) ? 1 : -1) * amp]));
+        const turn = Array.from({ length: n + 1 }, (_, j): Key => [c.from + j * each, j === 0 || j === n ? 0 : (j % 2 === (first ? 1 : 0) ? 1 : -1) * amp]);
+        out(q, 'rotZ', turn);
+        // O pé comprido não entra no chão quando a perna gira.
+        out(q, 'y', turn.map(([t, v]): Key => [t, -Math.max(0, r.dips(q, v))]));
       });
+      // O corpo acompanha o passo: a túnica vai com as pernas e os braços balançam ao contrário delas.
+      const swing = (deg: number, late = 0): Key[] => [[c.from, 0], ...Array.from({ length: n - 1 }, (_, j): Key => [c.from + (j + 1 + late) * each, (j % 2 ? 1 : -1) * deg * c.force]), [c.to, 0]];
+      out(r.by('saia'), 'rotZ', swing(1.6, 0.1));
+      out(r.by('bracoE'), 'rotZ', swing(-9));
+      out(r.by('antebracoE'), 'rotZ', swing(-7, 0.15));
+      out(r.by('bracoD'), 'rotZ', swing(4));
       const bob: Key[] = [[c.from, 0]];
       for (let j = 0; j < n; j++) bob.push([c.from + (j + 0.5) * each, -long * 0.05 * c.force], [c.from + (j + 1) * each, 0]);
       out(r.by('corpo'), 'y', bob);
@@ -257,7 +277,16 @@ const MOVES: Record<MoveId, { can: (r: Rig) => boolean; write: (r: Rig, c: Ctx, 
   vento: {
     can: (r) => r.all(/^(folha|copa)/).length > 0,
     write: (r, c, out) => {
-      r.all(/^copa/).forEach((q, i) => out(q, 'rotZ', sway(c, 1.1 * c.force, 4.2 / c.speed, i * 0.09)));
+      // Os pedaços da copa balançam juntos, em volta do mesmo ponto: cada um no seu ritmo, eles se descolam e abre fresta.
+      const top = r.all(/^copa/);
+      const mid = [0, 1].map((n) => top.reduce((v, q) => v + q.pivot[n], 0) / Math.max(1, top.length));
+      const turn = sway(c, 1.1 * c.force, 4.2 / c.speed, 0);
+      top.forEach((q) => {
+        const [dx, dy] = [((q.pivot[0] - mid[0]) * Math.PI) / 180, ((q.pivot[1] - mid[1]) * Math.PI) / 180];
+        out(q, 'rotZ', turn);
+        out(q, 'x', turn.map(([t, v, e]): Key => [t, -v * dy, e]));
+        out(q, 'y', turn.map(([t, v, e]): Key => [t, v * dx, e]));
+      });
       r.all(/^folha/).forEach((q, i) => out(q, 'rotZ', sway(c, 4.5 * c.force, 2.6 / c.speed, (i % 4) * 0.1)));
     },
   },
