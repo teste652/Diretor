@@ -12,6 +12,9 @@
 .sf-spec { display: flex; flex-wrap: wrap; align-items: baseline; gap: 4px 12px; margin-top: 22px; padding-top: 12px; border-top: 1px solid var(--line); color: var(--muted); font-size: 12.5px; }
 .sf-spec strong { color: var(--text); }
 .sf-spec .st-bad { width: 100%; margin: 0; }
+.sf-changes { width: 100%; }
+.sf-changes summary { cursor: pointer; color: var(--muted); }
+.sf-changes ul { margin: 6px 0 0; padding-left: 18px; line-height: 1.5; color: var(--text); }
 
 .sf-dot { display: inline-block; width: 8px; height: 8px; margin-right: 2px; border-radius: 50%; background: var(--muted); }
 .sf-dot.refazer { background: var(--danger); }
@@ -62,6 +65,8 @@
 .sf-field { display: grid; gap: 4px; font-size: 12.5px; color: var(--muted); }
 .sf-field .input { height: 34px; user-select: text; }
 .sf-field small { font-size: 11px; }
+/* Um campo de texto do arquivo (o pedido que o vídeo faz): ocupa a linha inteira, porque é uma frase e não um número. */
+.sf-field-text { grid-column: 1 / -1; }
 .sf-values { margin-top: 14px; }
 .sf-values td:nth-child(1) { width: 38%; }
 .sf-values td:nth-child(2) { width: auto; color: var(--text); }

@@ -1,6 +1,6 @@
 // Filtro de Vídeos Curtos (Exportar › Avaliar antes de postar): à esquerda as avaliações guardadas, à direita a avaliação
 // aberta (veredito, notas com o segundo, correções e os números do post) ou a Nova avaliação. O trabalho fica em
-// shortFilterStudio.ts; os critérios, num arquivo de dados com versão (src/core/shortFilter/filtro-videos-curtos.json).
+// shortFilterStudio.ts; os critérios, num arquivo de dados com versão (src/core/shortFilter/filtro-videos-curtos-<versão>.json).
 import { useEffect, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore } from 'react';
 import { projectDuration } from '../core/model';
 import { criterionSecond, type Evaluation, type EvaluationEntry, evaluationJson, FILTER_MAX_SECONDS, postIndicators, reportText, secText, sortedCriteria, SOURCE_WORDS } from '../core/shortFilter';
@@ -257,7 +257,7 @@ function NewOne() {
       {noVoice && blind.length > 0 && (
         <div className="st-note warn" data-testid="filter-no-voice">
           <p>
-            A voz do Diretor não está baixada. Sem ela a fala não é ouvida: {blind.length === 1 ? 'o critério' : 'os critérios'} {blind.join(', ')} {blind.length === 1 ? 'fica' : 'ficam'} sem nota e a avaliação sai parcial.
+            A voz do Diretor não está baixada. Sem ela a fala não é ouvida: {blind.length === 1 ? 'o critério' : 'os critérios'} {blind.length > 1 ? `${blind.slice(0, -1).join(', ')} e ${blind.at(-1)}` : blind.join('')} {blind.length === 1 ? 'fica' : 'ficam'} sem nota e a avaliação sai parcial.
           </p>
           <button className="btn small" disabled={s.voice!.downloading} onClick={() => void shortFilter.downloadVoice()} data-testid="filter-get-voice">
             {s.voice!.downloading ? 'Baixando a voz…' : 'Baixar a voz (670 MB)'}
@@ -299,6 +299,16 @@ function SpecLine() {
         <button className="st-linkbtn" onClick={() => void shortFilter.resetSpec()} data-testid="filter-spec-reset">
           Voltar aos do Diretor
         </button>
+      )}
+      {s.spec.mudancas.length > 0 && (
+        <details className="sf-changes" data-testid="filter-changes">
+          <summary>O que mudou na versão {s.spec.versao}</summary>
+          <ul>
+            {s.spec.mudancas.map((m, i) => (
+              <li key={i}>{m}</li>
+            ))}
+          </ul>
+        </details>
       )}
       {s.specNote && (
         <p className="st-bad" data-testid="filter-spec-note">
@@ -538,22 +548,28 @@ function Numbers({ e }: { e: Evaluation }) {
   const [link, setLink] = useState(saved?.link ?? e.origem.url ?? '');
   const [age, setAge] = useState(String(saved?.idade_dias ?? rule.idade_padrao_dias));
   const [obs, setObs] = useState(saved?.obs ?? '');
-  const [typed, setTyped] = useState<Record<string, string>>(() => Object.fromEntries(Object.entries(saved?.numeros ?? {}).map(([k, v]) => [k, numberText(v)])));
+  // O que foi digitado em cada campo: os números como texto (com vírgula), e os campos de texto do arquivo como estão.
+  const [typed, setTyped] = useState<Record<string, string>>(() => ({ ...Object.fromEntries(Object.entries(saved?.numeros ?? {}).map(([k, v]) => [k, numberText(v)])), ...(saved?.textos ?? {}) }));
   const [saving, setSaving] = useState(false);
   const ageN = numberOf(age);
   const median = shortFilter.median(e.id, ageN === null ? null : Math.round(ageN), link);
   const numbers: Record<string, number> = {};
+  const texts: Record<string, string> = {};
   for (const f of rule.campos) {
+    if (f.tipo === 'texto') {
+      if ((typed[f.id] ?? '').trim()) texts[f.id] = typed[f.id].trim();
+      continue;
+    }
     const n = median && f.id === median.campo ? median.valor : numberOf(typed[f.id] ?? '');
     if (n !== null) numbers[f.id] = n;
   }
-  const bad = rule.campos.filter((f) => (typed[f.id] ?? '').trim() && numberOf(typed[f.id]) === null && !(median && f.id === median.campo)).map((f) => f.nome);
+  const bad = rule.campos.filter((f) => !f.tipo && (typed[f.id] ?? '').trim() && numberOf(typed[f.id]) === null && !(median && f.id === median.campo)).map((f) => f.nome);
   const values = postIndicators(spec, numbers);
   const blockName = (id: string) => spec.blocos.find((b) => b.id === id)?.nome ?? id;
-  const any = Object.keys(numbers).some((k) => !(median && k === median.campo));
+  const any = Object.keys(numbers).some((k) => !(median && k === median.campo)) || Object.keys(texts).length > 0;
   const save = async () => {
     setSaving(true);
-    const ok = await shortFilter.saveResult(e.id, { link: link.trim(), idade_dias: ageN === null ? null : Math.round(ageN), numeros: numbers, mediana_de_posts: median && numbers[median.campo] !== undefined ? median.posts : null, obs: obs.trim() });
+    const ok = await shortFilter.saveResult(e.id, { link: link.trim(), idade_dias: ageN === null ? null : Math.round(ageN), numeros: numbers, textos: texts, mediana_de_posts: median && numbers[median.campo] !== undefined ? median.posts : null, obs: obs.trim() });
     setSaving(false);
     if (ok) showToast('Números do post guardados nesta avaliação.');
   };
@@ -574,6 +590,16 @@ function Numbers({ e }: { e: Evaluation }) {
       <div className="sf-fields">
         {rule.campos.map((f) => {
           const auto = median && f.id === median.campo;
+          if (f.tipo === 'texto')
+            return (
+              <label key={f.id} className="sf-field sf-field-text" title={f.ajuda}>
+                <span>
+                  {f.nome}
+                  {f.opcional && <small> opcional</small>}
+                </span>
+                <input className="input" value={typed[f.id] ?? ''} maxLength={300} placeholder={f.ajuda} aria-label={f.nome} onChange={(ev) => setTyped({ ...typed, [f.id]: ev.target.value })} data-testid={`filter-text-${f.id}`} />
+              </label>
+            );
           return (
             <label key={f.id} className="sf-field" title={f.ajuda}>
               <span>

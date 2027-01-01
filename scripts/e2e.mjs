@@ -16464,6 +16464,14 @@ await app.close();
 {
   const pasta = join(out, 'filtro');
   mkdirSync(pasta, { recursive: true });
+  // O arquivo de critérios que vem com o Diretor (o da linha de import do shortFilter.ts). A versão e as contagens saem
+  // dele, para uma versão nova do estudo não pedir mudança neste teste.
+  const arquivoEmbutido = readFileSync(resolve('src', 'core', 'shortFilter.ts'), 'utf8').match(/from '\.\/shortFilter\/(filtro-videos-curtos-[\d.]+\.json)'/)[1];
+  const embutido = JSON.parse(readFileSync(resolve('src', 'core', 'shortFilter', arquivoEmbutido), 'utf8'));
+  const nCriterios = embutido.criterios.length;
+  const semFala = embutido.criterios.filter((c) => c.fatos.obrigatorios.includes('fala')).map((c) => c.codigo);
+  // A versão seguinte, para o arquivo trocado no teste: só vale um de versão igual ou maior que a embutida.
+  const proxima = `${embutido.versao}.1`;
   // Vertical, 8 s, com som: um bloco branco sobe em 0,4 s, um detalhe amarelo aparece, e no meio o fundo muda de cor (um corte).
   const cena = (cor, sai) =>
     ['-f', 'lavfi', '-i', `color=${cor}:size=360x640:rate=30:duration=4`, '-f', 'lavfi', '-i', 'color=white:size=236x150:rate=30:duration=4', '-f', 'lavfi', '-i', 'color=0xffd628:size=90x40:rate=30:duration=4', '-filter_complex', `[0][1]overlay=x=62:y='if(lt(t,1),640,max(220,640-(t-1)*1050))'[a];[a][2]overlay=x=135:y=410:enable='gte(t,2.4)',format=yuv420p`, '-c:v', 'libx264', '-preset', 'ultrafast', '-y', '-loglevel', 'error', sai];
@@ -16536,7 +16544,7 @@ await app.close();
   );
   check(
     'Filtro no projeto aberto: o veredito é conta do Diretor (a IA disse "pronto"), com o texto e o tempo exato da linha do tempo',
-    doProjeto.veredito === 'ajustar' && (await T('filter-verdict').getAttribute('data-verdict')) === 'ajustar' && doProjeto.origem.tipo === 'projeto' && doProjeto.versao_filtro === '0.2' && doProjeto.fatos.medidos.textos.some((t) => t.texto === 'OLÁ' && t.de_s === 0 && t.ate_s === 2 && t.tipo === 'titulo') && Array.isArray(doProjeto.fatos.medidos.cobertos) && /\[0s a 2s\] titulo, 1 palavra: "OLÁ"/.test(pedido1.text) && /Critérios SEM NOTA[^]*- H6: falta Fala transcrita/.test(pedido1.text),
+    doProjeto.veredito === 'ajustar' && (await T('filter-verdict').getAttribute('data-verdict')) === 'ajustar' && doProjeto.origem.tipo === 'projeto' && doProjeto.versao_filtro === embutido.versao && doProjeto.fatos.medidos.textos.some((t) => t.texto === 'OLÁ' && t.de_s === 0 && t.ate_s === 2 && t.tipo === 'titulo') && Array.isArray(doProjeto.fatos.medidos.cobertos) && /\[0s a 2s\] titulo, 1 palavra: "OLÁ"/.test(pedido1.text) && /Critérios SEM NOTA[^]*- H6: falta Fala transcrita/.test(pedido1.text),
     JSON.stringify({ veredito: doProjeto.veredito, textos: doProjeto.fatos.medidos.textos, cobertos: doProjeto.fatos.medidos.cobertos }),
   );
   const medidos = doProjeto.fatos.medidos;
@@ -16547,9 +16555,10 @@ await app.close();
   );
   // A definição de cada nota, que o arquivo de critérios traz, tem de chegar à IA junto das regras (e não só ficar guardada).
   const regras1 = pedido1.args.join('\n');
-  check('Filtro: a definição das notas do arquivo de critérios vai para a IA, junto das regras', /NOTAS \(nota: quando usar\)\n- sem_base \(Sem base\): Os fatos existem, mas não bastam para julgar\./.test(regras1) && /REGRAS DE JULGAMENTO/.test(regras1), JSON.stringify({ tamanho: regras1.length, tem: /NOTAS \(nota/.test(regras1) }));
+  const definidas = embutido.notas.filter((n) => n.descricao && !n.so_o_diretor);
+  check('Filtro: a definição das notas do arquivo de critérios vai para a IA, junto das regras', definidas.length > 0 && /NOTAS \(nota: quando usar\)\n/.test(regras1) && definidas.every((n) => regras1.includes(`- ${n.id} (${n.nome}): ${n.descricao}`)) && /REGRAS DE JULGAMENTO/.test(regras1), JSON.stringify({ tamanho: regras1.length, definidas: definidas.map((n) => n.id), tem: /NOTAS \(nota/.test(regras1) }));
   const linhas = await pageF.locator('[data-testid=filter-notes] tbody tr').evaluateAll((l) => l.map((r) => [r.dataset.code, r.dataset.note]));
-  check('Filtro: as notas que pesam vêm primeiro, e as de critério inicial saem marcadas', linhas[0][0] === 'G1' && linhas[0][1] === 'fraco' && linhas.length === 28 && /critério inicial/.test(await pageF.locator('[data-testid=filter-notes] tr[data-code=G1]').textContent()), JSON.stringify(linhas.slice(0, 3)));
+  check('Filtro: as notas que pesam vêm primeiro, e as de critério inicial saem marcadas', linhas[0][0] === 'G1' && linhas[0][1] === 'fraco' && linhas.length === nCriterios && /critério inicial/.test(await pageF.locator('[data-testid=filter-notes] tr[data-code=G1]').textContent()), JSON.stringify(linhas.slice(0, 3)));
   await pageF.keyboard.press('Escape');
   await T('filter-dialog').waitFor({ state: 'detached', timeout: 5000 });
 
@@ -16610,6 +16619,12 @@ await app.close();
   const ruim = await T('filter-number-bad').textContent();
   const travado = await T('filter-post-save').isDisabled();
   await T('filter-number-curtidas').fill('150');
+  // Salvamentos e o campo de texto (o pedido que o vídeo faz), quando o arquivo de critérios traz.
+  const temSalvamentos = embutido.numeros_do_post.campos.some((c) => c.id === 'salvamentos') && embutido.numeros_do_post.indicadores.some((i) => i.id === 'salvamentos_por_100_contas');
+  if (temSalvamentos) await T('filter-number-salvamentos').fill('80');
+  const campoTexto = embutido.numeros_do_post.campos.find((c) => c.tipo === 'texto');
+  if (campoTexto) await T(`filter-text-${campoTexto.id}`).fill('comentar "quero"');
+  const semTextoNoAviso = (await T('filter-number-bad').count()) === 0;
   const contas = Object.fromEntries(await pageF.locator('[data-testid=filter-indicators] tr').evaluateAll((l) => l.map((r) => [r.dataset.indicator, r.children[1].textContent])));
   const idade = await T('filter-post-age').inputValue();
   const manual = await T('filter-number-mediana_views_perfil').isEnabled();
@@ -16620,24 +16635,31 @@ await app.close();
   const comNumeros = guardadas().find((e) => e.id === doLink.id);
   check(
     'Filtro: os números do post ficam na avaliação com a idade em dias e a versão do filtro; as contas vêm do arquivo; a mediana fica manual com menos de 5 posts',
-    /Curtidas/.test(ruim ?? '') && travado && idade === '7' && manual && contas.envios_por_100_contas === '2,5' && contas.curtidas_por_100_views === '7,5' && contas.taxa_de_pulos === '38,5 %' && contas.queda_3s_a_8s === 'falta número' && comNumeros.resultado_real.idade_dias === 7 && comNumeros.resultado_real.numeros.views === 2000 && comNumeros.resultado_real.numeros.taxa_de_pulos === 38.5 && comNumeros.resultado_real.mediana_de_posts === null && comNumeros.versao_filtro === '0.2' && (await sf()).entries.find((e) => e.id === doLink.id).resultado.idade_dias === 7,
+    /Curtidas/.test(ruim ?? '') && travado && idade === '7' && manual && contas.envios_por_100_contas === '2,5' && contas.curtidas_por_100_views === '7,5' && contas.taxa_de_pulos === '38,5 %' && contas.queda_3s_a_8s === 'falta número' && comNumeros.resultado_real.idade_dias === 7 && comNumeros.resultado_real.numeros.views === 2000 && comNumeros.resultado_real.numeros.taxa_de_pulos === 38.5 && comNumeros.resultado_real.mediana_de_posts === null && comNumeros.versao_filtro === embutido.versao && (await sf()).entries.find((e) => e.id === doLink.id).resultado.idade_dias === 7,
     JSON.stringify({ ruim, travado, idade, manual, contas, guardado: comNumeros.resultado_real }),
+  );
+  check(
+    'Filtro: salvamentos entram na conta por 100 contas, e o pedido do vídeo é um campo de texto, guardado como texto',
+    semTextoNoAviso && (!temSalvamentos || (contas.salvamentos_por_100_contas === '5' && comNumeros.resultado_real.numeros.salvamentos === 80)) && (!campoTexto || (comNumeros.resultado_real.textos[campoTexto.id] === 'comentar "quero"' && !(campoTexto.id in comNumeros.resultado_real.numeros))),
+    JSON.stringify({ temSalvamentos, campoTexto: campoTexto?.id, semTextoNoAviso, salvamentos: contas.salvamentos_por_100_contas, guardado: comNumeros.resultado_real }),
   );
 
   // Trocar o arquivo de critérios: o errado não entra; o certo vale para as próximas avaliações, sem mexer nas antigas.
   await T('filter-new').click();
-  writeFileSync(criterios, '{"formato_do_arquivo": 1, "versao": "0.3", "criterios": []}');
+  writeFileSync(criterios, JSON.stringify({ formato_do_arquivo: 1, versao: proxima, criterios: [] }));
   await T('filter-spec-pick').click();
   await pageF.locator('.toast.error').waitFor({ timeout: 5000 });
   const erroArquivo = await pageF.locator('.toast.error').textContent();
-  const continua = (await T('filter-version').textContent()) === '0.2';
-  const novo = JSON.parse(readFileSync(resolve('src', 'core', 'shortFilter', 'filtro-videos-curtos.json'), 'utf8'));
-  novo.versao = '0.3';
+  const continua = (await T('filter-version').textContent()) === embutido.versao;
+  // O que mudou na versão que vem com o Diretor, quando o arquivo traz a lista.
+  const mudancas = await T('filter-changes').locator('li').allTextContents();
+  const novo = JSON.parse(JSON.stringify(embutido));
+  novo.versao = proxima;
   novo.blocos.push({ id: 'som', nome: 'Som', estado: 'inicial', decisivo: false, tem_tempo: false, funcao: 'Ajudar o ritmo', precisa_ter: 'Cortes junto da batida' });
   novo.criterios.push({ codigo: 'S1', bloco: 'som', tipo: 'reforco', criterio: 'O corte cai na batida', como_checar: 'Os cortes ficam junto dos sons fortes', como_obter: ['medir'], segundo_obrigatorio: true, fatos: { obrigatorios: ['batida'], apoio: [] } });
   writeFileSync(criterios, '\uFEFF' + JSON.stringify(novo));
   await T('filter-spec-pick').click();
-  await pageF.waitForFunction(() => document.querySelector('[data-testid=filter-version]')?.textContent === '0.3', null, { timeout: 5000 });
+  await pageF.waitForFunction((v) => document.querySelector('[data-testid=filter-version]')?.textContent === v, proxima, { timeout: 5000 });
   const trocou = await T('filter-spec').textContent();
   await foto('6-criterios-trocados');
   await T('filter-source-midia').click();
@@ -16647,11 +16669,11 @@ await app.close();
   const naNova = (await sf()).current;
   await T('filter-new').click();
   await T('filter-spec-reset').click();
-  await pageF.waitForFunction(() => document.querySelector('[data-testid=filter-version]')?.textContent === '0.2', null, { timeout: 5000 });
+  await pageF.waitForFunction((v) => document.querySelector('[data-testid=filter-version]')?.textContent === v, embutido.versao, { timeout: 5000 });
   const versoes = (await sf()).entries.map((e) => e.versao_filtro);
   check(
     'Filtro: trocar o arquivo de critérios basta (o errado é recusado dizendo o motivo; o novo traz bloco e critério novos), e cada avaliação guarda a versão com que foi feita',
-    /não foi trocado/.test(erroArquivo ?? '') && continua && /arquivo que você trocou/.test(trocou ?? '') && /29 critérios/.test(trocou ?? '') && naNova.versao_filtro === '0.3' && nota(naNova, 'S1').bloco_nome === 'Som' && nota(naNova, 'S1').nota === 'nao_observado' && nota(naNova, 'S1').nota_da_ia === 'sem_base' && naNova.limites.some((l) => /S1: Não dá para julgar a batida/.test(l)) && versoes.join() === '0.3,0.2,0.2,0.2' && existsSync(join(perfil, 'filtro', 'criterios.json')) === false,
+    /não foi trocado/.test(erroArquivo ?? '') && continua && /arquivo que você trocou/.test(trocou ?? '') && new RegExp(`${nCriterios + 1} critérios`).test(trocou ?? '') && JSON.stringify(mudancas) === JSON.stringify(embutido.mudancas ?? []) && naNova.versao_filtro === proxima && nota(naNova, 'S1').bloco_nome === 'Som' && nota(naNova, 'S1').nota === 'nao_observado' && nota(naNova, 'S1').nota_da_ia === 'sem_base' && naNova.limites.some((l) => /S1: Não dá para julgar a batida/.test(l)) && versoes.join() === [proxima, embutido.versao, embutido.versao, embutido.versao].join() && existsSync(join(perfil, 'filtro', 'criterios.json')) === false,
     JSON.stringify({ erroArquivo, continua, trocou, s1: nota(naNova, 'S1'), versoes }),
   );
   await pageF.keyboard.press('Escape');
@@ -16674,7 +16696,7 @@ await app.close();
   const doisJuntos = await toolF('check_short_video', { media: 'meu reels.mp4', url: 'https://exemplo.com/curto' });
   check(
     'Filtro pelo Claude de fora: avisa da voz antes de rodar, avalia com partial, repete só com again, e lê a lista e uma avaliação inteira, sem nota única',
-    semVoz.state === 'voice_missing' && semVoz.semNota.join() === 'H6' && feita.state === 'ready' && feita.veredito === 'ajustar' && feita.avaliacao_parcial === true && feita.video.objetivo_informado === 'Conseguir clientes' && mesma.id === feita.id && outra.state === 'ready' && outra.id !== feita.id && listaF.avaliacoes.length === 6 && listaF.versao_do_filtro_em_uso === '0.2' && umaF.criterios.length === 28 && umaF.correcoes.length === 1 && !('nota' in umaF) && doisJuntos.error === 'invalid_param',
+    semVoz.state === 'voice_missing' && semVoz.semNota.join() === semFala.join() && feita.state === 'ready' && feita.veredito === 'ajustar' && feita.avaliacao_parcial === true && feita.video.objetivo_informado === 'Conseguir clientes' && mesma.id === feita.id && outra.state === 'ready' && outra.id !== feita.id && listaF.avaliacoes.length === 6 && listaF.versao_do_filtro_em_uso === embutido.versao && umaF.criterios.length === nCriterios && umaF.correcoes.length === 1 && !('nota' in umaF) && doisJuntos.error === 'invalid_param',
     JSON.stringify({ semVoz: semVoz.state, feita: feita.state ?? feita, mesma: mesma.id === feita.id, outra: outra.state ?? outra, n: listaF.avaliacoes?.length, dois: doisJuntos.error }),
   );
   await cliF.close();

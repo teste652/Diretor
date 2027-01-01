@@ -1,9 +1,10 @@
 // Filtro de Vídeos Curtos: avalia um vídeo curto (Reels) por critérios, com o segundo que justifica cada nota, e devolve um
 // veredito e até três correções. Os critérios, os formatos, as regras do veredito e o pedido para a IA ficam num arquivo de
-// dados com versão (shortFilter/filtro-videos-curtos.json): trocar o arquivo atualiza a função. Aqui: a leitura desse
+// dados com versão (shortFilter/filtro-videos-curtos-<versão>.json): trocar o arquivo atualiza a função. Aqui: a leitura desse
 // arquivo, o que foi medido no vídeo, o que se pede à IA, a leitura da resposta e o veredito, que é conta do código e não
 // opinião da IA. Nunca sai nota única nem "chance de viralizar". Sem DOM nem Electron.
-import builtIn from './shortFilter/filtro-videos-curtos.json';
+// As versões ficam lado a lado na pasta; a que vem com o Diretor é a desta linha.
+import builtIn from './shortFilter/filtro-videos-curtos-0.3.1.json';
 import type { AnsweredBy } from '../shared/aiModels';
 
 /** O filtro lê o vídeo inteiro (a estrutura não cabe num pedaço): até 3 minutos. */
@@ -79,6 +80,8 @@ export interface VerdictRule {
 export interface PostField {
   id: string;
   nome: string;
+  /** Sem isto, o campo é um número. "texto": uma frase curta (o pedido que o vídeo faz), que não entra em conta nenhuma. */
+  tipo?: 'texto';
   unidade?: string;
   ajuda?: string;
   opcional?: boolean;
@@ -91,6 +94,21 @@ export interface PostIndicator {
   unidade?: string;
   indica: string;
   olhar: string[];
+}
+/** Um jeito de abrir o vídeo, tirado do estudo. Serve a quem cria; a avaliação não usa. */
+export interface HookModel {
+  id: string;
+  nome: string;
+  como_abre: string;
+  exemplo: string;
+  /** Em quantos vídeos do estudo o modelo se apoia. */
+  base: string;
+}
+/** O roteiro para criar um vídeo com o filtro (o modo criar): os passos, o que procurar em cada bloco e as regras. */
+export interface CreationGuide {
+  passos: string[];
+  por_bloco: { bloco: string; o_que_procurar: string; erro_comum: string }[];
+  regras: string[];
 }
 export interface FilterSpec {
   formato_do_arquivo: 1;
@@ -120,6 +138,11 @@ export interface FilterSpec {
     indicadores: PostIndicator[];
     avisos: string[];
   };
+  /** Vazio num arquivo que não traz modelos. */
+  modelos_de_hook: HookModel[];
+  roteiro_de_criacao: CreationGuide | null;
+  /** O que mudou nesta versão, em frases, para quem abre o filtro. */
+  mudancas: string[];
 }
 
 /** Os fatos que este Diretor sabe medir ou juntar. Um fato de outro nome, no arquivo, conta como indisponível. */
@@ -227,12 +250,20 @@ export function parseFilterSpec(raw: unknown): { spec: FilterSpec; warnings: str
   if (!pedido.some((x) => x.trim())) errors.push('Falta "pedido" (o texto para a IA, uma linha por item).');
 
   const n = obj(r.numeros_do_post);
-  const campos: PostField[] = list(n.campos).map((c) => ({ id: str(obj(c).id, 40), nome: line(obj(c).nome, 80) || str(obj(c).id, 40), ...(line(obj(c).unidade, 12) ? { unidade: line(obj(c).unidade, 12) } : {}), ...(line(obj(c).ajuda, 300) ? { ajuda: line(obj(c).ajuda, 300) } : {}), ...(obj(c).opcional === true ? { opcional: true } : {}) }));
-  const fieldIds = unique('numeros_do_post.campos', campos.map((c) => c.id));
+  const campos: PostField[] = list(n.campos).map((c) => {
+    const x = obj(c);
+    const id = str(x.id, 40);
+    const tipo = x.tipo === undefined ? 'numero' : str(x.tipo, 20);
+    if (tipo !== 'numero' && tipo !== 'texto') errors.push(`numeros_do_post.campos: o "tipo" de "${id}" é "numero" ou "texto".`);
+    return { id, nome: line(x.nome, 80) || id, ...(tipo === 'texto' ? { tipo: 'texto' as const } : {}), ...(line(x.unidade, 12) ? { unidade: line(x.unidade, 12) } : {}), ...(line(x.ajuda, 300) ? { ajuda: line(x.ajuda, 300) } : {}), ...(x.opcional === true ? { opcional: true } : {}) };
+  });
+  unique('numeros_do_post.campos', campos.map((c) => c.id));
+  // Conta só se faz com número: um campo de texto não entra em indicador nem na mediana.
+  const fieldIds = new Set(campos.filter((c) => !c.tipo).map((c) => c.id));
   const pair = (where: string, p: unknown): [string, string] | undefined => {
     if (p === undefined) return undefined;
     const [a, b] = strings(p, 40);
-    if (!a || !b || !fieldIds.has(a) || !fieldIds.has(b)) errors.push(`${where}: a conta usa dois campos de "numeros_do_post.campos".`);
+    if (!a || !b || !fieldIds.has(a) || !fieldIds.has(b)) errors.push(`${where}: a conta usa dois campos de número de "numeros_do_post.campos".`);
     return [a ?? '', b ?? ''];
   };
   const indicadores: PostIndicator[] = list(n.indicadores).map((x) => {
@@ -242,13 +273,22 @@ export function parseFilterSpec(raw: unknown): { spec: FilterSpec; warnings: str
     const conta = obj(o.conta);
     const dividir = pair(`Indicador ${id}`, conta.dividir);
     const menos = pair(`Indicador ${id}`, conta.menos);
-    if (campo && !fieldIds.has(campo)) errors.push(`Indicador ${id}: o campo "${campo}" não está em "numeros_do_post.campos".`);
+    if (campo && !fieldIds.has(campo)) errors.push(`Indicador ${id}: o campo "${campo}" não é um campo de número de "numeros_do_post.campos".`);
     if (!campo && !dividir && !menos) errors.push(`Indicador ${id}: falta "campo" ou "conta" (dividir ou menos).`);
     return { id, nome: line(o.nome, 100) || id, ...(campo ? { campo } : {}), ...(dividir || menos ? { conta: { ...(dividir ? { dividir } : {}), ...(menos ? { menos } : {}), ...(num(conta.vezes) ? { vezes: num(conta.vezes)! } : {}) } } : {}), ...(line(o.unidade, 12) ? { unidade: line(o.unidade, 12) } : {}), indica: line(o.indica, 200), olhar: strings(o.olhar, 40) };
   });
   unique('numeros_do_post.indicadores', indicadores.map((x) => x.id));
   const med = isObj(n.mediana_do_perfil) ? n.mediana_do_perfil : null;
-  if (med && (!fieldIds.has(str(med.campo, 40)) || !fieldIds.has(str(med.de, 40)))) errors.push('numeros_do_post.mediana_do_perfil: "campo" e "de" são campos de "numeros_do_post.campos".');
+  if (med && (!fieldIds.has(str(med.campo, 40)) || !fieldIds.has(str(med.de, 40)))) errors.push('numeros_do_post.mediana_do_perfil: "campo" e "de" são campos de número de "numeros_do_post.campos".');
+
+  // As partes de quem cria (modelos de hook e roteiro) e a lista do que mudou: a avaliação não depende delas.
+  const modelos: HookModel[] = list(r.modelos_de_hook).map((m) => ({ id: str(obj(m).id, 40), nome: line(obj(m).nome, 80) || str(obj(m).id, 40), como_abre: line(obj(m).como_abre, 300), exemplo: line(obj(m).exemplo, 300), base: line(obj(m).base, 200) }));
+  unique('modelos_de_hook', modelos.map((m) => m.id));
+  const rot = isObj(r.roteiro_de_criacao) ? r.roteiro_de_criacao : null;
+  const porBloco = list(rot?.por_bloco).map((b) => ({ bloco: str(obj(b).bloco, 40), o_que_procurar: line(obj(b).o_que_procurar, 400), erro_comum: line(obj(b).erro_comum, 400) }));
+  for (const b of porBloco) if (!blockIds.has(b.bloco)) errors.push(`roteiro_de_criacao.por_bloco: o bloco "${b.bloco}" não está em "blocos".`);
+  const roteiro: CreationGuide | null = rot ? { passos: strings(rot.passos, 600), por_bloco: porBloco, regras: strings(rot.regras, 600) } : null;
+  if (roteiro && !roteiro.passos.length) errors.push('"roteiro_de_criacao" precisa de "passos" (uma frase por passo).');
 
   if (errors.length) return { errors: [...new Set(errors)].slice(0, 12) };
   const e = obj(r.entrada);
@@ -274,6 +314,9 @@ export function parseFilterSpec(raw: unknown): { spec: FilterSpec; warnings: str
       correcoes: { maximo: Math.round(maximo!), regras: strings(cor.regras, 600) },
       pedido,
       numeros_do_post: { idade_padrao_dias: Math.max(1, Math.round(num(n.idade_padrao_dias) ?? 7)), mediana_do_perfil: med ? { campo: str(med.campo, 40), de: str(med.de, 40), minimo_de_posts: Math.max(1, Math.round(num(med.minimo_de_posts) ?? 5)) } : null, campos, indicadores, avisos: strings(n.avisos, 400) },
+      modelos_de_hook: modelos,
+      roteiro_de_criacao: roteiro,
+      mudancas: strings(r.mudancas, 400),
     },
   };
 }
@@ -840,6 +883,8 @@ export interface PostResult {
   /** Com quantos dias de publicado os números foram anotados: só se comparam números da mesma idade. */
   idade_dias: number | null;
   numeros: Record<string, number>;
+  /** Os campos de texto do arquivo (o pedido que o vídeo faz). Não entram em conta. */
+  textos: Record<string, string>;
   /** De quantos posts saiu a mediana do perfil calculada pelo Diretor (null: foi digitada). */
   mediana_de_posts: number | null;
   obs: string;
@@ -938,7 +983,7 @@ function parseFacts(v: unknown): MeasuredFacts {
   };
 }
 
-/** Os números do post como chegam da tela ou do disco: só números que valem (0 ou mais) e campos com nome de identificador. */
+/** Os números do post como chegam da tela ou do disco: só números que valem (0 ou mais), textos de uma linha e campos com nome de identificador. */
 export function parsePostResult(v: unknown): PostResult {
   const res = obj(v);
   const age = num(res.idade_dias) ?? num(res.dias);
@@ -948,6 +993,7 @@ export function parsePostResult(v: unknown): PostResult {
     link: str(res.link, 2000),
     idade_dias: age !== null && age >= 0 && age <= 3650 ? Math.round(age) : null,
     numeros: Object.fromEntries(Object.entries(obj(res.numeros)).flatMap(([k, n]) => (ID.test(k) && num(n) !== null && num(n)! >= 0 ? [[k, num(n)!]] : []))),
+    textos: Object.fromEntries(Object.entries(obj(res.textos)).flatMap(([k, t]) => (ID.test(k) && line(t, 300) ? [[k, line(t, 300)]] : []))),
     mediana_de_posts: from !== null && from >= 1 ? Math.round(from) : null,
     obs: str(res.obs, 2000),
   };

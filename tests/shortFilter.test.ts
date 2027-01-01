@@ -1,5 +1,8 @@
 import { describe, expect, it } from 'vitest';
-import builtIn from '../src/core/shortFilter/filtro-videos-curtos.json';
+// As contas do filtro são testadas com o arquivo 0.2, que não muda mais: uma versão nova do estudo não mexe nestes testes.
+import builtIn from '../src/core/shortFilter/filtro-videos-curtos-0.2.json';
+import v03 from '../src/core/shortFilter/filtro-videos-curtos-0.3.json';
+import v031 from '../src/core/shortFilter/filtro-videos-curtos-0.3.1.json';
 import {
   aroundChange,
   buildEvaluation,
@@ -32,8 +35,13 @@ import {
 } from '../src/core/shortFilter';
 import { videoEdges } from '../src/core/shortMeasure';
 
-const spec = builtInSpec();
 const clone = <T,>(v: T): T => JSON.parse(JSON.stringify(v));
+const parsed = (raw: unknown) => {
+  const r = parseFilterSpec(raw);
+  if ('errors' in r) throw new Error(r.errors.join(' '));
+  return r;
+};
+const spec = parsed(builtIn).spec;
 
 /** Um vídeo de 20 s com tudo medido (um vídeo pronto: o texto é lido pela IA). */
 const facts = (patch: Partial<MeasuredFacts> = {}): MeasuredFacts => ({
@@ -87,7 +95,60 @@ const read = (m: MeasuredFacts, text: string, final = false) => parseAnswer(spec
 const noteOf = (r: ReturnType<typeof read>, code: string) => ('reading' in r ? r.reading.criterios.find((c) => c.codigo === code)! : null);
 
 describe('arquivo de critérios', () => {
-  it('o que vem com o Diretor é a versão 0.2, com os 28 critérios e só fatos conhecidos', () => {
+  it('as versões ficam lado a lado, e a que vem com o Diretor é a mais nova', () => {
+    const all = [builtIn, v03, v031].map((raw) => parsed(raw));
+    expect(all.map((r) => r.spec.versao)).toEqual(['0.2', '0.3', '0.3.1']);
+    expect(all.map((r) => r.spec.criterios.length)).toEqual([28, 36, 37]);
+    expect(builtInSpec().versao).toBe('0.3.1');
+    for (const [i, raw] of [builtIn, v03, v031].entries()) {
+      const { spec: s, warnings } = all[i];
+      // Nada recusado, nada que este Diretor não meça, e nenhum texto cortado na leitura.
+      expect(warnings, s.versao).toEqual([]);
+      const flat = (t: string) => t.trim().replace(/\s+/g, ' ');
+      for (const c of (raw as any).criterios) expect(s.criterios.find((x) => x.codigo === c.codigo)).toMatchObject({ criterio: flat(c.criterio), como_checar: flat(c.como_checar), tipo: c.tipo, bloco: c.bloco });
+      for (const n of (raw as any).notas) expect(s.notas.find((x) => x.id === n.id)?.descricao ?? '', `${s.versao} ${n.id}`).toBe(flat(n.descricao ?? ''));
+      expect(s.regras_de_julgamento).toEqual((raw as any).regras_de_julgamento);
+      expect(s.pedido).toEqual((raw as any).pedido);
+      expect(s.formatos.map((f) => f.id)).toEqual((raw as any).formatos.map((f: any) => f.id));
+      expect(s.fatos.find((f) => f.id === 'quadros_inicio')?.tempos_s).toEqual((raw as any).fatos.find((f: any) => f.id === 'quadros_inicio').tempos_s);
+      // As regras continuam cabendo na linha de comando da IA.
+      expect(filterInstructions(s).length, s.versao).toBeLessThan(INSTRUCTIONS_MAX);
+      // O veredito de cada versão sai só das notas: tudo "passou" dá a última regra (pronto).
+      expect(closeVerdict(s, s.criterios.map((c) => ({ bloco: c.bloco, tipo: c.tipo, nota: 'passou' }))).veredito).toBe(s.veredito.regras.at(-1)!.veredito);
+    }
+    // A 0.3.1 define as quatro notas, e a definição vai para a IA.
+    const rules = filterInstructions(builtInSpec());
+    for (const id of ['passou', 'fraco', 'faltou', 'nao_se_aplica', 'sem_base']) expect(rules, id).toContain(`- ${id} (`);
+    expect(rules).toContain('Em critério com limite em segundos, passar do limite é "faltou".');
+  });
+  it('as partes novas da 0.3: modelos de hook, roteiro de criação, o que mudou e o campo de texto', () => {
+    const s = builtInSpec();
+    expect(s.mudancas.length).toBeGreaterThan(0);
+    expect(s.modelos_de_hook).toHaveLength(10);
+    expect(s.modelos_de_hook[0]).toEqual({ id: 'mistura_inesperada', nome: 'Mistura inesperada', como_abre: 'Duas coisas conhecidas que não combinam', exemplo: 'Moto em cima de um barco; QR code em um caça', base: 'Em 4 de 6 acertos de uma mesma conta' });
+    expect(s.roteiro_de_criacao?.passos).toHaveLength(8);
+    expect(s.roteiro_de_criacao?.por_bloco.map((b) => b.bloco)).toEqual(['ideia', 'hook', 'primeira_prova', 'progressao', 'entrega', 'fecho']);
+    expect(s.roteiro_de_criacao?.regras).toHaveLength(5);
+    expect(s.numeros_do_post.campos.find((c) => c.id === 'pedido_no_video')).toMatchObject({ tipo: 'texto', opcional: true });
+    expect(s.numeros_do_post.campos.find((c) => c.id === 'salvamentos')).toEqual({ id: 'salvamentos', nome: 'Salvamentos', opcional: true });
+    expect(postIndicators(s, { salvamentos: 80, contas_alcancadas: 1600 }).find((i) => i.id === 'salvamentos_por_100_contas')?.valor).toBe(5);
+    // A 0.2 não traz nada disso, e continua valendo.
+    expect(spec).toMatchObject({ mudancas: [], modelos_de_hook: [], roteiro_de_criacao: null });
+    // Um campo de texto não entra em conta; um tipo desconhecido e um bloco que não existe no roteiro são recusados.
+    const bad = clone(v031) as Record<string, any>;
+    bad.numeros_do_post.indicadores.push({ id: 'pedidos', nome: 'Pedidos', conta: { dividir: ['pedido_no_video', 'views'] }, indica: 'x', olhar: [] });
+    bad.numeros_do_post.campos.push({ id: 'postado_em', nome: 'Postado em', tipo: 'data' });
+    bad.roteiro_de_criacao.por_bloco.push({ bloco: 'trilha', o_que_procurar: 'x', erro_comum: 'y' });
+    bad.modelos_de_hook.push({ ...bad.modelos_de_hook[0] });
+    const r = parseFilterSpec(bad);
+    expect('errors' in r && r.errors).toEqual([
+      'numeros_do_post.campos: o "tipo" de "postado_em" é "numero" ou "texto".',
+      'Indicador pedidos: a conta usa dois campos de número de "numeros_do_post.campos".',
+      'modelos_de_hook: "mistura_inesperada" aparece duas vezes.',
+      'roteiro_de_criacao.por_bloco: o bloco "trilha" não está em "blocos".',
+    ]);
+  });
+  it('a versão 0.2 tem os 28 critérios e só fatos conhecidos', () => {
     expect(spec.versao).toBe('0.2');
     expect(spec.criterios).toHaveLength(28);
     expect(spec.veredito.blocos_decisivos).toEqual(['ideia', 'hook', 'primeira_prova']);
@@ -388,8 +449,10 @@ describe('números do post', () => {
     expect(profileMedian(spec, posts, null, 'novo')).toBeNull();
   });
   it('os números guardados ficam com a idade do post e só com números que valem', () => {
-    const r = parsePostResult({ anotado_em: 5, link: ' https://x ', idade_dias: 7.2, numeros: { views: 10, 'a b': 1, curtidas: -1, envios: 'x' }, mediana_de_posts: 6, obs: 'ok' });
-    expect(r).toEqual({ anotado_em: 5, link: 'https://x', idade_dias: 7, numeros: { views: 10 }, mediana_de_posts: 6, obs: 'ok' });
+    const r = parsePostResult({ anotado_em: 5, link: ' https://x ', idade_dias: 7.2, numeros: { views: 10, 'a b': 1, curtidas: -1, envios: 'x' }, textos: { pedido_no_video: '  comentar\n"quero" ', vazio: ' ', 'a b': 'x', numero: 3 }, mediana_de_posts: 6, obs: 'ok' });
+    expect(r).toEqual({ anotado_em: 5, link: 'https://x', idade_dias: 7, numeros: { views: 10 }, textos: { pedido_no_video: 'comentar "quero"' }, mediana_de_posts: 6, obs: 'ok' });
+    // Uma avaliação guardada antes de existir campo de texto abre do mesmo jeito.
+    expect(parsePostResult({ anotado_em: 5, numeros: { views: 10 } }).textos).toEqual({});
     const m = facts();
     const got = read(m, answer());
     if (!('reading' in got)) throw new Error(got.error);
