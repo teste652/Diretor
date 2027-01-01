@@ -3,7 +3,7 @@
 // shortFilterStudio.ts; os critérios, num arquivo de dados com versão (src/core/shortFilter/filtro-videos-curtos-<versão>.json).
 import { useEffect, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore } from 'react';
 import { projectDuration } from '../core/model';
-import { criterionSecond, type Evaluation, type EvaluationEntry, evaluationJson, FILTER_MAX_SECONDS, postIndicators, reportText, secText, sortedCriteria, SOURCE_WORDS, verdictWhy } from '../core/shortFilter';
+import { criterionSecond, type Evaluation, type EvaluationEntry, evaluationJson, FILTER_MAX_SECONDS, HOOK_WORDS, postIndicators, reportText, secText, sortedCriteria, SOURCE_WORDS, verdictWhy } from '../core/shortFilter';
 import { answeredByText } from '../shared/aiModels';
 import { AskModel } from './AskModel';
 import { studio } from './coverStudio';
@@ -516,6 +516,27 @@ function Detail({ e, onDelete }: { e: Evaluation; onDelete: (x: EvaluationEntry)
             </span>
           ))}
         </div>
+      )}
+      {e.fatos.primeira_prova && (
+        <details className="sf-proof" data-testid="filter-proof">
+          <summary>
+            Primeira prova: <strong>{e.fatos.primeira_prova.s === null ? 'a IA não apontou' : secText(e.fatos.primeira_prova.s)}</strong>
+            {e.fatos.primeira_prova.tipo && `, ${e.fatos.primeira_prova.tipo}`}
+            {e.fatos.primeira_prova.hook_tipo && ` · hook ${HOOK_WORDS[e.fatos.primeira_prova.hook_tipo]}`}
+            {e.fatos.primeira_prova.troca && ` · a IA tinha apontado ${secText(e.fatos.primeira_prova.troca.de_s)}`}
+          </summary>
+          {e.fatos.primeira_prova.candidatas.length ? (
+            <ul>
+              {e.fatos.primeira_prova.candidatas.map((c, i) => (
+                <li key={i}>
+                  <strong>{secText(c.segundo)}</strong> {c.o_que_aparece || 'sem descrição'} <span className="sf-tag">{c.sim ? 'mostra o que o hook promete' : 'não mostra'}</span>
+                </li>
+              ))}
+            </ul>
+          ) : (
+            <p className="hint">A IA não listou nenhuma imagem nova.</p>
+          )}
+        </details>
       )}
       {e.suposicoes && (
         <p className="sf-line hint" data-testid="filter-guess">

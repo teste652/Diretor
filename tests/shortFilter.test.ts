@@ -4,11 +4,14 @@ import builtIn from '../src/core/shortFilter/filtro-videos-curtos-0.2.json';
 import v03 from '../src/core/shortFilter/filtro-videos-curtos-0.3.json';
 import v031 from '../src/core/shortFilter/filtro-videos-curtos-0.3.1.json';
 import v032 from '../src/core/shortFilter/filtro-videos-curtos-0.3.2.json';
+import v033 from '../src/core/shortFilter/filtro-videos-curtos-0.3.3.json';
+import v034 from '../src/core/shortFilter/filtro-videos-curtos-0.3.4.json';
 import {
   aroundChange,
   buildEvaluation,
   builtInSpec,
   closeVerdict,
+  computedCodes,
   criterionSecond,
   evaluationEntry,
   evaluationJson,
@@ -102,13 +105,17 @@ const noteIn = (e: Evaluation, code: string) => e.criterios.find((c) => c.codigo
 
 describe('arquivo de critérios', () => {
   it('as versões ficam lado a lado, e a que vem com o Diretor é a mais nova', () => {
-    const all = [builtIn, v03, v031, v032].map((raw) => parsed(raw));
-    expect(all.map((r) => r.spec.versao)).toEqual(['0.2', '0.3', '0.3.1', '0.3.2']);
+    const files = [builtIn, v03, v031, v032, v033, v034];
+    const all = files.map((raw) => parsed(raw));
+    expect(all.map((r) => r.spec.versao)).toEqual(['0.2', '0.3', '0.3.1', '0.3.2', '0.3.3', '0.3.4']);
     // O V2 (voz clara) só se resolve perguntando ao criador: fica escondido enquanto o Diretor não tem onde perguntar.
-    expect(all.map((r) => r.spec.criterios.length + r.spec.escondidos.length)).toEqual([28, 36, 37, 37]);
-    expect(all.map((r) => r.spec.escondidos.map((c) => c.codigo))).toEqual([[], ['V2'], ['V2'], ['V2']]);
+    expect(all.map((r) => r.spec.criterios.length + r.spec.escondidos.length)).toEqual([28, 36, 37, 37, 37, 37]);
+    expect(all.map((r) => r.spec.escondidos.map((c) => c.codigo))).toEqual([[], ['V2'], ['V2'], ['V2'], ['V2'], ['V2']]);
+    // A 0.3.3 e a 0.3.4 ficam ao lado, para o teste do estudo: a que vem com o Diretor só muda quando uma delas passar.
     expect(builtInSpec().versao).toBe('0.3.2');
-    for (const [i, raw] of [builtIn, v03, v031, v032].entries()) {
+    // Só a 0.3.4 traz a primeira prova calculada: nas outras, a IA dá a nota de todos os critérios.
+    expect(all.map((r) => computedCodes(r.spec))).toEqual([[], [], [], [], [], ['P1', 'P2']]);
+    for (const [i, raw] of files.entries()) {
       const { spec: s, warnings } = all[i];
       // Nada recusado, nada que este Diretor não meça, e nenhum texto cortado na leitura.
       expect(warnings, s.versao).toEqual([]);
@@ -435,6 +442,135 @@ describe('a resposta da IA', () => {
     expect(r.reading.primeira_mudanca_aproximada).toBe(true);
     expect(r.reading.limites.join(' ')).toContain('A primeira prova (4,2s) foi apontada pela IA fora das mudanças medidas');
   });
+  describe('primeira prova calculada (arquivo 0.3.4)', () => {
+    const s34 = parsed(v034).spec;
+    /** A resposta no formato da 0.3.4: sem nota para o P1 e o P2, e com a primeira prova apontada. */
+    const answer34 = (proof: Record<string, unknown>, over: Parameters<typeof answerFor>[1] = {}) =>
+      answerFor(s34, { P1: null, P2: null, ...over }, { fatos: { fim_da_frase_do_hook_s: 2.4, texto_inicial: 'Quanto vale 1%?', ...proof } });
+    const read34 = (text: string, final = false, m = facts()) => parseAnswer(s34, text, m, preJudge(s34, m), final);
+    const ok = (r: ReturnType<typeof read34>) => {
+      if (!('reading' in r)) throw new Error(r.error);
+      return r.reading;
+    };
+    const note = (r: ReturnType<typeof ok>, code: string) => r.criterios.find((c) => c.codigo === code)!;
+    const image = { hook_tipo: 'com_frase', candidatas: [{ segundo: 2.5, o_que_aparece: 'Animação do 1% crescendo.', mostra_o_que_o_hook_promete: 'sim' }], primeira_prova_s: 2.5, primeira_prova_tipo: 'imagem' };
+
+    it('a IA recebe o formato novo: candidatas, tipo da prova e tipo do hook no lugar de "primeira_mudanca_s", e não dá nota para o P1 e o P2', () => {
+      const rules = filterInstructions(s34);
+      expect(rules).toContain('"candidatas":[{"segundo":1.4,"o_que_aparece":"...","mostra_o_que_o_hook_promete":"sim | não"}]');
+      expect(rules).toContain('"primeira_prova_tipo":"imagem | fala"');
+      expect(rules).toContain('"hook_tipo":"so_visual | com_frase"');
+      expect(rules).not.toContain('primeira_mudanca_s');
+      expect(rules).toContain('menos P1 e P2, que o Diretor calcula a partir da primeira prova');
+      // O que cada campo quer dizer e a conferência vêm do arquivo, palavra por palavra.
+      const raw = (v034 as any).primeira_prova_calculada;
+      expect(rules).toContain(`- "candidatas": ${raw.campos_da_resposta.candidatas}.`);
+      expect(rules).toContain(`- ${raw.conferir}`);
+      expect(rules.length).toBeLessThan(INSTRUCTIONS_MAX);
+      // Os arquivos de antes continuam pedindo o campo antigo.
+      expect(filterInstructions(parsed(v033).spec)).toContain('"primeira_mudanca_s":2.5');
+    });
+
+    it('prova em imagem dentro do limite: P1 e P2 "passou", calculados pelo Diretor, diga a IA o que disser', () => {
+      // A IA ainda manda "faltou" para os dois: não vale.
+      const r = ok(read34(answer34(image, { P1: { nota: 'faltou' }, P2: { nota: 'faltou' } })));
+      expect(note(r, 'P1')).toMatchObject({ nota: 'passou', segundo: 2.5, calculada: true });
+      expect(note(r, 'P1').motivo).toBe('A primeira prova entra aos 2,5s. O hook é com frase: o limite é 6s. Nota calculada pelo Diretor.');
+      expect(note(r, 'P2')).toMatchObject({ nota: 'passou', segundo: 2.5, calculada: true });
+      expect(note(r, 'P2').motivo).toBe('A primeira prova é uma imagem: Animação do 1% crescendo. Nota calculada pelo Diretor.');
+      expect(r.primeira_prova).toEqual({ s: 2.5, tipo: 'imagem', hook_tipo: 'com_frase', candidatas: [{ segundo: 2.5, o_que_aparece: 'Animação do 1% crescendo.', sim: true }] });
+      expect(r.primeira_mudanca_s).toBe(2.5);
+      expect(closeVerdict(s34, r.criterios).veredito).toBe('pronto');
+      // As notas que a IA deu para os outros critérios continuam sendo as dela.
+      expect(note(r, 'P3').calculada).toBeUndefined();
+    });
+
+    it('prova só em fala: o P2 dá "faltou" e o veredito é refazer; hook só visual tem o limite de 3,5s', () => {
+      const spoken = ok(read34(answer34({ hook_tipo: 'com_frase', candidatas: [{ segundo: 2.5, o_que_aparece: 'Outro ângulo da mesma pessoa.', mostra_o_que_o_hook_promete: 'não' }], primeira_prova_s: 2.6, primeira_prova_tipo: 'fala' })));
+      expect(note(spoken, 'P2')).toMatchObject({ nota: 'faltou', segundo: 2.5, calculada: true });
+      expect(note(spoken, 'P2').motivo).toContain('A primeira prova é só fala');
+      expect(note(spoken, 'P1').nota).toBe('passou');
+      expect(closeVerdict(s34, spoken.criterios).veredito).toBe('refazer');
+
+      const late = ok(read34(answer34({ ...image, hook_tipo: 'só visual', candidatas: [{ segundo: 6, o_que_aparece: 'O carro aparece.', mostra_o_que_o_hook_promete: true }], primeira_prova_s: 6 })));
+      expect(note(late, 'P1')).toMatchObject({ nota: 'faltou', segundo: 6 });
+      expect(note(late, 'P1').motivo).toContain('O hook é só visual: o limite é 3,5s.');
+      expect(note(late, 'P2').nota).toBe('passou');
+      // No limite exato ainda passa.
+      const edge = ok(read34(answer34({ ...image, hook_tipo: 'so_visual', candidatas: [{ segundo: 3.5, o_que_aparece: 'x', mostra_o_que_o_hook_promete: 'Sim' }], primeira_prova_s: 3.5 })));
+      expect(note(edge, 'P1').nota).toBe('passou');
+    });
+
+    it('se a IA escolhe uma imagem que não é a primeira com "sim", vale a primeira, a troca fica registrada e o bloco da prova começa nela', () => {
+      const r = ok(
+        read34(
+          answer34({
+            hook_tipo: 'com_frase',
+            candidatas: [
+              { segundo: 6, o_que_aparece: 'Celular na mão.', mostra_o_que_o_hook_promete: 'sim' },
+              { segundo: 1.2, o_que_aparece: 'Legenda da fala.', mostra_o_que_o_hook_promete: 'não' },
+              { segundo: 2.5, o_que_aparece: 'Animação do contador.', mostra_o_que_o_hook_promete: 'sim' },
+            ],
+            primeira_prova_s: 6,
+            primeira_prova_tipo: 'imagem',
+          }),
+        ),
+      );
+      expect(r.primeira_prova).toMatchObject({ s: 2.5, troca: { de_s: 6, para_s: 2.5 } });
+      // As candidatas ficam guardadas em ordem de tempo.
+      expect(r.primeira_prova!.candidatas.map((c) => c.segundo)).toEqual([1.2, 2.5, 6]);
+      expect(r.limites.join(' ')).toContain('A IA apontou a primeira prova aos 6s, mas a primeira imagem que ela marcou com "sim" entra aos 2,5s: o Diretor usou 2,5s.');
+      expect(note(r, 'P1')).toMatchObject({ nota: 'passou', segundo: 2.5 });
+      expect(note(r, 'P2').motivo).toContain('Animação do contador');
+      // O hook vai até 2,4s na resposta; a prova começa em 2,5s. Com a prova no meio da frase, os blocos se sobrepõem.
+      expect(r.blocos.find((b) => b.bloco === 'primeira_prova')).toMatchObject({ inicio_s: 2.5, fim_s: 6 });
+      const inside = ok(read34(answer34({ ...image, candidatas: [{ segundo: 1.2, o_que_aparece: 'Animação.', mostra_o_que_o_hook_promete: 'sim' }], primeira_prova_s: 1.2 })));
+      expect(inside.blocos.find((b) => b.bloco === 'hook')).toMatchObject({ inicio_s: 0, fim_s: 2.4 });
+      expect(inside.blocos.find((b) => b.bloco === 'primeira_prova')).toMatchObject({ inicio_s: 1.2, fim_s: 6 });
+      // Fora das mudanças medidas (2,5s e 6s), o segundo fica marcado como aproximado, como antes.
+      expect(inside.primeira_mudanca_aproximada).toBe(true);
+    });
+
+    it('primeira prova sem tipo, sem segundo ou em imagem sem nenhum "sim" é recusada; na segunda tentativa, P1 e P2 ficam como não observado', () => {
+      const bad = answer34({ hook_tipo: 'com_frase', candidatas: [{ segundo: 2.5, o_que_aparece: 'Pessoa falando.', mostra_o_que_o_hook_promete: 'não' }], primeira_prova_s: 2.5, primeira_prova_tipo: 'imagem' });
+      const first = read34(bad);
+      expect('error' in first && first.refused).toEqual(['primeira prova (como imagem, sem nenhuma candidata com "sim")']);
+      expect(retryNote(('error' in first && first.refused) || [], facts())).toContain('primeira prova (como imagem, sem nenhuma candidata com "sim")');
+      const second = ok(read34(bad, true));
+      expect(note(second, 'P1')).toMatchObject({ nota: 'nao_observado', segundo: null });
+      expect(note(second, 'P1').calculada).toBeUndefined();
+      expect(note(second, 'P2').motivo).toBe('A IA deixou a primeira prova como imagem, sem nenhuma candidata com "sim", nas duas tentativas.');
+      expect(second.limites.join(' ')).toContain('P2: a IA deixou a primeira prova como imagem, sem nenhuma candidata com "sim", nas duas tentativas.');
+      for (const [patch, why] of [
+        [{ primeira_prova_tipo: 'video' }, 'sem "primeira_prova_tipo" (imagem ou fala)'],
+        [{ hook_tipo: '' }, 'sem "hook_tipo" (so_visual ou com_frase)'],
+        [{ primeira_prova_s: null }, 'sem "primeira_prova_s"'],
+        [{ primeira_prova_s: 99 }, 'com "primeira_prova_s" fora do vídeo, que dura 20s'],
+      ] as const) {
+        const r = read34(answer34({ ...image, ...patch }));
+        expect('error' in r && r.refused, why).toEqual([`primeira prova (${why})`]);
+      }
+    });
+
+    it('a avaliação guarda a primeira prova e as candidatas, e o relatório mostra', () => {
+      const m = facts();
+      const r = ok(read34(answer34({ ...image, candidatas: [{ segundo: 1.2, o_que_aparece: 'Legenda da fala.', mostra_o_que_o_hook_promete: 'não' }, ...image.candidatas] })));
+      const e = buildEvaluation(s34, { id: 'ava_teste034', at: 1, title: 'Equity', facts: m, reading: r, by: null, prints: [] });
+      expect(e.versao_filtro).toBe('0.3.4');
+      expect(e.fatos.primeira_prova).toEqual(r.primeira_prova);
+      const back = parseEvaluation(JSON.parse(JSON.stringify(e)))!;
+      expect(back.fatos.primeira_prova).toEqual(e.fatos.primeira_prova);
+      expect(back.criterios.find((c) => c.codigo === 'P1')!.calculada).toBe(true);
+      expect((evaluationJson(e).fatos as any).primeira_prova.candidatas).toHaveLength(2);
+      const text = reportText(e);
+      expect(text).toContain('PRIMEIRA PROVA: 2,5s, imagem; hook com frase');
+      expect(text).toContain('- 1,2s: Legenda da fala. Mostra o que o hook promete? Não.');
+      expect(text).toContain('- 2,5s: Animação do 1% crescendo. Mostra o que o hook promete? Sim.');
+      // Avaliação feita com um arquivo de antes: nada disso aparece.
+      expect(reportText(buildEvaluation(spec, { id: 'ava_teste02', at: 1, title: 'x', facts: m, reading: (read(m, answer()) as any).reading, by: null, prints: [] }))).not.toContain('PRIMEIRA PROVA');
+    });
+  });
+
   it('o que o código marcou como não observado fica assim, diga a IA o que disser', () => {
     const m = facts({ fala: null, fala_obs: 'a voz do Diretor não está baixada' });
     const r = read(m, answer({ H6: { nota: 'passou', segundo: 1 } }));

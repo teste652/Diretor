@@ -119,7 +119,10 @@ if (codex ? !argv.some((a) => a.startsWith('mcp_servers.')) : !valueOf('--mcp-co
     // As regras vêm nas instruções; com um arquivo de critérios grande demais para a linha de comando, no começo do pedido.
     const regras = `${argv.join('\n')}\n${ask}`;
     const semNota = new Set([...(ask.split('Critérios SEM NOTA')[1]?.split('\n\n')[0] ?? '').matchAll(/^- ([A-Z]\d+):/gm)].map((m) => m[1]));
-    const codigos = [...new Set([...regras.matchAll(/^- ([A-Z]\d+), [a-z_]+, /gm)].map((m) => m[1]))].filter((c) => !semNota.has(c));
+    // Arquivo com a primeira prova calculada: a IA não dá nota para os critérios que o Diretor calcula, e aponta as candidatas.
+    const calculados = new Set((/menos ((?:[A-Z]\d+(?: e )?)+), que o Diretor calcula/.exec(regras)?.[1] ?? '').split(' e ').filter(Boolean));
+    const provaCalculada = /"candidatas":\[/.test(regras);
+    const codigos = [...new Set([...regras.matchAll(/^- ([A-Z]\d+), [a-z_]+, /gm)].map((m) => m[1]))].filter((c) => !semNota.has(c) && !calculados.has(c));
     const inteiro = new Set([...regras.matchAll(/^- ([A-Z]\d+), .*Vale para o vídeo inteiro/gm)].map((m) => m[1]));
     const recusa = /teste de recusa/.test(ask);
     const denovo = /ATENÇÃO: uma primeira resposta/.test(ask);
@@ -139,7 +142,21 @@ if (codex ? !argv.some((a) => a.startsWith('mcp_servers.')) : !valueOf('--mcp-co
           formato: 'demonstracao',
           formato_confianca: 'media',
           suposicoes: /Público informado pelo criador: não informado/.test(ask) ? 'Supus que o público é quem edita vídeo.' : '',
-          fatos: { fim_da_frase_do_hook_s: 1, primeira_mudanca_s: 1.02, texto_inicial: 'OLÁ' },
+          // No formato novo, a IA aponta de propósito a segunda imagem com "sim" (3 s): o Diretor tem de usar a primeira (1,02 s).
+          fatos: provaCalculada
+            ? {
+                fim_da_frase_do_hook_s: 1,
+                hook_tipo: 'com_frase',
+                candidatas: [
+                  { segundo: 0.5, o_que_aparece: 'A legenda repete a fala.', mostra_o_que_o_hook_promete: 'não' },
+                  { segundo: 1.02, o_que_aparece: 'O título OLÁ entra na tela.', mostra_o_que_o_hook_promete: 'sim' },
+                  { segundo: 3, o_que_aparece: 'A cena muda de cor.', mostra_o_que_o_hook_promete: 'sim' },
+                ],
+                primeira_prova_s: 3,
+                primeira_prova_tipo: 'imagem',
+                texto_inicial: 'OLÁ',
+              }
+            : { fim_da_frase_do_hook_s: 1, primeira_mudanca_s: 1.02, texto_inicial: 'OLÁ' },
           textos_lidos: [{ de_s: 0, ate_s: 2, texto: 'OLÁ' }],
           blocos: [
             { bloco: 'hook', inicio_s: 0, fim_s: 1 },
