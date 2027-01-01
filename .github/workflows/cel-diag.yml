@@ -8,6 +8,10 @@ jobs:
   diag:
     runs-on: windows-latest
     timeout-minutes: 15
+    strategy:
+      fail-fast: false
+      matrix:
+        vez: [1, 2, 3]
     env:
       DIRETOR_SEM_ATUALIZAR: '1'
     steps:
@@ -22,4 +26,5 @@ jobs:
         run: |
           Invoke-WebRequest https://live.sysinternals.com/handle64.exe -OutFile handle64.exe
           $env:PATH = "$PWD;$env:PATH"
-          node scripts/cel-diag.mjs
+          node scripts/cel-diag.mjs; $a = $LASTEXITCODE
+          node scripts/cel-diag.mjs; exit ($a + $LASTEXITCODE)

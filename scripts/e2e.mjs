@@ -17853,9 +17853,13 @@ await app.close();
   await pc.screenshot({ path: join(out, 'celular-2-qr.png') });
 
   // O celular: uma janela à parte, do tamanho da tela do A03, só com o site.
+  // O celular é outro aparelho: fica num processo à parte, que não cai quando o Diretor é derrubado.
+  const celMain = join(out, 'celular-aparelho.cjs');
+  writeFileSync(celMain, "const { app } = require('electron');\napp.setPath('userData', process.env.APARELHO);\napp.on('window-all-closed', () => undefined);\n");
+  const aparelho = await _electron.launch({ executablePath: electronPath, args: [celMain, ...(process.platform === 'linux' ? ['--no-sandbox'] : []), '--disable-gpu', '--enable-unsafe-swiftshader'], env: { ...appEnv, APARELHO: join(out, 'celular-aparelho') } });
   const abrirCelular = async (url) => {
-    const quando = appC.waitForEvent('window');
-    await appC.evaluate(({ BrowserWindow }, u) => void new BrowserWindow({ width: 360, height: 720, useContentSize: true, webPreferences: { partition: 'persist:celular', sandbox: true, backgroundThrottling: false } }).loadURL(u), url);
+    const quando = aparelho.waitForEvent('window');
+    await aparelho.evaluate(({ BrowserWindow }, u) => void new BrowserWindow({ width: 360, height: 720, useContentSize: true, webPreferences: { partition: 'persist:celular', sandbox: true, backgroundThrottling: false } }).loadURL(u), url);
     return quando;
   };
   let cel = await abrirCelular(link);
@@ -17990,6 +17994,7 @@ await app.close();
   await pc.getByTestId('phone-token').waitFor({ timeout: 15_000 });
   check('celular: desligar apaga tudo da nuvem', nuvem.bucket.files.size === 0 && !nuvem.state.bucketMade && !nuvem.state.script, JSON.stringify({ sobra: [...nuvem.bucket.files.keys()] }));
   await cel.close();
+  await aparelho.close();
   await appC.close();
   nuvem.close();
   writeFileSync(join(out, 'resultado.json'), JSON.stringify(results, null, 2));
