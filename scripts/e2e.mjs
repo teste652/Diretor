@@ -3054,6 +3054,18 @@ const ytRunning = () => {
   const r = spawnSync('pgrep', ['-f', join(out, 'perfil-electron', 'baixando')], { encoding: 'utf8' });
   return (r.stdout || '').split('\n').filter(Boolean).length;
 };
+// A caixa de um elemento depois que ele parou de andar: duas medidas iguais, com 100 ms entre elas. Serve para pegar com o
+// mouse algo cuja posição depende de uma área medida (a tela mede, desenha de novo e só então a peça fica no lugar).
+const stableBox = async (sel) => {
+  let prev = null;
+  for (let i = 0; i < 40; i++) {
+    const b = await page.locator(sel).boundingBox().catch(() => null);
+    if (b && prev && Math.abs(b.x - prev.x) < 0.5 && Math.abs(b.y - prev.y) < 0.5 && Math.abs(b.width - prev.width) < 0.5 && Math.abs(b.height - prev.height) < 0.5) return b;
+    prev = b;
+    await page.waitForTimeout(100);
+  }
+  return prev;
+};
 const untilMs = async (cond, ms) => {
   for (const end = Date.now() + ms; Date.now() < end; ) {
     if (await cond()) return true;
@@ -4626,7 +4638,9 @@ const laneInk = () =>
     return lit / ((x1 - x0) * cv.height);
   });
 const ink0 = await laneInk();
-const vbox = await page.locator('[data-testid=volume-line]').boundingBox();
+// A altura da faixa vem da área que sobra na tela (medida depois de desenhar): se o medidor de cima muda de altura logo depois de
+// tocar e parar, a linha desce uns pixels e o mouse pegaria a faixa (que leva a agulha) no lugar da linha.
+const vbox = await stableBox('[data-testid=volume-line]');
 const lineY = (v) => vbox.y + ((12 - v) / 72) * vbox.height;
 const needle0 = await ev(() => window.__diretor.playback.get().time);
 await page.mouse.move(vbox.x + vbox.width * 0.3, lineY(vol0.value));
@@ -6299,16 +6313,6 @@ await page.waitForTimeout(300);
 const xBefore = await ev((id) => window.__diretor.session.view.clips.find((c) => c.id === id).props.x?.value ?? 0, textId);
 // A tela mede o quadro por ResizeObserver: depois de escolher o texto (o painel dele aparece) e mudar o Y, o gizmo ainda
 // pode andar um pouco no Windows do CI. Espera a seta parar no mesmo lugar antes de pegar nela.
-const stableBox = async (sel) => {
-  let prev = null;
-  for (let i = 0; i < 40; i++) {
-    const b = await page.locator(sel).boundingBox().catch(() => null);
-    if (b && prev && Math.abs(b.x - prev.x) < 0.5 && Math.abs(b.y - prev.y) < 0.5 && Math.abs(b.width - prev.width) < 0.5 && Math.abs(b.height - prev.height) < 0.5) return b;
-    prev = b;
-    await page.waitForTimeout(100);
-  }
-  return prev;
-};
 const arrow = await stableBox('[data-testid=gizmo-x] line.hit');
 let gizmoHit = null;
 if (arrow) {
