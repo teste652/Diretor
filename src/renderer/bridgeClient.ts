@@ -741,7 +741,7 @@ async function addStyleForChat(params: Record<string, unknown>, signal: AbortSig
 async function getStylesForChat(params: Record<string, unknown>): Promise<unknown> {
   await styles.refresh();
   const { entries, busy } = styles.get();
-  const list = entries.map((e) => ({ id: e.id, name: e.name, summary: e.summary, blocks: e.blocks }));
+  const list = entries.map((e) => ({ id: e.id, name: e.name, summary: e.summary, blocks: e.blocks, ...(e.always ? { always: true } : {}) }));
   const want = typeof params.style === 'string' ? params.style.trim() : '';
   if (!want) return { styles: list, ...(busy ? { analyzing: busy.title } : {}), blocks: Object.fromEntries(BLOCK_IDS.map((id) => [id, blockLabel(id)])), next: list.length ? 'Peça um com style (nome ou id) e, se o usuário quiser só uma parte, blocks.' : 'Nenhum estilo ainda. Com o link de um vídeo curto, crie com add_style.' };
   const hit = entries.find((e) => e.id === want) ?? entries.find((e) => e.name.toLowerCase() === want.toLowerCase());

@@ -57,8 +57,8 @@ export interface StyleMeasure {
   cutsOnBeat: number | null;
 }
 export interface StyleSource {
-  /** `meu`: escrito pela própria pessoa (o gosto dela), sem vídeo de origem. */
-  kind: 'link' | 'midia' | 'mistura' | 'meu';
+  /** `meu`: escrito pela própria pessoa (o gosto dela), sem vídeo de origem. `pronto`: veio com o Diretor (as antigas regras de estilo). */
+  kind: 'link' | 'midia' | 'mistura' | 'meu' | 'pronto';
   title: string;
   url?: string;
   channel?: string;
@@ -86,9 +86,13 @@ export interface VideoStyle {
   /** Tirinhas de 8 quadros dos cortes mais característicos, de um pouco antes a um pouco depois. */
   cuts: { t: number; img: string }[];
   by: AnsweredBy | null;
+  /** Já vem marcado quando a pessoa pede um vídeo novo (ela desmarca no resumo do pedido). */
+  always?: true;
 }
+/** Sem vídeo de origem: as partes são texto da pessoa (ou do Diretor), todas abertas para escrever. */
+export const isWritten = (s: Pick<VideoStyle, 'source'>): boolean => s.source.kind === 'meu' || s.source.kind === 'pronto';
 /** O que a lista mostra, sem as imagens todas. */
-export type StyleEntry = Pick<VideoStyle, 'id' | 'name' | 'at' | 'summary'> & { cover: string | null; colors: string[]; blocks: BlockId[]; source: StyleSource };
+export type StyleEntry = Pick<VideoStyle, 'id' | 'name' | 'at' | 'summary' | 'always'> & { cover: string | null; colors: string[]; blocks: BlockId[]; source: StyleSource };
 
 /** Até onde a análise vai (s). Num vídeo maior, a pessoa escolhe o pedaço. */
 export const STYLE_MAX_SECONDS = 180;
@@ -311,6 +315,45 @@ export function addToOwn(s: VideoStyle, got: OwnReading): number {
   return added;
 }
 
+/** Em qual parte cai uma regra antiga do Completar pedido ("Ritmo", "Motion graphics", "Visual"...). */
+const RULE_BLOCK: [RegExp, BlockId][] = [
+  [/\b(ritmo|energia|cortes?|transic\w*)\b/, 'cortes'],
+  [/\b(motion|animac\w*|movimentos?)\b/, 'animacoes'],
+  [/\b(conteudo|estrutura|gancho|roteiro)\b/, 'estrutura'],
+  [/\b(cor|cores|paleta)\b/, 'cor'],
+  [/\b(textos?|fontes?|legendas?|tipografia)\b/, 'textos'],
+  [/\b(musica|sons?|batidas?|trilha)\b/, 'musica'],
+];
+
+/** Um estilo escrito a partir de regras soltas (as antigas "Regras de estilo" do resumo do pedido). */
+export function styleFromRules(o: { id: string; name: string; at: number; summary: string; rules: { id: string; label: string; value: string }[]; kind: 'meu' | 'pronto'; always?: boolean }): VideoStyle {
+  const s = ownStyle(o.id, o.name, o.at);
+  s.source = { ...s.source, kind: o.kind, title: o.kind === 'pronto' ? 'Pronto do Diretor' : s.source.title };
+  s.summary = text(o.summary, 300);
+  for (const r of o.rules) {
+    const value = text(r.value, 600);
+    if (!value) continue;
+    const where = fold(`${r.id} ${r.label}`);
+    const block = RULE_BLOCK.find(([re]) => re.test(where))?.[1] ?? 'design';
+    s.blocks[block]!.points.push({ text: value });
+  }
+  if (o.always) s.always = true;
+  return s;
+}
+
+/** O que já vem marcado num vídeo novo: os estilos "de sempre", na ordem; a parte que dois têm fica com o primeiro. */
+export function presetPicks(entries: Pick<StyleEntry, 'id' | 'blocks' | 'always'>[]): StylePick[] {
+  const taken = new Set<BlockId>();
+  const out: StylePick[] = [];
+  for (const e of entries) {
+    if (!e.always) continue;
+    const blocks = e.blocks.filter((b) => !taken.has(b));
+    for (const b of blocks) taken.add(b);
+    if (blocks.length) out.push({ id: e.id, blocks });
+  }
+  return out;
+}
+
 const IMAGE = /^data:image\/jpeg;base64,[A-Za-z0-9+/=]+$/;
 const okNum = (v: unknown, or = 0): number => (typeof v === 'number' && Number.isFinite(v) ? v : or);
 export const STYLE_ID = /^est_[a-z0-9]{6,20}$/;
@@ -337,7 +380,7 @@ export function parseStyle(v: unknown): VideoStyle | null {
     name: text(s.name, NAME_MAX),
     at: okNum(s.at),
     source: {
-      kind: src.kind === 'link' || src.kind === 'mistura' || src.kind === 'meu' ? src.kind : 'midia',
+      kind: src.kind === 'link' || src.kind === 'mistura' || src.kind === 'meu' || src.kind === 'pronto' ? src.kind : 'midia',
       title: text(src.title, 300),
       ...(/^https?:\/\//i.test(url) ? { url } : {}),
       ...(text(src.channel, 120) ? { channel: text(src.channel, 120) } : {}),
@@ -355,6 +398,7 @@ export function parseStyle(v: unknown): VideoStyle | null {
     strips: list(s.strips).flatMap((p) => (IMAGE.test(String(obj(p).img)) ? [{ t: okNum(obj(p).t), duration: okNum(obj(p).duration), img: String(obj(p).img) }] : [])),
     cuts: list(s.cuts).flatMap((p) => (IMAGE.test(String(obj(p).img)) ? [{ t: okNum(obj(p).t), img: String(obj(p).img) }] : [])),
     by: s.by && typeof s.by === 'object' ? (s.by as AnsweredBy) : null,
+    ...(s.always === true ? { always: true as const } : {}),
   };
 }
 
@@ -366,7 +410,7 @@ export const filledBlocks = (s: Pick<VideoStyle, 'blocks' | 'colors' | 'fonts'>)
   });
 
 export const styleEntry = (s: VideoStyle): StyleEntry => ({ id: s.id, name: s.name, at: s.at, summary: s.summary, // A capa é o quadro com mais coisa (o que mais pesa em JPEG).
-  cover: s.prints.reduce<string | null>((a, p) => (!a || p.img.length > a.length ? p.img : a), null), colors: s.colors.slice(0, 6).map((c) => c.hex), blocks: filledBlocks(s), source: s.source });
+  cover: s.prints.reduce<string | null>((a, p) => (!a || p.img.length > a.length ? p.img : a), null), colors: s.colors.slice(0, 6).map((c) => c.hex), blocks: filledBlocks(s), source: s.source, ...(s.always ? { always: true as const } : {}) });
 
 /** Um nome que ainda não existe: "Neon" vira "Neon 2". */
 export function freeName(name: string, taken: string[]): string {
@@ -512,7 +556,7 @@ const TRANSITION_OP = { dissolver: 'dissolve', preto: 'fadeBlack', flash: 'flash
 export function styleRequest(parts: { style: VideoStyle; blocks: BlockId[] }[]): string {
   const out = [
     '[Estilo escolhido pelo usuário em Mídia › Estilos]',
-    `Siga SÓ estas partes: ${parts.map((p) => `${p.blocks.map(blockLabel).join(', ')} (estilo "${p.style.name}"${p.style.source.kind === 'meu' ? ', escrito pelo próprio usuário: é o gosto dele' : ''})`).join('; ')}. O resto do vídeo segue o pedido.`,
+    `Siga SÓ estas partes: ${parts.map((p) => `${p.blocks.map(blockLabel).join(', ')} (estilo "${p.style.name}"${p.style.source.kind === 'meu' ? ', escrito pelo próprio usuário: é o gosto dele' : p.style.source.kind === 'pronto' ? ', pronto do Diretor' : ''})`).join('; ')}. O resto do vídeo segue o pedido.`,
     'É a aparência e o jeito de montar que se repetem, nunca o conteúdo: não copie frases, nomes, marcas, imagens nem a música do vídeo de origem. O que o usuário escrever no pedido vale mais que o estilo, e o estilo vale mais que as preferências fixas do resumo. Tudo editável, com as camadas e os pontos de animação do Diretor.',
     'Se alguma parte não der para fazer no Diretor (como um objeto 3D modelado em outro programa), não prometa igual: faça a aproximação mais perto (camadas em 3D com câmera, texto com volume ou de vidro, brilho, sombra) e diga em uma frase o que ficou diferente.',
   ];
@@ -609,8 +653,9 @@ export function styleForAi(s: VideoStyle, blocks?: BlockId[]) {
     id: s.id,
     name: s.name,
     summary: s.summary,
-    source: s.source.kind === 'meu' ? { title: 'Escrito pelo próprio usuário (o gosto dele)' } : { title: s.source.title, ...(s.source.url ? { url: s.source.url } : {}), format: formatLabel(s.source.width, s.source.height) },
+    source: s.source.kind === 'meu' ? { title: 'Escrito pelo próprio usuário (o gosto dele)' } : s.source.kind === 'pronto' ? { title: 'Pronto do Diretor' } : { title: s.source.title, ...(s.source.url ? { url: s.source.url } : {}), format: formatLabel(s.source.width, s.source.height) },
     ...(s.by ? { describedBy: answeredByText(s.by) } : {}),
+    ...(s.always ? { always: true } : {}),
     availableBlocks: filledBlocks(s),
     request: styleRequest([{ style: s, blocks: want }]),
   };

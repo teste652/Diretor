@@ -23,7 +23,7 @@ import { z } from 'zod';
 import { callTimeoutMs, MAX_WAIT_SECONDS } from '../shared/bridgeTimeouts';
 import { bridgeFilePath } from '../shared/paths';
 import { STORYBOARD_INSTRUCTIONS } from '../core/storyboard';
-import { OUTSIDE_INSTRUCTIONS } from '../core/outsideInbox';
+import { OUTSIDE_INSTRUCTIONS, OUTSIDE_NEW_VIDEO } from '../core/outsideInbox';
 import { SHARED_CHAT_OUTSIDE } from '../core/chatShare';
 import { CANVAS_SIDE, PROJECT_NAME_MAX } from '../core/projectList';
 import { TAG_INSTRUCTIONS } from '../core/tags';
@@ -222,7 +222,7 @@ export function createServer(call: typeof callEditor = callEditor): McpServer {
   const inPanel = process.env.DIRETOR_CLIENT === 'claude' || process.env.DIRETOR_CLIENT === 'codex';
   const server = new McpServer(
     { name: 'diretor', version: '0.1.0' },
-    { instructions: `${TAG_INSTRUCTIONS}\n${VISUAL_REFERENCE_INSTRUCTIONS}\n${IMAGE_SELECTION_INSTRUCTIONS}\n${VIDEO_REFERENCE_INSTRUCTIONS}\n${MOTION_DESIGN_INSTRUCTIONS}\n${STORYBOARD_INSTRUCTIONS}${inPanel ? '' : `\n${OUTSIDE_INSTRUCTIONS}\n${SHARED_CHAT_OUTSIDE}`}` },
+    { instructions: `${TAG_INSTRUCTIONS}\n${VISUAL_REFERENCE_INSTRUCTIONS}\n${IMAGE_SELECTION_INSTRUCTIONS}\n${VIDEO_REFERENCE_INSTRUCTIONS}\n${MOTION_DESIGN_INSTRUCTIONS}\n${STORYBOARD_INSTRUCTIONS}${inPanel ? '' : `\n${OUTSIDE_INSTRUCTIONS}\n${OUTSIDE_NEW_VIDEO}\n${SHARED_CHAT_OUTSIDE}`}` },
   );
   // O chat abre um servidor novo por mensagem. Clientes MCP externos podem
   // usar a composição visual, mantendo compatibilidade com edições existentes.

@@ -3,7 +3,7 @@
 import { type ReactNode, useEffect, useLayoutEffect, useRef, useState, useSyncExternalStore } from 'react';
 import { CLOCK_HINT, clockText } from '../core/download';
 import { fontDef, FONTS, userFontList } from '../core/fonts';
-import { type BlockId, filledBlocks, OWN_STYLE_NAME, OWN_TEXT_MAX, STYLE_BLOCKS, STYLE_MAX_SECONDS, type StyleEntry, type VideoStyle } from '../core/videoStyle';
+import { type BlockId, filledBlocks, isWritten, OWN_STYLE_NAME, OWN_TEXT_MAX, STYLE_BLOCKS, STYLE_MAX_SECONDS, type StyleEntry, type VideoStyle } from '../core/videoStyle';
 import { answeredByText } from '../shared/aiModels';
 import { AskModel } from './AskModel';
 import { ContextMenu } from './ContextMenu';
@@ -100,7 +100,7 @@ function Side({ onDelete }: { onDelete: (e: StyleEntry) => void }) {
           return (
             <div key={e.id} className={`st-item ${s.view === 'estilo' && s.current?.id === e.id ? 'on' : ''}`} onContextMenu={(ev) => (ev.preventDefault(), setMenu({ e, x: ev.clientX, y: ev.clientY }))} data-testid="styles-item" data-style-id={e.id}>
               <button className="st-open" onClick={() => void styles.open(e.id)} title={e.summary}>
-                {e.cover ? <img src={e.cover} alt="" /> : <i className={`st-noimg ${e.source.kind === 'meu' ? 'own' : ''}`}>{e.source.kind === 'meu' ? Icon.pencil : null}</i>}
+                {e.cover ? <img src={e.cover} alt="" /> : <i className={`st-noimg ${isWritten(e) ? 'own' : ''}`}>{e.source.kind === 'meu' ? Icon.pencil : e.source.kind === 'pronto' ? Icon.spark : null}</i>}
                 <span>
                   <strong>{e.name}</strong>
                   <span className="st-dots">
@@ -108,7 +108,7 @@ function Side({ onDelete }: { onDelete: (e: StyleEntry) => void }) {
                       <i key={c} style={{ background: c }} />
                     ))}
                   </span>
-                  {used && <small className="st-used">no próximo pedido</small>}
+                  {used ? <small className="st-used">no próximo pedido</small> : e.always ? <small className="st-used st-star" title="Já vem marcado nos vídeos novos">★ nos vídeos novos</small> : null}
                 </span>
               </button>
               <button
@@ -417,6 +417,7 @@ function Piece() {
 function Detail({ style: s, onDelete }: { style: VideoStyle; onDelete: (e: StyleEntry) => void }) {
   const { picks, entries, undo, telling } = useStyles();
   const own = s.source.kind === 'meu';
+  const written = isWritten(s);
   const [more, setMore] = useState('');
   const tell = () =>
     void styles.tellMore(more).then((n) => {
@@ -428,7 +429,7 @@ function Detail({ style: s, onDelete }: { style: VideoStyle; onDelete: (e: Style
   const filled = filledBlocks(s);
   const all = filled.length > 0 && filled.every((b) => mine.includes(b));
   const entry = entries.find((e) => e.id === s.id);
-  const from = own ? 'Escrito por você' : s.source.kind === 'mistura' ? `Juntou: ${s.source.title}` : `${s.source.title}${s.source.channel ? ` · ${s.source.channel}` : ''}`;
+  const from = own ? 'Escrito por você' : s.source.kind === 'pronto' ? 'Pronto do Diretor: mude como quiser' : s.source.kind === 'mistura' ? `Juntou: ${s.source.title}` : `${s.source.title}${s.source.channel ? ` · ${s.source.channel}` : ''}`;
   return (
     <div className="st-detail" data-testid="styles-detail">
       <div className="st-top">
@@ -479,6 +480,10 @@ function Detail({ style: s, onDelete }: { style: VideoStyle; onDelete: (e: Style
           ))}
         </div>
       )}
+      <label className="st-always" title="Quando você pedir um vídeo novo no chat, este estilo já vem escolhido no resumo do pedido. Dá para desmarcar na hora.">
+        <input type="checkbox" checked={!!s.always} disabled={!filled.length} onChange={(e) => void styles.setAlways(e.target.checked)} data-testid="styles-always" />
+        Já vir marcado nos vídeos novos
+      </label>
       <div className="st-choose">
         <h4>O que usar deste estilo</h4>
         <label>
@@ -486,7 +491,7 @@ function Detail({ style: s, onDelete }: { style: VideoStyle; onDelete: (e: Style
         </label>
       </div>
       <div className="st-blocks">
-        {STYLE_BLOCKS.filter((b) => own || s.blocks[b.id] || filled.includes(b.id)).map((b) => (
+        {STYLE_BLOCKS.filter((b) => written || s.blocks[b.id] || filled.includes(b.id)).map((b) => (
           <Block key={b.id} style={s} id={b.id} label={b.label} hint={b.hint} on={mine.includes(b.id)} empty={!filled.includes(b.id)} />
         ))}
       </div>

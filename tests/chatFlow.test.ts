@@ -26,7 +26,7 @@ describe('etapas do pedido no chat', () => {
     const resumo = flowView(video({ briefPending: true }))!;
     expect(resumo.turn).toBe('you');
     expect(resumo.target).toBe('brief');
-    expect(resumo.detail).toMatch(/Enviar com este resumo/);
+    expect(resumo.detail).toMatch(/botão azul do resumo/);
     expect(states(resumo)).toBe('resumo:current roteiro:todo montagem:todo revisao:todo');
 
     const preparando = flowView(video({ running: true }))!;

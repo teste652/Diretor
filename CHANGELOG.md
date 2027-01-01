@@ -4,6 +4,11 @@ Este arquivo registra mudanças para quem usa o Diretor e para continuar o traba
 
 ## Ainda não publicado
 
+- **Vídeo novo começa por duas perguntas,** no resumo do pedido (Completar pedido): **qual estilo usar** e se você quer **fazer o título e a thumb antes**.
+  - **Estilo:** aparecem os estilos guardados em Mídia › Estilos. Os que você marcar com **Já vir marcado nos vídeos novos** (na janela Estilos) já vêm escolhidos; dá para trocar, juntar ou ficar sem estilo na hora, e escolher só algumas partes.
+  - **Título e thumb:** “Fazer antes” abre a tela Título e thumb e guarda o pedido no chat; “Depois” manda direto. Com o título já escolhido, a pergunta some e o título vai no resumo, para o vídeo cumprir o que ele promete. Não pergunta quando o pedido já fala da thumb.
+  - As antigas **Regras de estilo** do resumo (Dinâmico, Showreel, Logo com máscara e as que você guardou) viraram estilos de Mídia › Estilos, editáveis como os outros. As que estavam ligadas continuam valendo: já vêm marcadas.
+  - Para o Claude de fora (Claude Desktop ou Claude Code): ele faz as mesmas duas perguntas antes de montar um vídeo novo, e o `get_styles` diz quais estilos são os de sempre (`always`).
 - **Filtro de Vídeos Curtos:** avalia um Reels antes de postar e mostra onde ele perde quem assiste. Abre por **Exportar › Avaliar antes de postar** (o projeto aberto), pelo botão direito num vídeo da Mídia (**Avaliar como vídeo curto**) ou por um link. Vídeo de até 3 minutos.
   - Cada critério recebe **passou**, **fraco**, **faltou**, **não se aplica** ou **não observado**, com o segundo do vídeo que justifica. Não há nota única nem "chance de viralizar".
   - O veredito (**Refazer**, **Ajustar** ou **Pronto**) é conta do Diretor a partir das notas, e vêm até três correções, cada uma com o trecho de onde tirar.

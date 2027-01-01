@@ -1894,19 +1894,39 @@ const briefShown = await page
   .catch(() => false);
 const briefQs = await ev(() => [...document.querySelectorAll('[data-testid^=brief-q-]')].map((e) => e.getAttribute('data-testid')));
 const heldBack = iaCalls().length === callsBrief;
-const briefInView = briefShown && (await guided('brief-card', 'brief-send'));
+// O começo do vídeo novo: o estilo (os "de sempre" já marcados) e o título e a thumb antes (recomendado: o botão leva para lá).
+const briefStart = await ev(() => ({
+  estilos: [...document.querySelectorAll('[data-testid=brief-style]')].map((b) => `${b.textContent.trim()}${b.getAttribute('aria-pressed') === 'true' ? ' (marcado)' : ''}`),
+  primeira: document.querySelector('[data-testid^=brief-q-]')?.getAttribute('data-testid'),
+  botao: document.querySelector('.brief-card .next-action')?.getAttribute('data-testid'),
+  barra: document.querySelector('.brief-card [data-testid=style-bar]')?.textContent ?? '',
+}));
+await shot('6c0-chat-estilo-e-thumb');
+const briefInView = briefShown && (await guided('brief-card', briefStart.botao ?? 'brief-send'));
 const briefGuide = await guideNow();
 await shot('6c-chat-completar-pedido');
 check(
-  'chat guiado: o resumo aparece sozinho na conversa, com "Enviar com este resumo" à vista, e o guia diz o próximo passo nas etapas',
+  'chat guiado: o resumo aparece sozinho na conversa, com o botão de seguir à vista, e o guia diz o próximo passo nas etapas',
   briefInView && /Confira o resumo do pedido/.test(briefGuide.texto) && /^resumo:current roteiro:todo montagem:todo/.test(briefGuide.etapas),
   JSON.stringify(briefGuide),
 );
+if (briefStart.botao === 'brief-cover') {
+  await page.click('[data-testid=brief-cover]');
+}
+const wentToCover = await ev(() => window.__diretor.pages.get());
+await ev(() => window.__diretor.pages.set('editar'));
+const briefKept = await page.waitForSelector('[data-testid=brief-card]', { timeout: 5_000 }).then(() => true).catch(() => false);
+await page.click('[data-testid=brief-q-capa] .chip-btn >> nth=1').catch(() => {});
+check(
+  'chat: vídeo novo pergunta o estilo (os de sempre já marcados) e se faz o título e a thumb antes; "Fazer antes" abre a tela deles e guarda o pedido',
+  briefStart.estilos.join() === 'Dinâmico ★ (marcado),Showreel,Logo com máscara ★ (marcado)' && briefStart.primeira === 'brief-q-capa' && briefStart.botao === 'brief-cover' && /Dinâmico/.test(briefStart.barra) && wentToCover === 'capa' && briefKept,
+  JSON.stringify({ ...briefStart, foi: wentToCover, guardou: briefKept }),
+);
 if (briefShown) {
   await page.click('[data-testid=brief-q-midia] .chip-btn >> nth=1');
-  // Biblioteca de estilos: liga o Showreel junto com os que já vêm ligados.
-  await page.click('[data-testid=brief-style-showreel]');
-  await page.waitForSelector('[data-testid=brief-item-estilo-showreel-ritmo]', { timeout: 5_000 }).catch(() => {});
+  // Estilos: liga o Showreel. Os cortes passam a ser os dele (o Dinâmico só tinha cortes e sai), e o Logo com máscara continua.
+  await page.locator('[data-testid=brief-style]', { hasText: 'Showreel' }).click();
+  await page.waitForFunction(() => /Showreel/.test(document.querySelector('.brief-card [data-testid=style-bar]')?.textContent ?? ''), null, { timeout: 5_000 }).catch(() => {});
   await page.click('[data-testid=brief-send]');
 }
 for (let i = 0; i < 120 && iaCalls().length === callsBrief; i++) await new Promise((r) => setTimeout(r, 500));
@@ -1914,8 +1934,9 @@ await page.waitForFunction(() => !document.querySelector('[data-testid=ai-thinki
 const cb = iaCalls()[callsBrief];
 check(
   'chat: pedido vago de criar vídeo mostra o resumo, pergunta o que é ambíguo e só envia depois, com as respostas',
-  briefShown && heldBack && briefQs.includes('brief-q-midia') && briefQs.includes('brief-q-textos') &&
-    /Resumo do pedido/.test(cb?.text ?? '') && /nenhuma foto baixada/.test(cb?.text ?? '') && /15 s exatos/.test(cb?.text ?? '') && /edição dinâmica/.test(cb?.text ?? '') && /Ritmo \(showreel\)/.test(cb?.text ?? ''),
+  briefShown && heldBack && briefQs.includes('brief-q-capa') && briefQs.includes('brief-q-midia') && briefQs.includes('brief-q-textos') &&
+    /Resumo do pedido/.test(cb?.text ?? '') && /nenhuma foto baixada/.test(cb?.text ?? '') && /15 s exatos/.test(cb?.text ?? '') &&
+    /\[Estilo escolhido pelo usuário/.test(cb?.text ?? '') && /Cortes rápidos de 1,5 a 3 s/.test(cb?.text ?? '') && /máscaras de fundo/.test(cb?.text ?? '') && !/a cada 3 a 5 s/.test(cb?.text ?? '') && !/Título e thumb/.test(cb?.text ?? ''),
   JSON.stringify({ mostrou: briefShown, segurou: heldBack, perguntas: briefQs, texto: cb?.text?.slice(-400) }),
 );
 await discardOpen();
@@ -13361,6 +13382,9 @@ dropIfOk(pedacos, pedOk);
   // Prévia parada: mexendo, o quadro sai em menos pixels (a prévia na tela é menor que o projeto); parou, sai inteiro.
   await ev(() => window.__diretor.playback.seek(3));
   await settled();
+  // A linha do tempo acabou de mudar de altura: se o palco ainda se ajusta, um desenho rápido chega depois do settled
+  // e o inteiro vem 220 ms atrás dele. Espera esse inteiro antes de começar a mexer.
+  await page.waitForFunction(() => window.__diretor.previewState.scale === 1 && document.querySelector('[data-testid=preview-canvas]').width === 1920, null, { timeout: 5000 }).catch(() => {});
   const exactBefore = await ev(() => ({ scale: window.__diretor.previewState.scale, w: document.querySelector('[data-testid=preview-canvas]').width }));
   await ev(() => void window.__diretor.session.dispatch([{ op: 'setProperty', clipId: 'nav-0', prop: 'x', value: 120 }]));
   await frames2();
@@ -16126,6 +16150,13 @@ await app.close();
   await T('new-project').getByTestId('format-9x16').click();
   await pageS.waitForFunction(() => window.__diretor.projects.isOpen());
   await pageS.evaluate((p) => window.__diretor.importPaths([p], { timeline: 'never' }), meu);
+  // As antigas regras de estilo do resumo do pedido nascem como estilos prontos, com as que vinham ligadas já marcadas para
+  // os vídeos novos. Aqui elas saem em seguida, para a lista começar vazia.
+  await pageS.evaluate(() => window.__diretor.styles.refresh());
+  const prontos = (await st()).entries.map((e) => `${e.name}${e.always ? ' ★' : ''} (${e.source.kind}: ${e.blocks.join('+')})`);
+  check('Estilos: Dinâmico, Showreel e Logo com máscara já vêm prontos, com os dois de sempre marcados para os vídeos novos', prontos.join('; ') === 'Dinâmico ★ (pronto: cortes); Showreel (pronto: design+cortes+estrutura); Logo com máscara ★ (pronto: animacoes)', prontos.join('; '));
+  for (const f of readdirSync(join(pasta, 'perfil', 'estilos'))) rmSync(join(pasta, 'perfil', 'estilos', f));
+  await pageS.evaluate(() => window.__diretor.styles.refresh());
   await T('media-styles').click();
   await T('styles-link').waitFor({ timeout: 10_000 });
   await foto('1-novo');
@@ -16270,12 +16301,16 @@ await app.close();
   await pageS.waitForFunction(() => window.__diretor.styles.get().current?.colors.length === 1 && !window.__diretor.styles.get().telling, null, { timeout: 60_000 });
   const contou = (await st()).current;
   const partes = await pageS.locator('[data-testid^=styles-block-]').count();
+  await T('styles-always').check();
+  await pageS.waitForFunction(() => window.__diretor.styles.get().entries.find((e) => e.name === 'Meu estilo')?.always === true);
+  const sempre = await pageS.evaluate(() => window.__diretor.styles.preset().then(() => window.__diretor.styles.get().picks.map((p) => p.blocks.join('+'))));
+  await pageS.evaluate(() => window.__diretor.styles.clearPicks());
   await foto('13-meu-estilo');
   check(
-    'Meu estilo: o que a pessoa escreveu vira linhas nas partes certas, sem vídeo, e contar mais não repete',
+    'Meu estilo: o que a pessoa escreveu vira linhas nas partes certas, sem vídeo, contar mais não repete, e ele pode já vir marcado nos vídeos novos',
     meuEstilo.name === 'Meu estilo' && meuEstilo.prints.length === 0 && meuEstilo.blocks.musica.points.length === 2 && meuEstilo.blocks.animacoes.points.length === 2 && meuEstilo.blocks.design.points[0].text === 'Usar grid no fundo' && /gosto de riser/.test(pediuMeu?.text ?? '') && !pediuMeu.images &&
-      contou.blocks.musica.points.length === 2 && contou.blocks.textos.points.length === 1 && contou.colors[0].hex === '#ffd400' && partes === 7,
-    JSON.stringify({ nome: meuEstilo.name, musica: contou.blocks.musica, textos: contou.blocks.textos, cores: contou.colors, partes, pediu: pediuMeu?.text?.slice(0, 80) }),
+      contou.blocks.musica.points.length === 2 && contou.blocks.textos.points.length === 1 && contou.colors[0].hex === '#ffd400' && partes === 7 && sempre.join() === 'design+cor+textos+animacoes+musica',
+    JSON.stringify({ sempre, nome: meuEstilo.name, musica: contou.blocks.musica, textos: contou.blocks.textos, cores: contou.colors, partes, pediu: pediuMeu?.text?.slice(0, 80) }),
   );
   await T('styles-new').click();
   await T('styles-mode-own').click();

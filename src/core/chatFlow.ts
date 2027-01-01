@@ -80,7 +80,7 @@ export function flowView(s: FlowState): FlowView | null {
     at = 'resumo';
     turn = 'you';
     title = 'Confira o resumo do pedido';
-    detail = 'Ajuste o que quiser e clique em “Enviar com este resumo”.';
+    detail = 'Escolha o estilo, ajuste o que quiser e clique no botão azul do resumo.';
     target = 'brief';
   } else if (s.storyboard === 'pending' && s.storyboardSent) {
     at = 'roteiro';
