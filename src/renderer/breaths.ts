@@ -5,10 +5,11 @@
 import { useSyncExternalStore } from 'react';
 import type { AudioAnalysis } from '../core/audio/breaths';
 import { type BreathItem, LEAVE_MIN, breathItems, cutRanges, defaultCut, removeOps, savedSeconds, zigzagPlan } from '../core/audio/breathCuts';
-import { type SpeechMap, duckPaths, voiceClips } from '../core/audio/plan';
+import { type SpeechMap, duckPaths, speechOnTimeline, voiceClips } from '../core/audio/plan';
 import { fileKey, onFileChanged } from '../core/fileRev';
 import type { Project } from '../core/model';
 import type { TimeRange } from '../core/ripple';
+import { SAMPLE_RATE } from '../core/time';
 import type { Op } from '../core/operations';
 
 type State = 'working' | AudioAnalysis | { error: string };
@@ -123,6 +124,16 @@ export const breaths = {
       if (s && typeof s === 'object' && 'speech' in s) out.set(x, s.speech);
     }
     return out;
+  },
+  /** Os trechos com fala na linha do tempo (s), já com a análise que faltava. */
+  async spoken(p: Project): Promise<[number, number][]> {
+    await this.analyze(p);
+    const out: SpeechMap = new Map();
+    for (const x of pathsOf(p)) {
+      const s = byPath.get(x);
+      if (s && typeof s === 'object' && 'speech' in s) out.set(x, s.speech);
+    }
+    return speechOnTimeline(p, out).map(([a, b]) => [a / SAMPLE_RATE, b / SAMPLE_RATE]);
   },
   /** Vídeos ainda sendo analisados. */
   pending: (p: Project) => pathsOf(p).filter((x) => byPath.get(x) === 'working').length,

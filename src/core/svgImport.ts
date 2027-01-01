@@ -2,6 +2,7 @@
 // cor, degradê e contorno próprios, tudo dentro de um grupo. Nada fica preso numa imagem: dá para trocar a cor de um
 // pedaço, animar outro e fazer o contorno se desenhar sozinho. Sem DOM: vale igual na tela, para a IA e nos testes.
 
+import { FOLLOW_MAX, type FollowSpec } from './figureInfo';
 import { FONT_NAMES } from './fonts';
 import { type Project, type ShapeSpec, type TextStyle, newId } from './model';
 import type { NewClipSpec, Op } from './operations';
@@ -235,14 +236,27 @@ export interface SvgPart {
   w: number;
   h: number;
   opacity: number;
+  /** A junta em que ele está (o `key` de SvgJoint). */
+  joint?: string;
+  /** As juntas com que ele dobra (data-segue), na unidade do arquivo. */
+  follow?: FollowSpec[];
   shape?: Partial<ShapeSpec>;
   text?: { text: string; size: number; font: string; weight: number; color: string; anchor: 'left' | 'center' | 'right'; spacing: number };
+}
+/** Um <g data-junta="cabeca" data-pivot="x,y" data-tip="x,y">: uma parte que gira, para os movimentos prontos (figureMoves.ts). */
+export interface SvgJoint {
+  key: string;
+  name: string;
+  in?: string;
+  pivot: [number, number];
+  tip?: [number, number];
 }
 export interface SvgDrawing {
   /** A área do desenho: [esquerda, topo, largura, altura]. */
   box: [number, number, number, number];
   name: string;
   parts: SvgPart[];
+  joints: SvgJoint[];
   /** O que o arquivo tem e não veio, em português. */
   left: string[];
 }
@@ -320,6 +334,10 @@ export function readSvg(source: string): SvgDrawing | string {
   const [W, H] = box ? [box[2], box[3]] : [100, 100];
 
   const parts: SvgPart[] = [];
+  const joints: SvgJoint[] = [];
+  /** A junta em que o passeio está agora. */
+  let inJoint: string | undefined;
+  let bends: FollowSpec[] = [];
   const left = new Set<string>();
   const href = (n: Node) => ids.get((n.at.href ?? n.at['xlink:href'] ?? '').replace(/^#/, ''));
 
@@ -383,6 +401,30 @@ export function readSvg(source: string): SvgDrawing | string {
     return !clean || /^[a-z]{1,2}\d*$/i.test(clean) || /^(path|rect|circle|ellipse|polygon|polyline|line|g|text|tspan|use|svgid|layer|vector|shape)?\s*[\d ]*$/i.test(clean) ? '' : clean.slice(0, 40);
   };
 
+  const readJoint = (n: Node, m: Mat): SvgJoint | null => {
+    const key = (n.at['data-junta'] ?? n.at['data-joint'] ?? '').trim();
+    const point = (v: string | undefined): P2 | null => {
+      const q = (v ?? '').trim().split(/[\s,]+/).map(Number);
+      return q.length === 2 && q.every(Number.isFinite) ? on(m, q[0], q[1]) : null;
+    };
+    const pivot = point(n.at['data-pivot']);
+    if (!/^[a-z][a-z0-9]{0,30}$/i.test(key) || !pivot || joints.some((j) => j.key === key)) {
+      if (key) left.add('juntas sem data-pivot="x,y", ou repetidas');
+      return null;
+    }
+    const tip = point(n.at['data-tip'] ?? n.at['data-ponta']);
+    return { key, name: label(n) || key, pivot, ...(tip ? { tip } : {}) };
+  };
+
+  /** data-segue="bracoD 760,348 168 80%; maoD": a junta, e se vierem, onde se tocam, até onde a dobra chega e quanto. */
+  const readBends = (v: string, m: Mat): FollowSpec[] =>
+    v.split(';').flatMap((one): FollowSpec[] => {
+      if (!one.trim()) return [];
+      const r = /^\s*([a-z][a-z0-9]{0,30})(?:\s+(-?[\d.]+)\s*,\s*(-?[\d.]+))?(?:\s+([\d.]+)(?!\s*%|[\d.]))?(?:\s+([\d.]+)\s*%)?\s*$/i.exec(one);
+      if (!r) return left.add('data-segue que não deu para ler (use "bracoD x,y alcance")'), [];
+      return [{ role: r[1], ...(r[2] ? { at: on(m, +r[2], +r[3]) } : {}), ...(r[4] ? { reach: +r[4] * sizeOf(m) } : {}), ...(r[5] ? { amount: +r[5] / 100 } : {}) }];
+    });
+
   const walk = (n: Node, m0: Mat, from: Css, alpha: number, depth: number, group: string) => {
     if (depth > 40 || parts.length > 20_000) return;
     if (['defs', 'symbol', 'clipPath', 'mask', 'filter', 'linearGradient', 'radialGradient', 'pattern', 'marker', 'style', 'title', 'desc', 'metadata', 'script'].includes(n.tag)) return;
@@ -396,7 +438,23 @@ export function readSvg(source: string): SvgDrawing | string {
     if (st.mask && st.mask !== 'none') left.add('máscaras');
     if (st.filter && st.filter !== 'none') left.add('sombras e desfoques');
     let m = mul(m0, readTransform(n.at.transform));
-    if (n.tag === 'g' || n.tag === 'a' || n.tag === 'switch') return void n.kids.forEach((k) => walk(k, m, css, a, depth + 1, label(n) || group));
+    const own = n.at['data-segue'];
+    if (own !== undefined && n.tag !== 'text') {
+      // Vale para tudo o que está dentro.
+      const was = bends;
+      bends = readBends(own, m);
+      walk({ ...n, at: { ...n.at, 'data-segue': undefined as unknown as string } }, m0, from, alpha, depth, group);
+      bends = was;
+      return;
+    }
+    if (n.tag === 'g' || n.tag === 'a' || n.tag === 'switch') {
+      const was = inJoint;
+      const j = readJoint(n, m);
+      if (j) joints.push({ ...j, ...(was ? { in: was } : {}) }), (inJoint = j.key);
+      n.kids.forEach((k) => walk(k, m, css, a, depth + 1, label(n) || group));
+      inJoint = was;
+      return;
+    }
     if (n.tag === 'svg') {
       if (depth) m = mul(m, [1, 0, 0, 1, len(n.at.x, W) || 0, len(n.at.y, H) || 0]);
       return n.kids.forEach((k) => walk(k, m, css, a, depth + 1, group));
@@ -446,7 +504,7 @@ export function readSvg(source: string): SvgDrawing | string {
     if (straight && (n.tag === 'circle' || n.tag === 'ellipse')) shape.type = 'ellipse';
     else if (straight && n.tag === 'rect' && Math.abs(rx * Math.abs(m[0]) - ry * Math.abs(m[3])) < 0.01 * Math.max(w, h)) Object.assign(shape, { type: 'rect', radius: rx * Math.abs(m[0]) });
     else Object.assign(shape, { type: 'path', d: moved, ...(css['fill-rule'] === 'evenodd' ? { evenodd: true } : {}) });
-    parts.push({ name, x: x + w / 2, y: y + h / 2, w, h, opacity: a, shape });
+    parts.push({ name, ...(inJoint ? { joint: inJoint } : {}), ...(bends.length ? { follow: bends } : {}), x: x + w / 2, y: y + h / 2, w, h, opacity: a, shape });
   };
 
   const addText = (n: Node, m: Mat, css: Css, a: number, name: string) => {
@@ -468,7 +526,7 @@ export function readSvg(source: string): SvgDrawing | string {
         const wanted = (own['font-family'] ?? '').split(',').map((f) => f.replace(/['"]/g, '').trim().toLowerCase());
         const w = own['font-weight'] === 'bold' ? 700 : parseInt(own['font-weight'] ?? '400', 10) || 400;
         const anchor = own['text-anchor'] === 'middle' ? 'center' : own['text-anchor'] === 'end' ? 'right' : 'left';
-        parts.push({ name: name === LABEL.text ? text.slice(0, 40) : name, x: cx, y: cy, w: 0, h: size * k, opacity: a, text: { text: text.slice(0, 500), size: size * k, font: FONT_NAMES.find((f) => wanted.includes(f.toLowerCase())) ?? 'Inter', weight: w, color: color.color!, anchor, spacing: (len(own['letter-spacing']) || 0) * k } });
+        parts.push({ name: name === LABEL.text ? text.slice(0, 40) : name, ...(inJoint ? { joint: inJoint } : {}), x: cx, y: cy, w: 0, h: size * k, opacity: a, text: { text: text.slice(0, 500), size: size * k, font: FONT_NAMES.find((f) => wanted.includes(f.toLowerCase())) ?? 'Inter', weight: w, color: color.color!, anchor, spacing: (len(own['letter-spacing']) || 0) * k } });
         if (Math.abs(m[1]) > 1e-6) left.add('giro dos textos');
       }
       for (const kid of q.kids) if (kid.tag === 'tspan' || kid.tag === 'a') run(kid, own, x, y);
@@ -487,13 +545,13 @@ export function readSvg(source: string): SvgDrawing | string {
   const joined = parts.length > SVG_PARTS_MAX ? joinSame(parts) : parts;
   if (joined.length > SVG_PARTS_MAX) return `Este desenho tem ${joined.length} pedaços (o máximo é ${SVG_PARTS_MAX}). Salve uma versão mais simples, ou exporte como PNG e adicione a imagem.`;
   const title = svg.kids.find((k) => k.tag === 'title')?.text.trim().slice(0, 40) ?? '';
-  return { box, name: title, parts: joined, left: [...left] };
+  return { box, name: title, parts: joined, joints, left: [...left] };
 }
 
 /** Pedaços vizinhos com a mesma tinta viram um só (ilustração com centenas de traços). */
 function joinSame(parts: readonly SvgPart[]): SvgPart[] {
   const out: SvgPart[] = [];
-  const paintKey = (q: SvgPart) => (q.shape?.type === 'path' && !q.shape.color2 ? JSON.stringify([{ ...q.shape, d: '' }, q.opacity]) : '');
+  const paintKey = (q: SvgPart) => (q.shape?.type === 'path' && !q.shape.color2 ? JSON.stringify([{ ...q.shape, d: '' }, q.opacity, q.joint, q.follow]) : '');
   for (const q of parts) {
     const was = out[out.length - 1];
     const key = paintKey(q);
@@ -572,18 +630,38 @@ export function drawingOps(p: Project, s: AddDrawingSpec): Op[] {
   const level = frontLevelAt(p, at, at + duration);
   const front = level ? { level } : {};
   const ops: Op[] = [];
-  if (!alone) ops.push({ op: 'addClip', clip: { kind: 'shape', id, name, start: at, duration, group: { x: px(x), y: px(y) }, ...front } });
+  // Com juntas é um personagem: o grupo se apoia no chão (embaixo do desenho), e cada junta é um grupo dentro dele.
+  const jointed = d.joints.length > 0;
+  const spot = ([jx, jy]: [number, number]): [number, number] => [px(x + (jx - bx - bw / 2) * k), px(y + (jy - by - bh / 2) * k)];
+  if (!alone) ops.push({ op: 'addClip', clip: { kind: 'shape', id, name, start: at, duration, group: { x: px(x), y: px(jointed ? y + (bh / 2) * k : y), ...(jointed ? { together: true, figure: { id: 'desenho' } } : {}) }, ...front } });
+  const homes = new Set<string>();
+  const homeOf = (key: string | undefined): string => (key && !alone ? `${id}_${key}` : id);
+  const openJoint = (key: string | undefined): void => {
+    const j = key && !alone ? d.joints.find((q) => q.key === key) : undefined;
+    if (!j || homes.has(j.key)) return;
+    openJoint(j.in);
+    homes.add(j.key);
+    const [jx, jy] = spot(j.pivot);
+    // Sem ponta no arquivo: o lado em que o desenho da parte está.
+    const own = d.parts.filter((q) => q.joint === j.key);
+    const mid = own.length ? spot([own.reduce((s, q) => s + q.x, 0) / own.length, own.reduce((s, q) => s + q.y, 0) / own.length]) : [jx, jy + 60];
+    const [tx, ty] = j.tip ? spot(j.tip) : [jx + (mid[0] - jx) * 1.8, jy + (mid[1] - jy) * 1.8];
+    ops.push({ op: 'addClip', clip: { kind: 'shape', id: homeOf(j.key), name: j.name, start: at, duration, parentId: homeOf(j.in), group: { x: jx, y: jy, joint: { role: j.key, tip: [px(tx - jx), px(ty - jy)] } } } });
+  };
   const used = new Map<string, number>();
   const step = s.draw ? s.draw / (d.parts.length + 1) : 0;
   d.parts.forEach((q, i) => {
     const pid = alone ? id : `${id}_${i + 1}`;
+    openJoint(q.joint);
     const n = (used.get(q.name) ?? 0) + 1;
     used.set(q.name, n);
-    const spec: NewClipSpec = { kind: q.shape ? 'shape' : 'title', id: pid, name: alone ? name : n > 1 ? `${q.name} ${n}` : q.name, start: at, duration, ...(alone ? front : { parentId: id }) };
+    const spec: NewClipSpec = { kind: q.shape ? 'shape' : 'title', id: pid, name: alone ? name : n > 1 ? `${q.name} ${n}` : q.name, start: at, duration, ...(alone ? front : { parentId: homeOf(q.joint) }) };
     if (q.shape) {
       const sh = { ...q.shape };
       for (const f of ['strokeWidth', 'radius', 'dash', 'gap'] as const) if (sh[f] !== undefined) sh[f] = px(Math.min(f === 'strokeWidth' ? 200 : 2000, sh[f]! * k));
-      spec.shape = { ...sh, width: size(q.w * k), height: size(q.h * k) };
+      const follow = alone ? [] : (q.follow ?? []).filter((f) => d.joints.some((j) => j.key === f.role)).slice(0, FOLLOW_MAX);
+      const bends = follow.map((f) => ({ ...f, ...(f.at ? { at: spot(f.at) } : {}), ...(f.reach ? { reach: Math.max(1, px(f.reach * k)) } : {}) }));
+      spec.shape = { ...sh, width: size(q.w * k), height: size(q.h * k), ...(bends.length ? { follow: bends } : {}) };
     } else {
       const t = q.text!;
       const style: Partial<TextStyle> = { fontFamily: t.font, fontWeight: Math.max(100, Math.min(900, Math.round(t.weight / 100) * 100)), color: t.color, background: '', shadow: false, wrap: false, align: t.anchor, fontSize: px(Math.min(400, Math.max(6, t.size * k))) };

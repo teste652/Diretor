@@ -64,7 +64,7 @@ const remember = (key: string, make: () => Poly[]): Poly[] => {
   let v = cache.get(key);
   if (!v) {
     v = make();
-    if (cache.size > 200) cache.delete(cache.keys().next().value!);
+    if (cache.size > 800) cache.delete(cache.keys().next().value!);
     cache.set(key, v);
   }
   return v;

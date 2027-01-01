@@ -1,13 +1,14 @@
 // Keyframes de um clipe: remapear, limitar, repartir (dividir) e cortar (apagar trecho).
 
+import { moveOfTag } from './figureInfo';
 import { easeOf, isMediaClip, withEase, type AnimProp, type Clip, type Keyframe } from './model';
 import { evalProp, keyframeGroups, shapeValueAt, sortedKeyframes } from './properties';
 import { EPS, SAME_T, round } from './time';
 
 export const sameGroup = (a: string | undefined, b: string | undefined) => (a ?? '') === (b ?? '');
 
-/** O caminho de um rastreio (posição, tamanho, máscara): anda com a imagem, nunca com as pontas do clipe. */
-const onPath = (k: Keyframe) => k.group === 'rastreio' || k.group === 'preso';
+/** O caminho de um rastreio (posição, tamanho, máscara) e o movimento de uma figura: anda com a imagem, nunca com as pontas do clipe. */
+const onPath = (k: Keyframe) => k.group === 'rastreio' || k.group === 'preso' || !!moveOfTag(k.group);
 
 /** Até onde do começo (ou do fim) um ponto feito à mão ainda conta como "na ponta" (s). */
 const AT_EDGE = 0.05;

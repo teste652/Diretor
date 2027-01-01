@@ -12,6 +12,7 @@ import { type SceneSolve, frameIndex, glueVideo, videoPlace } from './glue';
 import { type AnimProp, type Clip, type Layer3DFields, type Project, type ShapeClip, type VideoClip, findClip, growSide, in3D, is3D } from './model';
 import { copyId, repeatCopies } from './layerExtras';
 import { isKeyboard, resolveKeyboard } from './keyboard';
+import { followIndex, follows, resolveFollow } from './follow';
 import { isLinked, resolveLink } from './link';
 import { isMaskKind } from './mask';
 import { hasLookMotion, lookClip } from './look';
@@ -442,11 +443,13 @@ const COPIES_MAX = 600;
 /** O projeto no instante `t` com cada camada já no lugar, no visual e nas cópias da hora. Sem nada disso, o próprio projeto. */
 export function settle(p: Project, t: number, shown?: ShownTime, drag?: Drag): Project {
   if (roots.has(p) || !needsSettle(p)) return p;
+  // O pano que dobra com o braço: antes de tudo, no espaço do personagem parado.
+  const ix = p.clips.some(follows) ? followIndex(p) : null;
   const q: Project = {
     ...p,
     clips: p.clips.flatMap((c) => {
       if (t < c.start - 0.5 || t > c.start + c.duration + 0.5) return [c];
-      return copiesOf(p, c, t, shown, drag);
+      return copiesOf(p, ix && follows(c) ? resolveFollow(ix, c, t) : c, t, shown, drag);
     }),
   };
   roots.set(q, p);

@@ -6,6 +6,7 @@
 // Aqui ficam os modelos, a operação addBackground (que monta a forma) e o desenho do quadriculado e das luzes, que o
 // paintShape (render.ts) chama dentro da forma.
 
+import { forgetOnCanvasLoss } from './lostCanvases';
 import type { Op } from './operations';
 import { type PatternType, type Project, type ShapePattern, type ShapeSpec, newId, projectDuration } from './model';
 import { withAlpha } from './textFxRender';
@@ -159,6 +160,63 @@ export function shapeMoves(sh: ShapeSpec): boolean {
   return !!(sh.spin || sh.lights?.colors.length || (sh.pattern && (sh.pattern.moveX || sh.pattern.moveY)) || (sh.stroke && sh.dash && sh.dashMove));
 }
 
+/** O azulejo da textura de papel: grão fino com fibras largas por baixo, parado (o mesmo em toda prévia e exportação). */
+const PAPER = 256;
+const papers = new Map<string, OffscreenCanvas>();
+forgetOnCanvasLoss(() => papers.clear());
+function paperTile(color: string): OffscreenCanvas | null {
+  let cv = papers.get(color);
+  if (cv) return cv;
+  cv = new OffscreenCanvas(PAPER, PAPER);
+  const g = cv.getContext('2d');
+  if (!g) return null;
+  const rgb = toRgb(color);
+  let a = 20270101;
+  const rnd = () => {
+    a = (a + 0x6d2b79f5) | 0;
+    let t = Math.imul(a ^ (a >>> 15), 1 | a);
+    t = (t + Math.imul(t ^ (t >>> 7), 61 | t)) ^ t;
+    return ((t ^ (t >>> 14)) >>> 0) / 4294967296;
+  };
+  const raw = Float32Array.from({ length: PAPER * PAPER }, () => rnd() - 0.5);
+  // Média dos vizinhos, dando a volta nas bordas (o azulejo emenda sem linha).
+  const blur = (src: Float32Array, rx: number, ry: number) => {
+    const out = new Float32Array(src.length);
+    const n = (2 * rx + 1) * (2 * ry + 1);
+    for (let y = 0; y < PAPER; y++)
+      for (let x = 0; x < PAPER; x++) {
+        let s = 0;
+        for (let j = -ry; j <= ry; j++) for (let i = -rx; i <= rx; i++) s += src[((y + j + PAPER) % PAPER) * PAPER + ((x + i + PAPER) % PAPER)];
+        out[y * PAPER + x] = (s / n) * Math.sqrt(n);
+      }
+    return out;
+  };
+  const [fine, long, tall] = [blur(raw, 1, 1), blur(raw, 5, 0), blur(raw, 0, 5)];
+  const img = g.createImageData(PAPER, PAPER);
+  for (let i = 0; i < raw.length; i++) {
+    const v = raw[i] * 0.5 + fine[i] * 0.5 + (i % 2 ? long[i] : tall[i]) * 0.35;
+    const [r, gg, b] = v > 0 ? [255, 255, 255] : rgb;
+    img.data.set([r, gg, b, Math.min(255, Math.abs(v) * 330)], i * 4);
+  }
+  g.putImageData(img, 0, 0);
+  papers.set(color, cv);
+  return cv;
+}
+function toRgb(color: string): [number, number, number] {
+  const m = /^#([0-9a-f]{6})/i.exec(color);
+  return m ? [0, 2, 4].map((i) => parseInt(m[1].slice(i, i + 2), 16)) as [number, number, number] : [0, 0, 0];
+}
+function paintPaper(ctx: Ctx2D, pt: ShapePattern, x: number, y: number, w: number, h: number, sc: number): void {
+  const tile = paperTile(pt.color);
+  if (!tile) return;
+  // `size` é o grão em px do vídeo: 2 no fino; o azulejo nunca fica menor que 64 px (muitas cópias numa prévia pequena).
+  const side = Math.max(64, (PAPER * pt.size * sc) / 2);
+  ctx.save();
+  ctx.globalAlpha *= Math.min(1, pt.width / 100);
+  for (let ty = y; ty < y + h; ty += side) for (let tx = x; tx < x + w; tx += side) ctx.drawImage(tile, tx, ty, side, side);
+  ctx.restore();
+}
+
 /**
  * O quadriculado (grid, pontos, cruzes, xadrez, linhas, listras ou grade em perspectiva) dentro do retângulo
  * (x, y, w, h), já recortado pela forma por quem chama. `sc` é a escala da forma (px na tela ÷ px da forma) e `local`
@@ -178,6 +236,10 @@ export function paintPattern(ctx: Ctx2D, pt: ShapePattern, x: number, y: number,
     g.addColorStop(Math.max(0, 1 - pt.fade), pt.color);
     g.addColorStop(1, withAlpha(ctx, pt.color, 0));
     paint = g;
+  }
+  if (pt.type === 'paper') {
+    paintPaper(ctx, pt, x, y, w, h, sc);
+    return;
   }
   ctx.fillStyle = paint;
   ctx.strokeStyle = paint;
