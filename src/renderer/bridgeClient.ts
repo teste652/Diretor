@@ -811,10 +811,10 @@ async function checkShortForChat(params: Record<string, unknown>, signal: AbortS
 /** get_short_checks: a lista das avaliações guardadas ou, com id (ou o título), uma delas inteira. */
 async function getShortChecksForChat(params: Record<string, unknown>): Promise<unknown> {
   await Promise.all([shortFilter.refresh(), shortFilter.loadSpec()]);
-  const { entries, busy, spec } = shortFilter.get();
+  const { entries, busy, spec, specWarnings } = shortFilter.get();
   const list = entries.map((e) => ({ id: e.id, titulo: e.titulo, em: new Date(e.em).toISOString(), origem: e.origem, veredito: e.veredito, avaliacao_parcial: e.avaliacao_parcial, versao_filtro: e.versao_filtro, tem_numeros_do_post: !!e.resultado }));
   const want = typeof params.id === 'string' ? params.id.trim() : '';
-  if (!want) return { versao_do_filtro_em_uso: spec.versao, avaliacoes: list, ...(busy ? { avaliando: busy.title } : {}), next: list.length ? 'Peça uma com id.' : 'Nenhuma avaliação ainda. Avalie com check_short_video.' };
+  if (!want) return { versao_do_filtro_em_uso: spec.versao, ...(specWarnings.length ? { avisos_do_arquivo_de_criterios: specWarnings } : {}), avaliacoes: list, ...(busy ? { avaliando: busy.title } : {}), next: list.length ? 'Peça uma com id.' : 'Nenhuma avaliação ainda. Avalie com check_short_video.' };
   const hit = entries.find((e) => e.id === want) ?? entries.find((e) => e.titulo.toLowerCase() === want.toLowerCase());
   const e = hit && (await window.diretor!.filterLoad(hit.id));
   if (!e) return { error: 'not_found', message: 'Não achei esta avaliação.', avaliacoes: list };

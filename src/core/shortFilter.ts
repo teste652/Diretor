@@ -1,9 +1,10 @@
 // Filtro de Vídeos Curtos: avalia um vídeo curto (Reels) por critérios, com o segundo que justifica cada nota, e devolve um
 // veredito e até três correções. Os critérios, os formatos, as regras do veredito e o pedido para a IA ficam num arquivo de
-// dados com versão (shortFilter/filtro-videos-curtos.json): trocar o arquivo atualiza a função. Aqui: a leitura desse
+// dados com versão (shortFilter/filtro-videos-curtos-<versão>.json): trocar o arquivo atualiza a função. Aqui: a leitura desse
 // arquivo, o que foi medido no vídeo, o que se pede à IA, a leitura da resposta e o veredito, que é conta do código e não
 // opinião da IA. Nunca sai nota única nem "chance de viralizar". Sem DOM nem Electron.
-import builtIn from './shortFilter/filtro-videos-curtos.json';
+// As versões ficam lado a lado na pasta; a que vem com o Diretor é a desta linha.
+import builtIn from './shortFilter/filtro-videos-curtos-0.3.2.json';
 import type { AnsweredBy } from '../shared/aiModels';
 
 /** O filtro lê o vídeo inteiro (a estrutura não cabe num pedaço): até 3 minutos. */
@@ -79,6 +80,8 @@ export interface VerdictRule {
 export interface PostField {
   id: string;
   nome: string;
+  /** Sem isto, o campo é um número. "texto": uma frase curta (o pedido que o vídeo faz), que não entra em conta nenhuma. */
+  tipo?: 'texto';
   unidade?: string;
   ajuda?: string;
   opcional?: boolean;
@@ -91,6 +94,21 @@ export interface PostIndicator {
   unidade?: string;
   indica: string;
   olhar: string[];
+}
+/** Um jeito de abrir o vídeo, tirado do estudo. Serve a quem cria; a avaliação não usa. */
+export interface HookModel {
+  id: string;
+  nome: string;
+  como_abre: string;
+  exemplo: string;
+  /** Em quantos vídeos do estudo o modelo se apoia. */
+  base: string;
+}
+/** O roteiro para criar um vídeo com o filtro (o modo criar): os passos, o que procurar em cada bloco e as regras. */
+export interface CreationGuide {
+  passos: string[];
+  por_bloco: { bloco: string; o_que_procurar: string; erro_comum: string }[];
+  regras: string[];
 }
 export interface FilterSpec {
   formato_do_arquivo: 1;
@@ -120,6 +138,13 @@ export interface FilterSpec {
     indicadores: PostIndicator[];
     avisos: string[];
   };
+  /** Vazio num arquivo que não traz modelos. */
+  modelos_de_hook: HookModel[];
+  roteiro_de_criacao: CreationGuide | null;
+  /** O que mudou nesta versão, em frases, para quem abre o filtro. */
+  mudancas: string[];
+  /** Critérios do arquivo que ficam de fora por enquanto: só se resolvem perguntando ao criador, e o Diretor ainda não tem onde perguntar. */
+  escondidos: { codigo: string; criterio: string }[];
 }
 
 /** Os fatos que este Diretor sabe medir ou juntar. Um fato de outro nome, no arquivo, conta como indisponível. */
@@ -134,10 +159,15 @@ const line = (v: unknown, max = 600): string => str(v, max * 2).replace(/\s+/g, 
 const num = (v: unknown): number | null => (typeof v === 'number' && Number.isFinite(v) ? v : null);
 const strings = (v: unknown, max = 2000): string[] => list(v).map((x) => str(x, max)).filter(Boolean);
 const ID = /^[a-z0-9_]{1,40}$/i;
+/**
+ * Critério que só se resolve perguntando ao criador ("como_obter" só com "perguntar"). O Diretor ainda não tem onde
+ * perguntar, então ele fica escondido: não vai para a IA, não aparece na tela e não entra em conta nenhuma.
+ */
+const askedOnly = (c: Pick<FilterCriterion, 'como_obter'>): boolean => c.como_obter.length > 0 && c.como_obter.every((x) => x === 'perguntar');
 
 /**
  * Confere o arquivo de critérios. Devolve o filtro pronto ou o que está errado, em frases que dá para consertar à mão.
- * `warnings`: o que não impede de usar (um fato que este Diretor ainda não mede).
+ * `warnings`: o que não impede de usar (um fato que este Diretor ainda não mede, um texto que passou do tamanho e foi cortado).
  */
 export function parseFilterSpec(raw: unknown): { spec: FilterSpec; warnings: string[] } | { errors: string[] } {
   const errors: string[] = [];
@@ -227,12 +257,20 @@ export function parseFilterSpec(raw: unknown): { spec: FilterSpec; warnings: str
   if (!pedido.some((x) => x.trim())) errors.push('Falta "pedido" (o texto para a IA, uma linha por item).');
 
   const n = obj(r.numeros_do_post);
-  const campos: PostField[] = list(n.campos).map((c) => ({ id: str(obj(c).id, 40), nome: line(obj(c).nome, 80) || str(obj(c).id, 40), ...(line(obj(c).unidade, 12) ? { unidade: line(obj(c).unidade, 12) } : {}), ...(line(obj(c).ajuda, 300) ? { ajuda: line(obj(c).ajuda, 300) } : {}), ...(obj(c).opcional === true ? { opcional: true } : {}) }));
-  const fieldIds = unique('numeros_do_post.campos', campos.map((c) => c.id));
+  const campos: PostField[] = list(n.campos).map((c) => {
+    const x = obj(c);
+    const id = str(x.id, 40);
+    const tipo = x.tipo === undefined ? 'numero' : str(x.tipo, 20);
+    if (tipo !== 'numero' && tipo !== 'texto') errors.push(`numeros_do_post.campos: o "tipo" de "${id}" é "numero" ou "texto".`);
+    return { id, nome: line(x.nome, 80) || id, ...(tipo === 'texto' ? { tipo: 'texto' as const } : {}), ...(line(x.unidade, 12) ? { unidade: line(x.unidade, 12) } : {}), ...(line(x.ajuda, 300) ? { ajuda: line(x.ajuda, 300) } : {}), ...(x.opcional === true ? { opcional: true } : {}) };
+  });
+  unique('numeros_do_post.campos', campos.map((c) => c.id));
+  // Conta só se faz com número: um campo de texto não entra em indicador nem na mediana.
+  const fieldIds = new Set(campos.filter((c) => !c.tipo).map((c) => c.id));
   const pair = (where: string, p: unknown): [string, string] | undefined => {
     if (p === undefined) return undefined;
     const [a, b] = strings(p, 40);
-    if (!a || !b || !fieldIds.has(a) || !fieldIds.has(b)) errors.push(`${where}: a conta usa dois campos de "numeros_do_post.campos".`);
+    if (!a || !b || !fieldIds.has(a) || !fieldIds.has(b)) errors.push(`${where}: a conta usa dois campos de número de "numeros_do_post.campos".`);
     return [a ?? '', b ?? ''];
   };
   const indicadores: PostIndicator[] = list(n.indicadores).map((x) => {
@@ -242,15 +280,45 @@ export function parseFilterSpec(raw: unknown): { spec: FilterSpec; warnings: str
     const conta = obj(o.conta);
     const dividir = pair(`Indicador ${id}`, conta.dividir);
     const menos = pair(`Indicador ${id}`, conta.menos);
-    if (campo && !fieldIds.has(campo)) errors.push(`Indicador ${id}: o campo "${campo}" não está em "numeros_do_post.campos".`);
+    if (campo && !fieldIds.has(campo)) errors.push(`Indicador ${id}: o campo "${campo}" não é um campo de número de "numeros_do_post.campos".`);
     if (!campo && !dividir && !menos) errors.push(`Indicador ${id}: falta "campo" ou "conta" (dividir ou menos).`);
     return { id, nome: line(o.nome, 100) || id, ...(campo ? { campo } : {}), ...(dividir || menos ? { conta: { ...(dividir ? { dividir } : {}), ...(menos ? { menos } : {}), ...(num(conta.vezes) ? { vezes: num(conta.vezes)! } : {}) } } : {}), ...(line(o.unidade, 12) ? { unidade: line(o.unidade, 12) } : {}), indica: line(o.indica, 200), olhar: strings(o.olhar, 40) };
   });
   unique('numeros_do_post.indicadores', indicadores.map((x) => x.id));
   const med = isObj(n.mediana_do_perfil) ? n.mediana_do_perfil : null;
-  if (med && (!fieldIds.has(str(med.campo, 40)) || !fieldIds.has(str(med.de, 40)))) errors.push('numeros_do_post.mediana_do_perfil: "campo" e "de" são campos de "numeros_do_post.campos".');
+  if (med && (!fieldIds.has(str(med.campo, 40)) || !fieldIds.has(str(med.de, 40)))) errors.push('numeros_do_post.mediana_do_perfil: "campo" e "de" são campos de número de "numeros_do_post.campos".');
+
+  // As partes de quem cria (modelos de hook e roteiro) e a lista do que mudou: a avaliação não depende delas.
+  const modelos: HookModel[] = list(r.modelos_de_hook).map((m) => ({ id: str(obj(m).id, 40), nome: line(obj(m).nome, 80) || str(obj(m).id, 40), como_abre: line(obj(m).como_abre, 300), exemplo: line(obj(m).exemplo, 300), base: line(obj(m).base, 200) }));
+  unique('modelos_de_hook', modelos.map((m) => m.id));
+  const rot = isObj(r.roteiro_de_criacao) ? r.roteiro_de_criacao : null;
+  const porBloco = list(rot?.por_bloco).map((b) => ({ bloco: str(obj(b).bloco, 40), o_que_procurar: line(obj(b).o_que_procurar, 400), erro_comum: line(obj(b).erro_comum, 400) }));
+  for (const b of porBloco) if (!blockIds.has(b.bloco)) errors.push(`roteiro_de_criacao.por_bloco: o bloco "${b.bloco}" não está em "blocos".`);
+  const roteiro: CreationGuide | null = rot ? { passos: strings(rot.passos, 600), por_bloco: porBloco, regras: strings(rot.regras, 600) } : null;
+  if (roteiro && !roteiro.passos.length) errors.push('"roteiro_de_criacao" precisa de "passos" (uma frase por passo).');
 
   if (errors.length) return { errors: [...new Set(errors)].slice(0, 12) };
+
+  // Cada campo tem um tamanho máximo, e o que passa dele é cortado. Avisa, para ninguém avaliar com uma regra pela metade.
+  const whole = (t: unknown) => (typeof t === 'string' ? t.trim().replace(/\s+/g, ' ') : '');
+  const clipped = (where: string, rawText: unknown, max: number) => {
+    if (whole(rawText).length > max) warnings.push(`O texto de ${where} passa do tamanho que o Diretor lê (${max} caracteres) e foi cortado: a IA recebe só o começo.`);
+  };
+  const clippedList = (where: string, rawList: unknown, max: number) => list(rawList).forEach((x, i) => typeof x === 'string' && x.trim().length > max && warnings.push(`O texto de ${where}, item ${i + 1}, passa do tamanho que o Diretor lê (${max} caracteres) e foi cortado: a IA recebe só o começo.`));
+  list(r.notas).forEach((n, i) => clipped(`notas, ${notas[i].id}, "descricao"`, obj(n).descricao, 300));
+  list(r.tipos).forEach((t, i) => clipped(`tipos, ${tipos[i].id}, "descricao"`, obj(t).descricao, 300));
+  list(r.blocos).forEach((b, i) => ['funcao', 'precisa_ter'].forEach((k) => clipped(`blocos, ${blocos[i].id}, "${k}"`, obj(b)[k], 300)));
+  list(r.formatos).forEach((f, i) => ['como_abre', 'o_que_segura', 'como_termina', 'primeira_prova', 'sinais'].forEach((k) => clipped(`formatos, ${formatos[i].id}, "${k}"`, obj(f)[k], k === 'sinais' ? 400 : 300)));
+  list(r.criterios).forEach((c, i) => ['criterio', 'como_checar', 'referencia'].forEach((k) => clipped(`criterios, ${criterios[i].codigo}, "${k}"`, obj(c)[k], k === 'criterio' ? 200 : 400)));
+  clippedList('"regras_de_julgamento"', r.regras_de_julgamento, 600);
+  clippedList('"observacoes_dos_blocos"', r.observacoes_dos_blocos, 600);
+  clippedList('"observacoes_dos_formatos"', r.observacoes_dos_formatos, 600);
+  clippedList('"correcoes.regras"', cor.regras, 600);
+  clippedList('"pedido"', r.pedido, 4000);
+  for (const f of list(r.fatos)) {
+    const times = new Set(list(obj(f).tempos_s).map(num).filter((n): n is number => n !== null && n >= 0 && n <= 600));
+    if (times.size > 12) warnings.push(`fatos, ${str(obj(f).id, 40)}: "tempos_s" tem ${times.size} tempos, e o Diretor usa só os 12 primeiros.`);
+  }
   const e = obj(r.entrada);
   return {
     warnings,
@@ -268,12 +336,16 @@ export function parseFilterSpec(raw: unknown): { spec: FilterSpec; warnings: str
       formatos,
       observacoes_dos_formatos: strings(r.observacoes_dos_formatos, 600),
       fatos,
-      criterios,
+      criterios: criterios.filter((c) => !askedOnly(c)),
       regras_de_julgamento: strings(r.regras_de_julgamento, 600),
       veredito: { blocos_decisivos: decisivos, regras, avaliacao_parcial: { descricao: line(parcial.descricao, 400), se_algum: parcialSe } },
       correcoes: { maximo: Math.round(maximo!), regras: strings(cor.regras, 600) },
       pedido,
       numeros_do_post: { idade_padrao_dias: Math.max(1, Math.round(num(n.idade_padrao_dias) ?? 7)), mediana_do_perfil: med ? { campo: str(med.campo, 40), de: str(med.de, 40), minimo_de_posts: Math.max(1, Math.round(num(med.minimo_de_posts) ?? 5)) } : null, campos, indicadores, avisos: strings(n.avisos, 400) },
+      modelos_de_hook: modelos,
+      roteiro_de_criacao: roteiro,
+      mudancas: strings(r.mudancas, 400),
+      escondidos: criterios.filter(askedOnly).map((c) => ({ codigo: c.codigo, criterio: c.criterio })),
     },
   };
 }
@@ -511,7 +583,7 @@ export function filterInstructions(spec: FilterSpec): string {
     `{"formato":"um dos ids de FORMATOS","formato_confianca":"alta, media ou baixa","suposicoes":"o que você supôs sobre o público e o objetivo, ou vazio","fatos":{"fim_da_frase_do_hook_s":1.0,"primeira_mudanca_s":2.5,"texto_inicial":"o primeiro texto que aparece na tela, ou vazio"},"textos_lidos":[{"de_s":0,"ate_s":1.0,"texto":"..."}],"blocos":[{"bloco":"id do bloco","inicio_s":0,"fim_s":1.0}],"criterios":[{"codigo":"H1","nota":"${aiNotes.map((n) => n.id).join(' | ')}","segundo":2.5,"motivo":"uma frase"}],"resumo":"uma frase que descreve o problema principal do vídeo, sem dizer se ele está pronto ou não","correcoes":[{"prioridade":1,"bloco":"id do bloco","o_que_fazer":"...","origem_s":[9.3,12.8],"destino_s":0}],"limites":["o que não deu para avaliar e por quê"]}`,
     '- "criterios": uma entrada para cada critério da lista, menos os que o Diretor marcou como sem nota.',
     '- "segundo": um número, ou [início, fim] quando a nota vale para um trecho. null só nos critérios que valem para o vídeo inteiro e nas notas sem segundo.',
-    '- "primeira_mudanca_s": o segundo de uma das mudanças medidas, a primeira que mostra algo novo. Se ela não estiver na lista, o segundo que você vê nos quadros (o Diretor avisa que é aproximado). null se nada de novo aparece.',
+    '- "primeira_mudanca_s": o segundo em que a primeira prova entra, pela regra do passo 1. Se a primeira prova for só fala, o segundo em que essa fala começa. Quando ela entra em uma das mudanças medidas, use o segundo medido; senão, o segundo que você vê nos quadros ou na fala (o Diretor avisa que é aproximado). null só se não houver primeira prova nenhuma, nem em fala.',
     '- Nenhum segundo pode passar da duração do vídeo.',
     '- "textos_lidos": só quando o texto na tela não veio medido. Até 12 textos, com os tempos pelos quadros.',
     `- "correcoes": no máximo ${spec.correcoes.maximo}. "origem_s" e "destino_s" só quando a correção move ou corta um trecho; senão, null.`,
@@ -614,6 +686,11 @@ export interface RatedCriterion {
   nota_da_ia?: string;
   /** Os fatos obrigatórios que faltaram (nota "não observado") ou os de apoio (nota com limite). */
   faltam?: string[];
+  /**
+   * Só nas notas que alguma regra do veredito olha ("faltou", "fraco"): true quando esta nota, neste bloco e neste tipo,
+   * pesa no veredito; false quando é só uma sugestão (não muda o veredito). Avaliações antigas não têm.
+   */
+  pesa_no_veredito?: boolean;
 }
 export interface Correction {
   prioridade: number;
@@ -629,7 +706,7 @@ export interface AiReading {
   suposicoes: string;
   fim_da_frase_do_hook_s: number | null;
   primeira_mudanca_s: number | null;
-  /** A IA apontou a primeira mudança pelos quadros, fora das medidas. */
+  /** A IA apontou a entrada da primeira prova fora das mudanças medidas (pelos quadros ou pela fala). */
   primeira_mudanca_aproximada: boolean;
   texto_inicial: string;
   textos_lidos: { de_s: number; ate_s: number; texto: string }[];
@@ -768,8 +845,9 @@ export function parseAnswer(spec: FilterSpec, answer: string, m: MeasuredFacts, 
   }
   blocos.sort((x, y) => spec.blocos.findIndex((b) => b.id === x.bloco) - spec.blocos.findIndex((b) => b.id === y.bloco));
   const f = obj(r.fatos);
-  // A primeira prova costuma ser uma das mudanças MEDIDAS: o segundo dito pela IA vai para a mudança mais perto (até 0,35 s).
-  // Fora da lista (a prova nem sempre é um corte), vale o segundo que ela viu nos quadros, marcado como aproximado.
+  // "primeira_mudanca_s" guarda o segundo em que a PRIMEIRA PROVA entra (o nome do campo ficou, para não quebrar as avaliações guardadas).
+  // Ela costuma ser uma das mudanças MEDIDAS: o segundo dito pela IA vai para a mudança mais perto (até 0,35 s).
+  // Fora da lista (a prova nem sempre é um corte, e pode ser só fala), vale o segundo que a IA apontou, marcado como aproximado.
   let first = seen(f.primeira_mudanca_s);
   let approx = false;
   if (first !== null) {
@@ -777,7 +855,7 @@ export function parseAnswer(spec: FilterSpec, answer: string, m: MeasuredFacts, 
     if (near && Math.abs(near.s - first) <= 0.35) first = near.s;
     else {
       approx = true;
-      limites.push(`A primeira mudança que mostra algo novo (${secText(first)}) foi apontada pela IA nos quadros, fora das mudanças medidas: o segundo é aproximado.`);
+      limites.push(`A primeira prova (${secText(first)}) foi apontada pela IA fora das mudanças medidas, pelos quadros ou pela fala: o segundo é aproximado.`);
     }
   }
   for (const l of pre.limited) {
@@ -827,6 +905,16 @@ export function closeVerdict(spec: FilterSpec, notes: Pick<RatedCriterion, 'bloc
   return { veredito: rule.veredito, nome: rule.nome, descricao: rule.descricao, parcial: spec.veredito.avaliacao_parcial.se_algum.some((c) => matches(spec, notes, c)) };
 }
 
+/**
+ * Cada nota que alguma regra do veredito olha ganha a marca: pesa no veredito (casa com alguma regra) ou é sugestão
+ * (a nota é ruim, mas neste bloco ou neste tipo nenhuma regra conta com ela).
+ */
+export function markWeight<T extends Pick<RatedCriterion, 'bloco' | 'tipo' | 'nota'>>(spec: FilterSpec, notes: T[]): (T & { pesa_no_veredito?: boolean })[] {
+  const conditions = spec.veredito.regras.flatMap((r) => r.se_algum ?? []);
+  const watched = new Set(conditions.map((c) => c.nota));
+  return notes.map((n) => (watched.has(n.nota) ? { ...n, pesa_no_veredito: conditions.some((c) => matches(spec, [n], { ...c, minimo: 1 })) } : n));
+}
+
 /** As notas que pesam no veredito primeiro, na ordem das regras (faltou, fraco), depois as outras na ordem do arquivo. */
 export function noteOrder(spec: FilterSpec): string[] {
   const bad = spec.veredito.regras.flatMap((r) => (r.se_algum ?? []).map((c) => c.nota));
@@ -840,6 +928,8 @@ export interface PostResult {
   /** Com quantos dias de publicado os números foram anotados: só se comparam números da mesma idade. */
   idade_dias: number | null;
   numeros: Record<string, number>;
+  /** Os campos de texto do arquivo (o pedido que o vídeo faz). Não entram em conta. */
+  textos: Record<string, string>;
   /** De quantos posts saiu a mediana do perfil calculada pelo Diretor (null: foi digitada). */
   mediana_de_posts: number | null;
   obs: string;
@@ -891,7 +981,7 @@ export function buildEvaluation(spec: FilterSpec, o: { id: string; at: number; t
     video: { duracao_s: r2(m.duracao_s), largura: m.largura, altura: m.altura, formato: o.reading.formato, formato_nome: o.reading.formato_nome, formato_confianca: o.reading.formato_confianca, publico_informado: m.publico || null, objetivo_informado: m.objetivo || null, formato_pretendido: m.formato_pretendido || null },
     fatos: { fim_da_frase_do_hook_s: o.reading.fim_da_frase_do_hook_s, primeira_mudanca_s: o.reading.primeira_mudanca_s, primeira_mudanca_aproximada: o.reading.primeira_mudanca_aproximada, texto_inicial: o.reading.texto_inicial, audio_analisado: m.fala !== null, textos_lidos: o.reading.textos_lidos, medidos: m },
     blocos: o.reading.blocos,
-    criterios: o.reading.criterios,
+    criterios: markWeight(spec, o.reading.criterios),
     ordem_das_notas: noteOrder(spec),
     notas_sem_segundo: spec.notas.filter((n) => n.sem_segundo).map((n) => n.id),
     veredito: v.veredito,
@@ -938,7 +1028,7 @@ function parseFacts(v: unknown): MeasuredFacts {
   };
 }
 
-/** Os números do post como chegam da tela ou do disco: só números que valem (0 ou mais) e campos com nome de identificador. */
+/** Os números do post como chegam da tela ou do disco: só números que valem (0 ou mais), textos de uma linha e campos com nome de identificador. */
 export function parsePostResult(v: unknown): PostResult {
   const res = obj(v);
   const age = num(res.idade_dias) ?? num(res.dias);
@@ -948,6 +1038,7 @@ export function parsePostResult(v: unknown): PostResult {
     link: str(res.link, 2000),
     idade_dias: age !== null && age >= 0 && age <= 3650 ? Math.round(age) : null,
     numeros: Object.fromEntries(Object.entries(obj(res.numeros)).flatMap(([k, n]) => (ID.test(k) && num(n) !== null && num(n)! >= 0 ? [[k, num(n)!]] : []))),
+    textos: Object.fromEntries(Object.entries(obj(res.textos)).flatMap(([k, t]) => (ID.test(k) && line(t, 300) ? [[k, line(t, 300)]] : []))),
     mediana_de_posts: from !== null && from >= 1 ? Math.round(from) : null,
     obs: str(res.obs, 2000),
   };
@@ -977,7 +1068,7 @@ export function parseEvaluation(v: unknown): Evaluation | null {
     criterios: s.criterios.flatMap((c) => {
       const x = obj(c);
       const faltam = strings(x.faltam, 40);
-      return str(x.codigo, 12) ? [{ codigo: str(x.codigo, 12), bloco: str(x.bloco, 40), bloco_nome: line(x.bloco_nome, 60), tipo: str(x.tipo, 40), tipo_nome: line(x.tipo_nome, 40), criterio: line(x.criterio, 200), nota: str(x.nota, 40), nota_nome: line(x.nota_nome, 40), segundo: sec(x.segundo), motivo: line(x.motivo, 600), criterio_inicial: x.criterio_inicial === true, ...(str(x.nota_da_ia, 40) ? { nota_da_ia: str(x.nota_da_ia, 40) } : {}), ...(faltam.length ? { faltam } : {}) }] : [];
+      return str(x.codigo, 12) ? [{ codigo: str(x.codigo, 12), bloco: str(x.bloco, 40), bloco_nome: line(x.bloco_nome, 60), tipo: str(x.tipo, 40), tipo_nome: line(x.tipo_nome, 40), criterio: line(x.criterio, 200), nota: str(x.nota, 40), nota_nome: line(x.nota_nome, 40), segundo: sec(x.segundo), motivo: line(x.motivo, 600), criterio_inicial: x.criterio_inicial === true, ...(str(x.nota_da_ia, 40) ? { nota_da_ia: str(x.nota_da_ia, 40) } : {}), ...(faltam.length ? { faltam } : {}), ...(typeof x.pesa_no_veredito === 'boolean' ? { pesa_no_veredito: x.pesa_no_veredito } : {}) }] : [];
     }),
     ordem_das_notas: strings(s.ordem_das_notas, 40),
     notas_sem_segundo: strings(s.notas_sem_segundo, 40),
@@ -996,13 +1087,23 @@ export function parseEvaluation(v: unknown): Evaluation | null {
 
 export const evaluationEntry = (e: Evaluation): EvaluationEntry => ({ id: e.id, em: e.em, titulo: e.titulo, versao_filtro: e.versao_filtro, veredito: e.veredito, veredito_nome: e.veredito_nome, avaliacao_parcial: e.avaliacao_parcial, capa: e.quadros[0]?.img ?? null, origem: e.origem.tipo, resultado: e.resultado_real && Object.keys(e.resultado_real.numeros).length ? { link: e.resultado_real.link, idade_dias: e.resultado_real.idade_dias, numeros: e.resultado_real.numeros } : null });
 
-/** As notas na ordem de mostrar: o que faltou e o que está fraco primeiro; dentro de cada nota, a ordem do filtro. */
+/**
+ * As notas na ordem de mostrar: primeiro as que pesam no veredito, depois as sugestões, depois o resto. Em cada grupo,
+ * o que faltou e o que está fraco primeiro; dentro de cada nota, a ordem do filtro.
+ */
 export function sortedCriteria(e: Pick<Evaluation, 'criterios' | 'ordem_das_notas'>): RatedCriterion[] {
   const rank = (n: string) => {
     const i = e.ordem_das_notas.indexOf(n);
     return i < 0 ? e.ordem_das_notas.length : i;
   };
-  return e.criterios.map((c, i) => ({ c, i })).sort((a, b) => rank(a.c.nota) - rank(b.c.nota) || a.i - b.i).map((x) => x.c);
+  const group = (c: RatedCriterion) => (c.pesa_no_veredito === true ? 0 : c.pesa_no_veredito === false ? 1 : 2);
+  return e.criterios.map((c, i) => ({ c, i })).sort((a, b) => group(a.c) - group(b.c) || rank(a.c.nota) - rank(b.c.nota) || a.i - b.i).map((x) => x.c);
+}
+
+/** O que decidiu o veredito e o que ficou como sugestão, em poucas palavras ("P2 faltou, H1 fraco"). Vazio nas avaliações antigas. */
+export function verdictWhy(e: Pick<Evaluation, 'criterios' | 'ordem_das_notas'>): { pesou: string; sugestoes: string } {
+  const say = (want: boolean) => sortedCriteria(e).filter((c) => c.pesa_no_veredito === want).map((c) => `${c.codigo} ${c.nota_nome.toLowerCase()}`).join(', ');
+  return { pesou: say(true), sugestoes: say(false) };
 }
 
 export const secondText = (s: Second): string => (s === null ? 'vídeo inteiro' : Array.isArray(s) ? `${secText(s[0])} a ${secText(s[1])}` : secText(s));
@@ -1017,6 +1118,8 @@ export function reportText(e: Evaluation): string {
     `${e.titulo} (${secText(e.video.duracao_s)})`,
     '',
     `VEREDITO: ${e.veredito_nome}${e.avaliacao_parcial ? ' (avaliação parcial)' : ''}`,
+    ...(verdictWhy(e).pesou ? [`Pesou no veredito: ${verdictWhy(e).pesou}.`] : []),
+    ...(verdictWhy(e).sugestoes ? [`Sugestões, sem mudar o veredito: ${verdictWhy(e).sugestoes}.`] : []),
     ...(e.resumo ? [e.resumo] : []),
     '',
     `FORMATO: ${e.video.formato_nome} (confiança ${e.video.formato_confianca === 'media' ? 'média' : e.video.formato_confianca})`,
@@ -1024,7 +1127,7 @@ export function reportText(e: Evaluation): string {
     ...(e.suposicoes ? [`SUPOSIÇÕES: ${e.suposicoes}`] : []),
     '',
     'NOTAS (bloco | código | nota | segundo | motivo)',
-    ...sortedCriteria(e).map((c) => `${c.bloco_nome} | ${c.codigo} ${c.criterio} | ${c.nota_nome}${c.criterio_inicial ? ' (critério inicial)' : ''} | ${criterionSecond(e, c) || 'sem segundo'} | ${c.motivo}`),
+    ...sortedCriteria(e).map((c) => `${c.bloco_nome} | ${c.codigo} ${c.criterio} | ${c.nota_nome}${c.pesa_no_veredito === false ? ' (sugestão)' : ''}${c.criterio_inicial ? ' (critério inicial)' : ''} | ${criterionSecond(e, c) || 'sem segundo'} | ${c.motivo}`),
     '',
     'CORREÇÕES',
     ...(e.correcoes.length ? e.correcoes.map((c) => `${c.prioridade}. ${c.o_que_fazer}${c.origem_s ? ` (trecho de ${secText(c.origem_s[0])} a ${secText(c.origem_s[1])}${c.destino_s !== null ? `, para ${secText(c.destino_s)}` : ''})` : ''}`) : ['Nenhuma.']),
@@ -1044,7 +1147,7 @@ export function evaluationJson(e: Evaluation): Record<string, unknown> {
     video: { duracao_s: e.video.duracao_s, formato: e.video.formato || null, formato_confianca: e.video.formato_confianca, publico_informado: e.video.publico_informado, objetivo_informado: e.video.objetivo_informado },
     fatos: { fim_da_frase_do_hook_s: e.fatos.fim_da_frase_do_hook_s, primeira_mudanca_s: e.fatos.primeira_mudanca_s, primeira_mudanca_aproximada: e.fatos.primeira_mudanca_aproximada, texto_inicial: e.fatos.texto_inicial, audio_analisado: e.fatos.audio_analisado, mudancas_medidas_s: e.fatos.medidos.mudancas.map((c) => c.s), cortes: e.fatos.medidos.cortes.length },
     blocos: e.blocos.map((b) => ({ bloco: b.bloco, inicio_s: b.inicio_s, fim_s: b.fim_s })),
-    criterios: e.criterios.map((c) => ({ codigo: c.codigo, bloco: c.bloco, tipo: c.tipo, nota: c.nota, ...(c.nota_da_ia ? { nota_da_ia: c.nota_da_ia } : {}), segundo: c.segundo, motivo: c.motivo, criterio_inicial: c.criterio_inicial })),
+    criterios: e.criterios.map((c) => ({ codigo: c.codigo, bloco: c.bloco, tipo: c.tipo, nota: c.nota, ...(c.nota_da_ia ? { nota_da_ia: c.nota_da_ia } : {}), segundo: c.segundo, motivo: c.motivo, criterio_inicial: c.criterio_inicial, ...(c.pesa_no_veredito !== undefined ? { pesa_no_veredito: c.pesa_no_veredito } : {}) })),
     veredito: e.veredito,
     avaliacao_parcial: e.avaliacao_parcial,
     resumo: e.resumo,

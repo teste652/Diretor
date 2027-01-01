@@ -1,9 +1,9 @@
 // Filtro de Vídeos Curtos (Exportar › Avaliar antes de postar): à esquerda as avaliações guardadas, à direita a avaliação
 // aberta (veredito, notas com o segundo, correções e os números do post) ou a Nova avaliação. O trabalho fica em
-// shortFilterStudio.ts; os critérios, num arquivo de dados com versão (src/core/shortFilter/filtro-videos-curtos.json).
+// shortFilterStudio.ts; os critérios, num arquivo de dados com versão (src/core/shortFilter/filtro-videos-curtos-<versão>.json).
 import { useEffect, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore } from 'react';
 import { projectDuration } from '../core/model';
-import { criterionSecond, type Evaluation, type EvaluationEntry, evaluationJson, FILTER_MAX_SECONDS, postIndicators, reportText, secText, sortedCriteria, SOURCE_WORDS } from '../core/shortFilter';
+import { criterionSecond, type Evaluation, type EvaluationEntry, evaluationJson, FILTER_MAX_SECONDS, postIndicators, reportText, secText, sortedCriteria, SOURCE_WORDS, verdictWhy } from '../core/shortFilter';
 import { answeredByText } from '../shared/aiModels';
 import { AskModel } from './AskModel';
 import { studio } from './coverStudio';
@@ -172,11 +172,19 @@ function NewOne() {
   // Os critérios que ficam sem nota quando a fala não é ouvida.
   const blind = useMemo(() => s.spec.criterios.filter((c) => c.fatos.obrigatorios.includes('fala')).map((c) => c.codigo), [s.spec]);
   const noVoice = s.voice !== null && !s.voice.ready;
-  const go = () => {
-    if (!ready || long) return;
+  // Sem o público, a IA supõe um: antes de avaliar o Diretor pergunta, e dá para pular.
+  const [asking, setAsking] = useState(false);
+  const guessed = useMemo(() => s.spec.criterios.filter((c) => [...c.fatos.obrigatorios, ...c.fatos.apoio].includes('publico_e_objetivo')).map((c) => c.codigo), [s.spec]);
+  const start = () => {
+    setAsking(false);
     if (source === 'projeto') void shortFilter.evaluateProject();
     else if (source === 'midia') void shortFilter.evaluateMedia(picked!);
     else void shortFilter.evaluateLink(link).then((made) => made && setLink(''));
+  };
+  const go = () => {
+    if (!ready || long) return;
+    if (!s.form.publico.trim() && !asking) return setAsking(true);
+    start();
   };
   if (s.busy) return <Progress />;
   return (
@@ -226,7 +234,7 @@ function NewOne() {
         </p>
       )}
 
-      <label className="st-label">Para quem é o vídeo (opcional)</label>
+      <label className="st-label">Para quem é o vídeo</label>
       <input className="input sf-wide" value={s.form.publico} maxLength={300} placeholder={s.spec.entrada.publico || 'Em uma frase'} aria-label="Para quem é o vídeo" onChange={(e) => shortFilter.setForm({ publico: e.target.value })} data-testid="filter-public" />
       <div className="sf-two">
         <div>
@@ -257,7 +265,7 @@ function NewOne() {
       {noVoice && blind.length > 0 && (
         <div className="st-note warn" data-testid="filter-no-voice">
           <p>
-            A voz do Diretor não está baixada. Sem ela a fala não é ouvida: {blind.length === 1 ? 'o critério' : 'os critérios'} {blind.join(', ')} {blind.length === 1 ? 'fica' : 'ficam'} sem nota e a avaliação sai parcial.
+            A voz do Diretor não está baixada. Sem ela a fala não é ouvida: {blind.length === 1 ? 'o critério' : 'os critérios'} {blind.length > 1 ? `${blind.slice(0, -1).join(', ')} e ${blind.at(-1)}` : blind.join('')} {blind.length === 1 ? 'fica' : 'ficam'} sem nota e a avaliação sai parcial.
           </p>
           <button className="btn small" disabled={s.voice!.downloading} onClick={() => void shortFilter.downloadVoice()} data-testid="filter-get-voice">
             {s.voice!.downloading ? 'Baixando a voz…' : 'Baixar a voz (670 MB)'}
@@ -275,9 +283,36 @@ function NewOne() {
         </>
       )}
       {(cli?.claude || cli?.codex) && <AskModel screen="filtro" disabled={false} />}
-      <button className="btn primary lg st-go" disabled={!ready || long} onClick={go} data-testid="filter-go">
-        {Icon.spark} {noVoice && blind.length ? 'Avaliar sem a fala' : 'Avaliar'}
-      </button>
+      {asking && ready && !long ? (
+        <div className="st-note sf-ask" data-testid="filter-ask-public">
+          <p>
+            <strong>Para quem é este vídeo?</strong> Sem saber o público, a IA supõe um{guessed.length ? `, e ${guessed.length === 1 ? 'a nota de' : 'as notas de'} ${guessed.length > 1 ? `${guessed.slice(0, -1).join(', ')} e ${guessed.at(-1)}` : guessed[0]} ${guessed.length === 1 ? 'sai' : 'saem'} por suposição` : ''}.
+          </p>
+          <input
+            className="input sf-wide"
+            autoFocus
+            value={s.form.publico}
+            maxLength={300}
+            placeholder={s.spec.entrada.publico || 'Em uma frase'}
+            aria-label="Para quem é este vídeo"
+            onChange={(e) => shortFilter.setForm({ publico: e.target.value })}
+            onKeyDown={(e) => e.key === 'Enter' && s.form.publico.trim() && start()}
+            data-testid="filter-ask-input"
+          />
+          <div className="sf-ask-row">
+            <button className="btn primary" disabled={!s.form.publico.trim()} onClick={start} data-testid="filter-ask-go">
+              {Icon.spark} Avaliar
+            </button>
+            <button className="btn" title="Avalia sem o público: a IA supõe um e avisa" onClick={start} data-testid="filter-ask-skip">
+              Pular
+            </button>
+          </div>
+        </div>
+      ) : (
+        <button className="btn primary lg st-go" disabled={!ready || long} onClick={go} data-testid="filter-go">
+          {Icon.spark} {noVoice && blind.length ? 'Avaliar sem a fala' : 'Avaliar'}
+        </button>
+      )}
       <Failure />
       <SpecLine />
     </div>
@@ -291,6 +326,12 @@ function SpecLine() {
     <div className="sf-spec" data-testid="filter-spec">
       <span>
         Critérios: versão <strong data-testid="filter-version">{s.spec.versao}</strong> ({s.specFrom === 'arquivo' ? 'arquivo que você trocou' : 'os que vêm com o Diretor'}) · {s.spec.criterios.length} critérios
+        {s.spec.escondidos.length > 0 && (
+          <span title={`${s.spec.escondidos.map((c) => `${c.codigo} (${c.criterio})`).join(', ')}: só se resolve com a resposta do criador, e o Diretor ainda não tem onde perguntar. Fica de fora da avaliação.`} data-testid="filter-hidden">
+            {' '}
+            · {s.spec.escondidos.map((c) => c.codigo).join(', ')} {s.spec.escondidos.length === 1 ? 'escondido' : 'escondidos'}
+          </span>
+        )}
       </span>
       <button className="st-linkbtn" title="Escolha o arquivo .json de uma versão nova do estudo. Ele só entra se estiver certo." onClick={() => void shortFilter.pickSpec()} data-testid="filter-spec-pick">
         Trocar arquivo…
@@ -299,6 +340,24 @@ function SpecLine() {
         <button className="st-linkbtn" onClick={() => void shortFilter.resetSpec()} data-testid="filter-spec-reset">
           Voltar aos do Diretor
         </button>
+      )}
+      {s.spec.mudancas.length > 0 && (
+        <details className="sf-changes" data-testid="filter-changes">
+          <summary>O que mudou na versão {s.spec.versao}</summary>
+          <ul>
+            {s.spec.mudancas.map((m, i) => (
+              <li key={i}>{m}</li>
+            ))}
+          </ul>
+        </details>
+      )}
+      {s.specWarnings.length > 0 && (
+        <ul className="sf-spec-warnings" data-testid="filter-spec-warnings">
+          {s.specWarnings.slice(0, 6).map((w, i) => (
+            <li key={i}>Aviso: {w}</li>
+          ))}
+          {s.specWarnings.length > 6 && <li>E mais {s.specWarnings.length - 6}.</li>}
+        </ul>
       )}
       {s.specNote && (
         <p className="st-bad" data-testid="filter-spec-note">
@@ -382,6 +441,7 @@ function Detail({ e, onDelete }: { e: Evaluation; onDelete: (x: EvaluationEntry)
   const entry = entries.find((x) => x.id === e.id);
   const tall = e.video.altura > e.video.largura;
   const notes = sortedCriteria(e);
+  const why = verdictWhy(e);
   const blockName = (id: string) => e.criterios.find((c) => c.bloco === id)?.bloco_nome ?? spec.blocos.find((b) => b.id === id)?.nome ?? id;
   return (
     <div className="st-detail sf-detail" data-testid="filter-detail">
@@ -420,6 +480,16 @@ function Detail({ e, onDelete }: { e: Evaluation; onDelete: (x: EvaluationEntry)
             </span>
           )}
         </div>
+        {why.pesou && (
+          <p className="sf-why" data-testid="filter-why">
+            Pesou no veredito: {why.pesou}.
+          </p>
+        )}
+        {why.sugestoes && (
+          <p className="sf-why" data-testid="filter-suggestions">
+            Sugestões, sem mudar o veredito: {why.sugestoes}.
+          </p>
+        )}
         {e.resumo && <p>{e.resumo}</p>}
       </div>
 
@@ -488,6 +558,16 @@ function Detail({ e, onDelete }: { e: Evaluation; onDelete: (x: EvaluationEntry)
             <tr key={c.codigo} data-code={c.codigo} data-note={c.nota}>
               <td>
                 <span className={`sf-note ${c.nota}`}>{c.nota_nome}</span>
+                {c.pesa_no_veredito === true && (
+                  <span className="sf-tag warn sf-weight" title="Esta nota entra na conta do veredito.">
+                    pesa no veredito
+                  </span>
+                )}
+                {c.pesa_no_veredito === false && (
+                  <span className="sf-tag sf-weight" title="Vale como sugestão: não muda o veredito.">
+                    sugestão
+                  </span>
+                )}
               </td>
               <td>
                 <strong>{c.codigo}</strong> {c.criterio}
@@ -538,22 +618,28 @@ function Numbers({ e }: { e: Evaluation }) {
   const [link, setLink] = useState(saved?.link ?? e.origem.url ?? '');
   const [age, setAge] = useState(String(saved?.idade_dias ?? rule.idade_padrao_dias));
   const [obs, setObs] = useState(saved?.obs ?? '');
-  const [typed, setTyped] = useState<Record<string, string>>(() => Object.fromEntries(Object.entries(saved?.numeros ?? {}).map(([k, v]) => [k, numberText(v)])));
+  // O que foi digitado em cada campo: os números como texto (com vírgula), e os campos de texto do arquivo como estão.
+  const [typed, setTyped] = useState<Record<string, string>>(() => ({ ...Object.fromEntries(Object.entries(saved?.numeros ?? {}).map(([k, v]) => [k, numberText(v)])), ...(saved?.textos ?? {}) }));
   const [saving, setSaving] = useState(false);
   const ageN = numberOf(age);
   const median = shortFilter.median(e.id, ageN === null ? null : Math.round(ageN), link);
   const numbers: Record<string, number> = {};
+  const texts: Record<string, string> = {};
   for (const f of rule.campos) {
+    if (f.tipo === 'texto') {
+      if ((typed[f.id] ?? '').trim()) texts[f.id] = typed[f.id].trim();
+      continue;
+    }
     const n = median && f.id === median.campo ? median.valor : numberOf(typed[f.id] ?? '');
     if (n !== null) numbers[f.id] = n;
   }
-  const bad = rule.campos.filter((f) => (typed[f.id] ?? '').trim() && numberOf(typed[f.id]) === null && !(median && f.id === median.campo)).map((f) => f.nome);
+  const bad = rule.campos.filter((f) => !f.tipo && (typed[f.id] ?? '').trim() && numberOf(typed[f.id]) === null && !(median && f.id === median.campo)).map((f) => f.nome);
   const values = postIndicators(spec, numbers);
   const blockName = (id: string) => spec.blocos.find((b) => b.id === id)?.nome ?? id;
-  const any = Object.keys(numbers).some((k) => !(median && k === median.campo));
+  const any = Object.keys(numbers).some((k) => !(median && k === median.campo)) || Object.keys(texts).length > 0;
   const save = async () => {
     setSaving(true);
-    const ok = await shortFilter.saveResult(e.id, { link: link.trim(), idade_dias: ageN === null ? null : Math.round(ageN), numeros: numbers, mediana_de_posts: median && numbers[median.campo] !== undefined ? median.posts : null, obs: obs.trim() });
+    const ok = await shortFilter.saveResult(e.id, { link: link.trim(), idade_dias: ageN === null ? null : Math.round(ageN), numeros: numbers, textos: texts, mediana_de_posts: median && numbers[median.campo] !== undefined ? median.posts : null, obs: obs.trim() });
     setSaving(false);
     if (ok) showToast('Números do post guardados nesta avaliação.');
   };
@@ -574,6 +660,16 @@ function Numbers({ e }: { e: Evaluation }) {
       <div className="sf-fields">
         {rule.campos.map((f) => {
           const auto = median && f.id === median.campo;
+          if (f.tipo === 'texto')
+            return (
+              <label key={f.id} className="sf-field sf-field-text" title={f.ajuda}>
+                <span>
+                  {f.nome}
+                  {f.opcional && <small> opcional</small>}
+                </span>
+                <input className="input" value={typed[f.id] ?? ''} maxLength={300} placeholder={f.ajuda} aria-label={f.nome} onChange={(ev) => setTyped({ ...typed, [f.id]: ev.target.value })} data-testid={`filter-text-${f.id}`} />
+              </label>
+            );
           return (
             <label key={f.id} className="sf-field" title={f.ajuda}>
               <span>

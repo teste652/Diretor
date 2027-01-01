@@ -125,6 +125,8 @@ if (codex ? !argv.some((a) => a.startsWith('mcp_servers.')) : !valueOf('--mcp-co
     const denovo = /ATENÇÃO: uma primeira resposta/.test(ask);
     const nota = (c) => {
       const base = { codigo: c, nota: 'passou', segundo: inteiro.has(c) ? null : 1, motivo: `O critério ${c} aparece claro na tela.` };
+      // Um "fraco" no hook (pesa no veredito em toda versão do filtro) e um na progressão (a partir da 0.3.2, só sugestão).
+      if (c === 'H1') return { ...base, nota: 'fraco', segundo: 1, motivo: 'Pausando aos 3s, ainda não dá para dizer do que se trata.' };
       if (c === 'G1') return { ...base, nota: 'fraco', segundo: [4, 6], motivo: 'O trecho do meio repete o que já foi mostrado.' };
       if (c === 'S1') return { ...base, nota: 'sem_base', segundo: null, motivo: 'Não dá para julgar a batida só pelos quadros.' };
       if (recusa && c === 'H3') return denovo ? { ...base, nota: 'faltou', segundo: 1.2, motivo: 'Nada indica o que vem depois.' } : { ...base, nota: 'faltou', segundo: 99, motivo: 'Nada indica o que vem depois.' };
