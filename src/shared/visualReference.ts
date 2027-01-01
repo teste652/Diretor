@@ -116,7 +116,7 @@ export interface ReferenceVideoSheet extends VisualSheet {
 }
 
 const visualOperations = new Set([
-  'addBackground', 'addPiece', 'addDrawing', 'addMap', 'addToMap', 'click', 'arrange', 'erase', 'addEffect', 'addShine', 'addTemplate', 'cameraPass', 'animate', 'followTrack', 'glue3d', 'pin', 'group', 'ungroup', 'setGroupLook', 'simplifyKeyframes', 'offsetProperty', 'setKeyframes', 'swapMedia', 'followShape', 'paintCutout', 'retimeGroup', 'setCanvas', 'setClipColor', 'setFormat',
+  'addBackground', 'addPiece', 'addDrawing', 'addFigure', 'moveFigure', 'paintFigure', 'addMap', 'addToMap', 'click', 'arrange', 'erase', 'addEffect', 'addShine', 'addTemplate', 'cameraPass', 'animate', 'followTrack', 'glue3d', 'pin', 'group', 'ungroup', 'setGroupLook', 'simplifyKeyframes', 'offsetProperty', 'setKeyframes', 'swapMedia', 'followShape', 'paintCutout', 'retimeGroup', 'setCanvas', 'setClipColor', 'setFormat',
   'setColor', 'setMask', 'setMaskShape', 'addMaskPoint', 'removeMaskPoint', 'setEdgeEdit', 'removeEdgeEdit', 'densifyMask', 'followEdge', 'setMatte', 'setTransition', 'styleCaptions', 'captionToTitles', 'textEffect',
 ]);
 const visualClipChanges = new Set([

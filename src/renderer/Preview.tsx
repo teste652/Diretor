@@ -28,6 +28,7 @@ import { GlueOverlay } from './GluePanel';
 import { CutoutBrushOverlay } from './CutoutBrush';
 import { ScenePickOverlay } from './StickPanel';
 import { EdgeCheckOverlay } from './EdgeTools';
+import { chosenFigure, JointOverlay } from './JointOverlay';
 import { chosenLine, LineOverlay } from './LineOverlay';
 import { cutouts } from './cutouts';
 import { erases } from './erases';
@@ -1511,6 +1512,29 @@ export function Preview() {
               const frames = (v: VideoClip) => previewPool.current?.frame(v) ?? null;
               const images = imageGetter(p);
               return hitTestAll(canvasRef.current!.getContext('2d')!, p, pb.time, x, y, frames, images).find((c) => c.id !== line.id && canLink(p, c, pb.time, frames, images)) ?? null;
+            }}
+          />
+        )}
+        {!pb.playing && !before && !brushOn && !transformDrag.current && chosenFigure(shownProject()) && (
+          <JointOverlay
+            project={withLiveEdit(shownProject())}
+            root={chosenFigure(shownProject())!}
+            time={pb.time}
+            k={zk}
+            offX={zx}
+            offY={zy}
+            width={css.sw}
+            height={css.sh}
+            onTurn={(clipId, rotZ) => {
+              liveEdit = rotZ === null ? null : { clipId, values: { rotZ } };
+              draw();
+              setTransformTick((n) => n + 1);
+            }}
+            onDone={(clipId, rotZ) => {
+              liveEdit = null;
+              const c = findClip(session.view, clipId);
+              if (c) commitValues(c, { rotZ }, `Girar: ${c.name}`);
+              setTransformTick((n) => n + 1);
             }}
           />
         )}

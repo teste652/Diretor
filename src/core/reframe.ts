@@ -9,6 +9,7 @@
 // - A legenda acompanha a altura. Levar textos para a área livre do celular é com a tela (src/renderer/formatChange.ts),
 //   que mede o texto de verdade.
 
+import { figureInfo } from './figureInfo';
 import { type ClipPin, groupOf } from './attach';
 import { scaleGlass } from './glass';
 import { chatHalf } from './chat';
@@ -190,6 +191,16 @@ function reframeChat(c: ShapeClip, W: number, H: number, W2: number, H2: number)
   mapProp(c, 'y', (v) => placeAxis(v + y, own.h * sRest, H, H2, grow) - y);
 }
 
+/** Uma figura também muda inteira, pelo ponto em que se apoia: as juntas e os movimentos dela ficam como estão. */
+function reframeFigure(c: ShapeClip, W: number, H: number, W2: number, H2: number, u: number): void {
+  // O cenário continua cobrindo o quadro; quem está nele fica no mesmo lugar em proporção.
+  const grow = c.group!.figure!.id === 'campo' ? Math.max(W2 / W, H2 / H) : u;
+  const { x, y } = c.group!;
+  mapProp(c, 'scale', (v) => v * grow, round4);
+  mapProp(c, 'x', (v) => (v + x) * (W2 / W) - x);
+  mapProp(c, 'y', (v) => (v + y) * (H2 / H) - y);
+}
+
 /** Letra, contorno e espaço entre letras do tamanho novo. */
 function scaleStyle(c: TitleClip | CaptionClip, u: number): void {
   if (u === 1) return;
@@ -258,7 +269,7 @@ export function reframeProject(p: Project, width: number, height: number, fit: R
   const media = new Map(p.media.map((m) => [m.id, m]));
   const pins = pinnedHomes({ ...p, settings: { ...p.settings, width: W, height: H } });
   const inChat = (c: Clip): boolean => {
-    for (let g = groupOf(p, c), n = 0; g && n < 50; g = groupOf(p, g), n++) if (chatInfo(g)) return true;
+    for (let g = groupOf(p, c), n = 0; g && n < 50; g = groupOf(p, g), n++) if (chatInfo(g) || figureInfo(g)) return true;
     return false;
   };
   for (const c of p.clips) {
@@ -282,6 +293,7 @@ export function reframeProject(p: Project, width: number, height: number, fit: R
       const m = media.get(c.mediaId);
       if (m && m.width > 0 && m.height > 0) reframeMedia(c, m, W, H, width, height, u, fit);
     } else if (c.kind === 'shape' && chatInfo(c)) reframeChat(c, W, H, width, height);
+    else if (c.kind === 'shape' && figureInfo(c)) reframeFigure(c, W, H, width, height, u);
     else if (c.kind === 'shape') reframeShape(c, W, H, width, height, u);
     else if (c.kind === 'title') reframeTitle(c, W, H, width, height, u);
     else if (c.kind === 'caption') {

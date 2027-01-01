@@ -4,6 +4,12 @@ Este arquivo registra mudanças para quem usa o Diretor e para continuar o traba
 
 ## Ainda não publicado
 
+- **Personagens que se mexem, em recorte de papel** (Adicionar › **Personagens**): homem de túnica, três ovelhas, árvore, folhagem, nuvem, pedra, campo com céu e a textura de papel. Cada um já entra com movimento e é feito de partes com juntas.
+  - **Movimentos prontos**, nas Propriedades: Falar, Acenar, Respirar, Andar, Pastar, Abaixar a cabeça, Vento e Passear. Cada um tem começo, fim, força e ritmo, e **Outros gestos** sorteia de novo.
+  - **Seguir a voz:** com a gravação na linha do tempo, o personagem gesticula só onde há fala e para nas pausas.
+  - **Ajustar na prévia:** com o vídeo parado, arraste as bolinhas para girar o braço, a mão, a cabeça. Os movimentos são pontos de animação comuns: dá para mudar um gesto sem refazer o resto.
+  - **Cores:** troque a túnica, a pele, o cabelo ou a lã, e a luz e a sombra acompanham.
+  - Um **SVG** com partes marcadas (`data-junta` e `data-pivot`) entra como personagem e usa os mesmos movimentos. A IA também sabe montar: `addFigure`, `moveFigure` e `paintFigure`.
 - **Escolher o momento da capa arrastando:** na parte **Capa** (tela Exportar e tela Título e thumb, em pé), uma tira mostra o vídeo inteiro. Arraste até a imagem de que você gostou, acerte com **‹** e **›** (um quadro por vez) e clique em **Baixar capa**: sai do vídeo original, em 1080×1920, sem precisar exportar o vídeo antes.
   - A capa escolhida aparece grande ao lado, e é ela que sai. A legenda fica de fora; o botão **Legenda** põe de volta.
 - **Diretor no celular** (tela Projetos › **Celular**): de qualquer lugar, veja os projetos, assista ao vídeo como está e marque o que mudar. A IA edita no computador e o vídeo novo volta para o celular. No celular é um site leve, sem nada para instalar e sem edição.

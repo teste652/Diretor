@@ -16,6 +16,9 @@ import { ADD_CHAT_KEYS, type AddChatSpec, chatClips, chatMessageOf, planChat, SE
 import { chatErrors, type ChatInfo, isChat, readChatInfo } from './chatInfo';
 import { type MapInfo, readMapInfo } from './mapInfo';
 import { ADD_MAP_KEYS, ADD_TO_MAP_KEYS, type AddMapSpec, type AddToMapSpec, addToMapOps, mapErrors, mapOps } from './maps';
+import { ADD_FIGURE_KEYS, type AddFigureSpec, figureDef, figureErrors, figureOps, paintErrors, type PaintFigureSpec, paintOps } from './figures';
+import { type FigureInfo, type JointInfo, MOVE_LABEL, moveOfTag, readFigure, readJoint } from './figureInfo';
+import { moveErrors, MOVE_FIGURE_KEYS, type MoveFigureSpec, moveOps } from './figureMoves';
 import { ADD_PIECE_KEYS, type AddPieceSpec, CLICK_KEYS, type ClickSpec, clickErrors, clickOps, pieceDef, pieceErrors, pieceOps } from './kit';
 import { changeExtras, extrasErrors, LEVEL_MAX, type LayerRepeat, type LayerShadow, readExtras } from './layerExtras';
 import { type MorphSpec, morphErrors, normalizeMorph } from './morph';
@@ -651,7 +654,7 @@ export type NewClipSpec = {
   /** Segue esta camada 3D ou câmera. */
   parentId?: string;
   /** Só na forma: é um grupo (invisível), com o ponto do meio (px, a partir do meio do quadro). Use a operação group. */
-  group?: { x: number; y: number; together?: boolean; map?: MapInfo; chat?: ChatInfo };
+  group?: { x: number; y: number; together?: boolean; map?: MapInfo; chat?: ChatInfo; figure?: FigureInfo; joint?: JointInfo };
   /** Só na forma: é uma Onda em círculo (src/core/waveSpec.ts), a transição entre duas camadas ou grupos. */
   wave?: Partial<WaveSpec>;
   /** Volume (título, forma e imagem 3D). */
@@ -1051,6 +1054,14 @@ export type Op =
   | ({ op: 'addPiece' } & AddPieceSpec)
   | ({ op: 'addDrawing' } & AddDrawingSpec)
   /**
+   * Personagem ou cenário de recorte de papel (Adicionar › Personagens, src/core/figures.ts): um grupo com uma junta por parte do
+   * corpo. moveFigure escreve nele um movimento pronto (falar, pastar, vento...) em pontos de animação comuns; paintFigure troca
+   * a cor da roupa, da pele, da lã.
+   */
+  | ({ op: 'addFigure' } & AddFigureSpec)
+  | ({ op: 'moveFigure' } & MoveFigureSpec)
+  | ({ op: 'paintFigure' } & PaintFigureSpec)
+  /**
    * Mapa (Adicionar › Mapas, src/core/maps.ts): o contorno de um país, estado ou cidade, com divisas, vizinhos, destaques, cartões
    * com número, rotas, scanner e o zoom do globo. Vira um grupo de camadas comuns. addToMap põe mais coisas num que já existe.
    */
@@ -1265,6 +1276,9 @@ const OP_KEYS: Record<Op['op'], string[]> = {
   addBackground: ['background', 'at', 'duration', 'id', 'colors'],
   addPiece: ADD_PIECE_KEYS,
   addDrawing: ADD_DRAWING_KEYS,
+  addFigure: ADD_FIGURE_KEYS,
+  moveFigure: MOVE_FIGURE_KEYS,
+  paintFigure: ['clipId', 'colors'],
   addMap: ADD_MAP_KEYS,
   addToMap: ADD_TO_MAP_KEYS,
   addChat: ADD_CHAT_KEYS,
@@ -3332,6 +3346,19 @@ export function validateOp(p: Project, o: Op, index = 0): OpError[] {
       for (const e of drawingErrors(o as unknown as Record<string, unknown>)) push('invalid_param', e);
       if (o.id !== undefined && (!isStr(o.id) || findClip(p, o.id))) push('invalid_param', `id "${String(o.id)}" já existe ou não vale.`);
       break;
+    case 'addFigure':
+      for (const e of figureErrors(o as unknown as Record<string, unknown>)) push('invalid_param', e);
+      if (o.id !== undefined && (!isStr(o.id) || findClip(p, o.id))) push('invalid_param', `id "${String(o.id)}" já existe ou não vale.`);
+      break;
+    case 'moveFigure':
+    case 'paintFigure': {
+      const c = need(o.clipId);
+      if (!c) break;
+      const spec = o as unknown as Record<string, unknown>;
+      for (const e of o.op === 'moveFigure' ? moveErrors(p, spec) : paintErrors(p, spec)) push('invalid_param', e);
+      if (trackLocked(p, c)) push('locked', 'A faixa desta figura está travada.');
+      break;
+    }
     case 'addMap':
       for (const e of mapErrors(p, o as unknown as Record<string, unknown>, false)) push('invalid_param', e);
       if (o.id !== undefined && (!isStr(o.id) || findClip(p, o.id))) push('invalid_param', `id "${String(o.id)}" já existe ou não vale.`);
@@ -4043,6 +4070,9 @@ export function expandOp(p: Project, o: Op): Op[] {
   if (o.op === 'addBackground') return applyOps(p, backgroundOps(p, o)).applied;
   if (o.op === 'addPiece') return applyOps(p, pieceOps(p, o)).applied;
   if (o.op === 'addDrawing') return applyOps(p, drawingOps(p, o)).applied;
+  if (o.op === 'addFigure') return applyOps(p, figureOps(p, o)).applied;
+  if (o.op === 'moveFigure') return applyOps(p, moveOps(p, o)).applied;
+  if (o.op === 'paintFigure') return applyOps(p, paintOps(p, o)).applied;
   if (o.op === 'addMap') return applyOps(p, mapOps(p, o)).applied;
   if (o.op === 'addToMap') return applyOps(p, addToMapOps(p, o)).applied;
   if (o.op === 'addChat') return applyOps(p, chatClips(p, o, plainApply).map((clip): Op => ({ op: 'insertClip', clip }))).applied;
@@ -4855,7 +4885,7 @@ function applyPrimitive(p: Project, o: Op): void {
           duration: wave && s.duration === undefined ? WAVE_DURATION : dur(),
           ...(wave ? { wave } : {}),
           shape: roundShape(normalizeShape(look)),
-          ...(s.group ? { group: { x: s.group.x, y: s.group.y, ...(s.group.together ? { together: true as const } : {}), ...(readMapInfo(s.group.map) ? { map: readMapInfo(s.group.map)! } : {}), ...(readChatInfo(s.group.chat) ? { chat: readChatInfo(s.group.chat)! } : {}) } } : {}),
+          ...(s.group ? { group: { x: s.group.x, y: s.group.y, ...(s.group.together ? { together: true as const } : {}), ...(readMapInfo(s.group.map) ? { map: readMapInfo(s.group.map)! } : {}), ...(readChatInfo(s.group.chat) ? { chat: readChatInfo(s.group.chat)! } : {}), ...(readFigure(s.group.figure) ? { figure: readFigure(s.group.figure)! } : {}), ...(readJoint(s.group.joint) ? { joint: readJoint(s.group.joint)! } : {}) } } : {}),
           ...(s.anchor && !s.group && look.type !== 'path' ? { anchor: s.anchor } : {}),
           ...l3d,
           ...(s.solid ? { solid: roundSolid(normalizeSolid({ ...DEFAULT_SOLID, ...s.solid })!) } : {}),
@@ -5375,6 +5405,8 @@ function applyPrimitive(p: Project, o: Op): void {
         // O zoom constante sozinho e o Segurar não combinam com o botão.
         if (existing.ease === 'zoomEven' || existing.ease === 'hold') delete existing.even;
         if (o.group !== undefined) existing.group = o.group;
+        // Um gesto do movimento pronto mudado à mão passa a ser da pessoa: refazer o movimento não mexe mais nele.
+        else if (moveOfTag(existing.group)) delete existing.group;
         // Arrastar um ponto para cima de outro do mesmo grupo junta os dois.
         ap.keyframes = ap.keyframes.filter((k) => k === existing || !(Math.abs(k.t - o.t) < SAME_T && sameGroup(k.group, existing.group)));
       } else {
@@ -5808,7 +5840,7 @@ export function touchedClipIds(ops: Op[]): string[] {
     if (o.op === 'addSoundEffect' && isStr(o.id)) ids.add(o.id);
     if (o.op === 'cameraPass' && isStr(o.id)) ids.add(o.id);
     if ((o.op === 'arrange' || o.op === 'beatCut') && Array.isArray(o.clipIds)) for (const id of o.clipIds) ids.add(id);
-    if ((o.op === 'addPiece' || o.op === 'addDrawing' || o.op === 'addMap' || o.op === 'addChat' || o.op === 'click') && isStr(o.id)) ids.add(o.id);
+    if ((o.op === 'addPiece' || o.op === 'addDrawing' || o.op === 'addFigure' || o.op === 'addMap' || o.op === 'addChat' || o.op === 'click') && isStr(o.id)) ids.add(o.id);
     if (o.op === 'writeClip') ids.add(o.clip.id);
     if (o.op === 'addShine' && isStr(o.id) && o.clipId === undefined) ids.add(o.id);
   }
@@ -6000,6 +6032,12 @@ export function describeOp(o: Op): string {
       return pieceDef(o.piece)?.label ?? 'Forma pronta';
     case 'addDrawing':
       return o.name ? `Desenho: ${o.name}` : 'Desenho';
+    case 'addFigure':
+      return figureDef(o.figure)?.label ?? 'Personagem';
+    case 'moveFigure':
+      return o.move ? `Movimento: ${MOVE_LABEL[o.move] ?? o.move}` : 'Tirar o movimento';
+    case 'paintFigure':
+      return 'Cor do personagem';
     case 'addMap':
       return `Mapa: ${o.place}`;
     case 'addToMap':

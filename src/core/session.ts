@@ -273,7 +273,7 @@ const usesTimelineTime = (ops: Op[]) =>
       o?.op === 'freezeFrame' ||
       (o?.op === 'addTemplate' && o.at !== undefined) ||
       (o?.op === 'addBackground' && o.at !== undefined) ||
-      ((o?.op === 'addPiece' || o?.op === 'addDrawing' || o?.op === 'addMap' || o?.op === 'addToMap' || o?.op === 'addChat') && o.at !== undefined) ||
+      ((o?.op === 'addPiece' || o?.op === 'addDrawing' || o?.op === 'addFigure' || o?.op === 'addMap' || o?.op === 'addToMap' || o?.op === 'addChat') && o.at !== undefined) ||
       o?.op === 'click' ||
       (o?.op === 'addEffect' && o.at !== undefined) ||
       (o?.op === 'addSoundEffect' && o.at !== undefined) ||

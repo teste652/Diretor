@@ -155,7 +155,7 @@ const ev = (fn, arg) => page.evaluate(fn, arg);
 await ev(() => window.__diretor.timelineView.setMap(false));
 const shot = (name) => page.screenshot({ path: join(out, `${name}.png`) });
 const settled = () => page.evaluate(() => window.__diretor.previewSettled());
-/** Abre o painel do Adicionar (se estiver fechado) numa área: titulos, formas, desenhos, pecas, vidro, fundos ou mapas. */
+/** Abre o painel do Adicionar (se estiver fechado) numa área: titulos, formas, desenhos, personagens, pecas, vidro, fundos ou mapas. */
 const openAdd = async (area, pg = page) => {
   if (!(await pg.getByTestId('add-panel').count())) await pg.getByTestId('add-menu').click();
   await pg.getByTestId(`add-area-${area}`).click();
@@ -17625,6 +17625,72 @@ await app.close();
   await pageG.evaluate(() => window.__diretor.flushProjects());
   await appG.close();
   writeFileSync(join(out, 'resultado.json'), JSON.stringify(results, null, 2));
+}
+
+// ---------- Personagens: entrar já falando, girar uma junta na prévia, a cor, a voz e a exportação ----------
+{
+  const appP = await _electron.launch({
+    executablePath: installed ?? electronPath,
+    args: [...(installed ? [] : ['dist/main/main.cjs']), ...(process.platform === 'linux' ? ['--no-sandbox'] : []), '--disable-gpu', '--enable-unsafe-swiftshader'],
+    env: { ...appEnv, DIRETOR_BRIDGE_FILE: join(out, 'figura-ponte.json'), DIRETOR_USER_DATA: join(out, 'figura-perfil'), DIRETOR_PROJECTS_DIR: join(out, 'figura-projetos') },
+  });
+  const pageP = await appP.firstWindow();
+  await appP.evaluate(({ BrowserWindow }) => BrowserWindow.getAllWindows()[0].setContentSize(1536, 820));
+  await pageP.waitForFunction(() => !!window.__diretor);
+  await pageP.evaluate(() => window.__diretor.createNew({ id: '16x9', label: 'x', hint: '', width: 1280, height: 720 }, 30));
+  await pageP.waitForFunction(() => window.__diretor.projects.isOpen() && !window.__diretor.projects.isHome());
+  const T = (id) => pageP.getByTestId(id);
+  // Uma "voz": dois trechos de som com harmônicos, das 0,8 às 2,4 s e das 5 às 6,8 s.
+  const voz = join(out, 'figura-voz.mp4');
+  const fala = "(between(t,0.8,2.4)+between(t,5,6.8))*(0.5+0.5*sin(2*PI*4*t))*(sin(2*PI*140*t)+0.6*sin(2*PI*280*t)+0.5*sin(2*PI*700*t)+0.3*sin(2*PI*1400*t))*0.22";
+  execFileSync(FFMPEG, ['-y', '-loglevel', 'error', '-f', 'lavfi', '-i', 'color=c=black:size=320x180:rate=30:duration=8', '-f', 'lavfi', '-i', `aevalsrc='${fala}':s=48000:d=8`, '-c:v', 'libx264', '-pix_fmt', 'yuv420p', '-c:a', 'aac', '-shortest', voz]);
+  await pageP.evaluate((f) => window.__diretor.importPaths([f], { timeline: 'always' }), voz);
+  await pageP.waitForFunction(() => window.__diretor.session.project.clips.length > 0);
+
+  await openAdd('personagens', pageP);
+  await T('figure-campo').click();
+  await openAdd('personagens', pageP);
+  await pageP.screenshot({ path: join(out, 'personagens-1-adicionar.png') });
+  await T('figure-homem').click();
+  await T('run-falar').waitFor();
+  const root = await pageP.evaluate(() => window.__diretor.session.selection.clipIds[0]);
+  const part = (p) => pageP.evaluate((id) => window.__diretor.session.project.clips.find((c) => c.id === id), `${root}_${p}`);
+  const head = await part('cabeca');
+  const dentro = await pageP.evaluate((r) => window.__diretor.session.project.clips.filter((c) => c.id.startsWith(`${r}_`)).length, root);
+  check('personagem: entra pelo Adicionar já falando, com as juntas dentro de um grupo fechado', head.props.rotZ.keyframes.length > 8 && dentro > 60 && (await pageP.locator('.clip').count()) < 12, JSON.stringify({ pontos: head.props.rotZ.keyframes.length, dentro, barras: await pageP.locator('.clip').count() }));
+
+  // Arrastar a ponta do braço: vira um ponto de animação na agulha, e só o braço muda.
+  await pageP.evaluate(() => window.__diretor.playback.set({ time: 3.5, playing: false }));
+  await T('joint-bracoD').waitFor();
+  const arm = await part('bracoD');
+  const at = await T('joint-bracoD').boundingBox();
+  await pageP.mouse.move(at.x + at.width / 2, at.y + at.height / 2);
+  await pageP.mouse.down();
+  await pageP.mouse.move(at.x, at.y - 25, { steps: 4 });
+  await pageP.mouse.move(at.x - 12, at.y - 45, { steps: 4 });
+  await pageP.mouse.up();
+  const arm2 = await part('bracoD');
+  const mine = arm2.props.rotZ.keyframes.find((k) => Math.abs(k.t - 3.5) < 0.02 && !k.group);
+  check('personagem: arrastar a bolinha do braço na prévia põe a pose na agulha, sem mexer nos outros gestos', !!mine && mine.v < -20 && JSON.stringify((await part('cabeca')).props) === JSON.stringify(head.props), JSON.stringify({ antes: arm.props.rotZ.keyframes.length, mine }));
+
+  // Seguir a voz: calado, a cabeça para; a pose feita à mão continua lá.
+  await T('follow-voice').click();
+  await pageP.waitForFunction((r) => !!window.__diretor.session.project.clips.find((c) => c.id === r).group.figure.moves.falar.speech, root, { timeout: 30_000 });
+  const spoken = await pageP.evaluate((r) => window.__diretor.session.project.clips.find((c) => c.id === r).group.figure.moves.falar.speech, root);
+  const quiet = (await part('cabeca')).props.rotZ.keyframes.filter((k) => k.t > 3.3 && k.t < 4.7 && Math.abs(k.v) > 0.01).length;
+  const kept = (await part('bracoD')).props.rotZ.keyframes.find((k) => k.id === mine?.id);
+  check('personagem: Seguir a voz para os gestos no silêncio e guarda a pose feita à mão', spoken.length >= 1 && quiet === 0 && kept?.v === mine?.v, JSON.stringify({ spoken, quiet, kept }));
+
+  // Tirar e a exportação do que está na tela.
+  await T('move-acenar').click();
+  await T('run-acenar').waitFor();
+  await T('run-off-falar').click();
+  await T('run-falar').waitFor({ state: 'detached' });
+  await pageP.screenshot({ path: join(out, 'personagens-2-propriedades.png') });
+  const mp4 = join(out, 'personagem.mp4');
+  const exp = await pageP.evaluate((p) => window.__diretor.exportProject(window.__diretor.session.project, { outPath: p }), mp4);
+  check('personagem: tirar um movimento deixa o outro, e a cena exporta', exp.ok && existsSync(mp4) && (await part('cabeca')).props.rotZ.keyframes.every((k) => k.group !== 'falar'), JSON.stringify(exp));
+  await appP.close();
 }
 
 // ---------- Exportar com a janela minimizada, cancelar no preparo e o quadro do corte ----------

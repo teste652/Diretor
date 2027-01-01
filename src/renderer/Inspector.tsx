@@ -92,6 +92,8 @@ import { cameraOf, EFFECT_PRESETS, effectName, effectPreset, effectTypeLabel, is
 import { effectGallery } from './EffectGallery';
 import { ClickSection, ExtrasSection, LookRow, ShapeSection } from './LookPanel';
 import { EraseSection } from './ErasePanel';
+import { FigureSection } from './FigurePanel';
+import { figureInfo, figureOf, MOVE_LABEL, moveOfTag } from '../core/figureInfo';
 import { EchoField } from './EchoPanel';
 import { ToneField } from './TonePanel';
 import { BeatsField, WordStartsField } from './BeatsPanel';
@@ -187,13 +189,14 @@ function InspectorBody() {
             <MapSave clear={mapIsClear(s.view, c.id)} get={() => ({ project: onlyMap(s.view, c.id), id: c.id, name: c.name })} />
           </div>
         )}
+        {figureOf(s.view, c) && <FigureSection key={`figure-${figureOf(s.view, c)!.id}`} root={figureOf(s.view, c)!} clip={c} time={t} />}
         {isChat(c) && <ConversationSection key={`chat-${c.id}`} clip={c} />}
         {isChat(c) ? (
           <details className="chat-layers">
             <summary>As {groupMembers(s.view, c.id).length} camadas da conversa</summary>
             <GroupMembers clip={c} />
           </details>
-        ) : (
+        ) : figureInfo(c) ? null : (
           <GroupMembers clip={c} />
         )}
         <PlacementSection clip={c} props={animProps} time={t} local={local} />
@@ -1616,7 +1619,8 @@ function ShapeExtras({ clip: c, time: t, set }: { clip: Extract<Clip, { kind: 's
           onChange={(e) => {
             const type = e.target.value as PatternType | '';
             if (!type) set({ shape: { pattern: null } }, 'Tirar quadriculado');
-            else if (pt) set({ shape: { pattern: { type } } }, `Quadriculado: ${PATTERN_LABEL[type]}`);
+            else if (type === 'paper') set({ shape: { pattern: { type, color: '#3b2410', size: Math.max(2, Math.round(2 * u)), width: 18 } } }, 'Textura de papel');
+            else if (pt && pt.type !== 'paper') set({ shape: { pattern: { type } } }, `Quadriculado: ${PATTERN_LABEL[type]}`);
             else set({ shape: { pattern: { type, color: '#ffffff40', size: Math.round(80 * u), width: bornWidth(session.view, type, Math.max(1, Math.round(2 * u * 10) / 10), Math.round(80 * u)) } } }, `Quadriculado: ${PATTERN_LABEL[type]}`);
           }}
           data-testid="shape-pattern"
@@ -1636,21 +1640,21 @@ function ShapeExtras({ clip: c, time: t, set }: { clip: Extract<Clip, { kind: 's
             <ColorField value={toHex(pt.color)} onCommit={(color) => set({ shape: { pattern: { color: keepAlpha(pt.color, color) } } }, 'Cor do quadriculado')} />
           </div>
           <div className="field">
-            <label title="O tamanho de cada quadrado (px)">Tamanho</label>
+            <label title={pt.type === 'paper' ? 'O tamanho do grão do papel (px)' : 'O tamanho de cada quadrado (px)'}>{pt.type === 'paper' ? 'Grão' : 'Tamanho'}</label>
             <div className="row">
               <NumberField value={pt.size} min={PATTERN_SIZE_MIN} max={PATTERN_SIZE_MAX} step={1} digits={0} onCommit={(size) => set({ shape: { pattern: { size } } }, 'Tamanho do quadriculado')} />
-              <button
+              {pt.type !== 'paper' && <button
                 className={`btn small ${moving ? 'on' : ''}`}
                 title="O quadriculado andando sem parar"
                 onClick={() => set({ shape: { pattern: moving ? { moveX: 0, moveY: 0 } : { moveY: -Math.round(40 * u) } } }, moving ? 'Quadriculado parado' : 'Quadriculado andando')}
                 data-testid="shape-pattern-move"
               >
                 Andando
-              </button>
+              </button>}
             </div>
           </div>
           <div className="field">
-            <label title={pt.type === 'dots' ? 'O tamanho de cada ponto (px)' : 'A espessura da linha (px)'}>{pt.type === 'dots' ? 'Ponto' : 'Espessura'}</label>
+            <label title={pt.type === 'paper' ? 'Quanto a textura aparece (%)' : pt.type === 'dots' ? 'O tamanho de cada ponto (px)' : 'A espessura da linha (px)'}>{pt.type === 'paper' ? 'Força (%)' : pt.type === 'dots' ? 'Ponto' : 'Espessura'}</label>
             <NumberField value={pt.width} min={0.5} max={400} step={0.5} digits={1} onCommit={(width) => set({ shape: { pattern: { width } } }, 'Espessura do quadriculado')} testId="shape-pattern-width" />
           </div>
           <ThinLineWarn clip={c} project={session.view} />
@@ -1722,7 +1726,7 @@ function Groups({ clip: c }: { clip: Clip }) {
       </div>
       {groups.map((g) => (
         <div className="group-chip" key={g.group}>
-          <span className="name">{GROUP_LABEL[g.group] ?? g.group}</span>
+          <span className="name">{GROUP_LABEL[g.group] ?? (moveOfTag(g.group) ? g.group.replace(/^[a-z]+/, MOVE_LABEL[moveOfTag(g.group)!]) : g.group)}</span>
           <NumberField
             value={g.start}
             min={0}

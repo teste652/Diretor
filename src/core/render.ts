@@ -3757,6 +3757,8 @@ export function hitTestAll(
   const { width: W, height: H } = p.settings;
   let cam: ReturnType<typeof cameraAt> | undefined;
   for (const c of clips) {
+    // A textura de papel cobre o quadro, mas não é dela que a pessoa quer mexer ao clicar (ela se escolhe pela barra).
+    if (c.kind === 'shape' && c.shape.pattern?.type === 'paper' && /^#[0-9a-f]{6}00$/i.test(c.shape.color)) continue;
     if (in3D(c)) {
       const sz = planeSize(ctx, p, c, t, frames, images);
       if (!sz) continue;
