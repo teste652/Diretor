@@ -148,6 +148,21 @@ describe('arquivo de critérios', () => {
       'roteiro_de_criacao.por_bloco: o bloco "trilha" não está em "blocos".',
     ]);
   });
+  it('um texto que passa do tamanho do campo é cortado com aviso, dizendo qual', () => {
+    const long = clone(v031) as Record<string, any>;
+    long.criterios.find((c: any) => c.codigo === 'P1').como_checar = 'a'.repeat(401);
+    long.regras_de_julgamento[2] = 'b'.repeat(601);
+    long.notas.find((n: any) => n.id === 'faltou').descricao = `${'c '.repeat(160)}fim`;
+    long.fatos.find((f: any) => f.id === 'quadros_inicio').tempos_s = [0, 0.5, 1, 1.5, 2, 2.5, 3, 3.5, 4, 5, 6, 7, 8];
+    const r = parsed(long);
+    expect(r.warnings).toEqual([
+      'O texto de notas, faltou, "descricao" passa do tamanho que o Diretor lê (300 caracteres) e foi cortado: a IA recebe só o começo.',
+      'O texto de criterios, P1, "como_checar" passa do tamanho que o Diretor lê (400 caracteres) e foi cortado: a IA recebe só o começo.',
+      'O texto de "regras_de_julgamento", item 3, passa do tamanho que o Diretor lê (600 caracteres) e foi cortado: a IA recebe só o começo.',
+      'fatos, quadros_inicio: "tempos_s" tem 13 tempos, e o Diretor usa só os 12 primeiros.',
+    ]);
+    expect(r.spec.criterios.find((c) => c.codigo === 'P1')?.como_checar).toHaveLength(400);
+  });
   it('a versão 0.2 tem os 28 critérios e só fatos conhecidos', () => {
     expect(spec.versao).toBe('0.2');
     expect(spec.criterios).toHaveLength(28);

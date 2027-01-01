@@ -12,6 +12,7 @@
 .sf-spec { display: flex; flex-wrap: wrap; align-items: baseline; gap: 4px 12px; margin-top: 22px; padding-top: 12px; border-top: 1px solid var(--line); color: var(--muted); font-size: 12.5px; }
 .sf-spec strong { color: var(--text); }
 .sf-spec .st-bad { width: 100%; margin: 0; }
+.sf-spec-warnings { width: 100%; margin: 0; padding-left: 18px; color: var(--warn); line-height: 1.5; }
 .sf-changes { width: 100%; }
 .sf-changes summary { cursor: pointer; color: var(--muted); }
 .sf-changes ul { margin: 6px 0 0; padding-left: 18px; line-height: 1.5; color: var(--text); }

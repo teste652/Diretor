@@ -80,6 +80,8 @@ interface FilterState {
   specFrom: 'diretor' | 'arquivo';
   /** O arquivo trocado não está valendo (está errado ou é mais antigo): por quê. */
   specNote: string | null;
+  /** Os avisos do arquivo trocado que está valendo (um texto cortado, um fato que este Diretor não mede). */
+  specWarnings: string[];
   /** A voz do Diretor (para ouvir a fala): null enquanto não se sabe. */
   voice: { ready: boolean; downloading: boolean } | null;
   form: FilterForm;
@@ -99,7 +101,7 @@ function savedForm(): FilterForm {
   }
 }
 
-let state: FilterState = { open: false, view: 'nova', entries: [], loaded: false, current: null, spec: builtInSpec(), specFrom: 'diretor', specNote: null, voice: null, form: savedForm(), preset: null, busy: null, error: null };
+let state: FilterState = { open: false, view: 'nova', entries: [], loaded: false, current: null, spec: builtInSpec(), specFrom: 'diretor', specNote: null, specWarnings: [], voice: null, form: savedForm(), preset: null, busy: null, error: null };
 const listeners = new Set<() => void>();
 const set = (patch: Partial<FilterState>) => {
   state = { ...state, ...patch };
@@ -510,11 +512,11 @@ export const shortFilter = {
   async loadSpec(): Promise<void> {
     const base = builtInSpec();
     const user = await window.diretor?.filterSpec().catch(() => null);
-    if (!user) return set({ spec: base, specFrom: 'diretor', specNote: null });
+    if (!user) return set({ spec: base, specFrom: 'diretor', specNote: null, specWarnings: [] });
     const r = parseFilterSpec(user.raw);
-    if ('errors' in r) return set({ spec: base, specFrom: 'diretor', specNote: `O arquivo de critérios que você trocou não está valendo: ${r.errors.slice(0, 3).join(' ')}` });
-    if (versionCompare(r.spec.versao, base.versao) < 0) return set({ spec: base, specFrom: 'diretor', specNote: `O arquivo de critérios que você trocou (versão ${r.spec.versao}) é mais antigo que o do Diretor (versão ${base.versao}): vale o do Diretor.` });
-    set({ spec: r.spec, specFrom: 'arquivo', specNote: null });
+    if ('errors' in r) return set({ spec: base, specFrom: 'diretor', specWarnings: [], specNote: `O arquivo de critérios que você trocou não está valendo: ${r.errors.slice(0, 3).join(' ')}` });
+    if (versionCompare(r.spec.versao, base.versao) < 0) return set({ spec: base, specFrom: 'diretor', specWarnings: [], specNote: `O arquivo de critérios que você trocou (versão ${r.spec.versao}) é mais antigo que o do Diretor (versão ${base.versao}): vale o do Diretor.` });
+    set({ spec: r.spec, specFrom: 'arquivo', specNote: null, specWarnings: r.warnings });
   },
   async loadVoice(): Promise<void> {
     const cfg = await window.diretor?.voiceConfig().catch(() => null);

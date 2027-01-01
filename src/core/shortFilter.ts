@@ -160,7 +160,7 @@ const ID = /^[a-z0-9_]{1,40}$/i;
 
 /**
  * Confere o arquivo de critérios. Devolve o filtro pronto ou o que está errado, em frases que dá para consertar à mão.
- * `warnings`: o que não impede de usar (um fato que este Diretor ainda não mede).
+ * `warnings`: o que não impede de usar (um fato que este Diretor ainda não mede, um texto que passou do tamanho e foi cortado).
  */
 export function parseFilterSpec(raw: unknown): { spec: FilterSpec; warnings: string[] } | { errors: string[] } {
   const errors: string[] = [];
@@ -291,6 +291,27 @@ export function parseFilterSpec(raw: unknown): { spec: FilterSpec; warnings: str
   if (roteiro && !roteiro.passos.length) errors.push('"roteiro_de_criacao" precisa de "passos" (uma frase por passo).');
 
   if (errors.length) return { errors: [...new Set(errors)].slice(0, 12) };
+
+  // Cada campo tem um tamanho máximo, e o que passa dele é cortado. Avisa, para ninguém avaliar com uma regra pela metade.
+  const whole = (t: unknown) => (typeof t === 'string' ? t.trim().replace(/\s+/g, ' ') : '');
+  const clipped = (where: string, rawText: unknown, max: number) => {
+    if (whole(rawText).length > max) warnings.push(`O texto de ${where} passa do tamanho que o Diretor lê (${max} caracteres) e foi cortado: a IA recebe só o começo.`);
+  };
+  const clippedList = (where: string, rawList: unknown, max: number) => list(rawList).forEach((x, i) => typeof x === 'string' && x.trim().length > max && warnings.push(`O texto de ${where}, item ${i + 1}, passa do tamanho que o Diretor lê (${max} caracteres) e foi cortado: a IA recebe só o começo.`));
+  list(r.notas).forEach((n, i) => clipped(`notas, ${notas[i].id}, "descricao"`, obj(n).descricao, 300));
+  list(r.tipos).forEach((t, i) => clipped(`tipos, ${tipos[i].id}, "descricao"`, obj(t).descricao, 300));
+  list(r.blocos).forEach((b, i) => ['funcao', 'precisa_ter'].forEach((k) => clipped(`blocos, ${blocos[i].id}, "${k}"`, obj(b)[k], 300)));
+  list(r.formatos).forEach((f, i) => ['como_abre', 'o_que_segura', 'como_termina', 'primeira_prova', 'sinais'].forEach((k) => clipped(`formatos, ${formatos[i].id}, "${k}"`, obj(f)[k], k === 'sinais' ? 400 : 300)));
+  list(r.criterios).forEach((c, i) => ['criterio', 'como_checar', 'referencia'].forEach((k) => clipped(`criterios, ${criterios[i].codigo}, "${k}"`, obj(c)[k], k === 'criterio' ? 200 : 400)));
+  clippedList('"regras_de_julgamento"', r.regras_de_julgamento, 600);
+  clippedList('"observacoes_dos_blocos"', r.observacoes_dos_blocos, 600);
+  clippedList('"observacoes_dos_formatos"', r.observacoes_dos_formatos, 600);
+  clippedList('"correcoes.regras"', cor.regras, 600);
+  clippedList('"pedido"', r.pedido, 4000);
+  for (const f of list(r.fatos)) {
+    const times = new Set(list(obj(f).tempos_s).map(num).filter((n): n is number => n !== null && n >= 0 && n <= 600));
+    if (times.size > 12) warnings.push(`fatos, ${str(obj(f).id, 40)}: "tempos_s" tem ${times.size} tempos, e o Diretor usa só os 12 primeiros.`);
+  }
   const e = obj(r.entrada);
   return {
     warnings,

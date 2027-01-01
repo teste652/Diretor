@@ -310,6 +310,14 @@ function SpecLine() {
           </ul>
         </details>
       )}
+      {s.specWarnings.length > 0 && (
+        <ul className="sf-spec-warnings" data-testid="filter-spec-warnings">
+          {s.specWarnings.slice(0, 6).map((w, i) => (
+            <li key={i}>Aviso: {w}</li>
+          ))}
+          {s.specWarnings.length > 6 && <li>E mais {s.specWarnings.length - 6}.</li>}
+        </ul>
+      )}
       {s.specNote && (
         <p className="st-bad" data-testid="filter-spec-note">
           {s.specNote}

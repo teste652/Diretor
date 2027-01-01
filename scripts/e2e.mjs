@@ -16657,10 +16657,13 @@ await app.close();
   novo.versao = proxima;
   novo.blocos.push({ id: 'som', nome: 'Som', estado: 'inicial', decisivo: false, tem_tempo: false, funcao: 'Ajudar o ritmo', precisa_ter: 'Cortes junto da batida' });
   novo.criterios.push({ codigo: 'S1', bloco: 'som', tipo: 'reforco', criterio: 'O corte cai na batida', como_checar: 'Os cortes ficam junto dos sons fortes', como_obter: ['medir'], segundo_obrigatorio: true, fatos: { obrigatorios: ['batida'], apoio: [] } });
+  // Uma regra comprida demais: o leitor corta e avisa na janela, em vez de cortar calado.
+  novo.regras_de_julgamento.push('Regra comprida de teste. '.repeat(30));
   writeFileSync(criterios, '\uFEFF' + JSON.stringify(novo));
   await T('filter-spec-pick').click();
   await pageF.waitForFunction((v) => document.querySelector('[data-testid=filter-version]')?.textContent === v, proxima, { timeout: 5000 });
   const trocou = await T('filter-spec').textContent();
+  const avisoCorte = await T('filter-spec-warnings').textContent();
   await foto('6-criterios-trocados');
   await T('filter-source-midia').click();
   await T('filter-go').click();
@@ -16673,8 +16676,8 @@ await app.close();
   const versoes = (await sf()).entries.map((e) => e.versao_filtro);
   check(
     'Filtro: trocar o arquivo de critérios basta (o errado é recusado dizendo o motivo; o novo traz bloco e critério novos), e cada avaliação guarda a versão com que foi feita',
-    /não foi trocado/.test(erroArquivo ?? '') && continua && /arquivo que você trocou/.test(trocou ?? '') && new RegExp(`${nCriterios + 1} critérios`).test(trocou ?? '') && JSON.stringify(mudancas) === JSON.stringify(embutido.mudancas ?? []) && naNova.versao_filtro === proxima && nota(naNova, 'S1').bloco_nome === 'Som' && nota(naNova, 'S1').nota === 'nao_observado' && nota(naNova, 'S1').nota_da_ia === 'sem_base' && naNova.limites.some((l) => /S1: Não dá para julgar a batida/.test(l)) && versoes.join() === [proxima, embutido.versao, embutido.versao, embutido.versao].join() && existsSync(join(perfil, 'filtro', 'criterios.json')) === false,
-    JSON.stringify({ erroArquivo, continua, trocou, s1: nota(naNova, 'S1'), versoes }),
+    /não foi trocado/.test(erroArquivo ?? '') && continua && /arquivo que você trocou/.test(trocou ?? '') && new RegExp(`${nCriterios + 1} critérios`).test(trocou ?? '') && JSON.stringify(mudancas) === JSON.stringify(embutido.mudancas ?? []) && new RegExp(`"regras_de_julgamento", item ${novo.regras_de_julgamento.length}, passa do tamanho que o Diretor lê \\(600 caracteres\\) e foi cortado`).test(avisoCorte ?? '') && naNova.versao_filtro === proxima && nota(naNova, 'S1').bloco_nome === 'Som' && nota(naNova, 'S1').nota === 'nao_observado' && nota(naNova, 'S1').nota_da_ia === 'sem_base' && naNova.limites.some((l) => /S1: Não dá para julgar a batida/.test(l)) && versoes.join() === [proxima, embutido.versao, embutido.versao, embutido.versao].join() && existsSync(join(perfil, 'filtro', 'criterios.json')) === false,
+    JSON.stringify({ erroArquivo, continua, trocou, avisoCorte, s1: nota(naNova, 'S1'), versoes }),
   );
   await pageF.keyboard.press('Escape');
   await T('filter-dialog').waitFor({ state: 'detached', timeout: 5000 });
