@@ -293,6 +293,22 @@ if (installed) delete appEnv.DIRETOR_FFMPEG; // o app instalado tem de usar o ff
   const avisou = await cel.getByTestId('phone-work').filter({ hasText: 'O uso do Claude acabou' }).waitFor({ timeout: 60_000 }).then(() => true, () => false);
   const limpo = await estado();
   const metade = JSON.parse(readFileSync(iaCel, 'utf8').trim().split('\n').pop()).celular?.steps?.[0]?.status;
+  // O que a pessoa faz no computador enquanto o pedido espera continua lá na tentativa seguinte (que também para no limite).
+  const tentativa = () => pc.evaluate(() => window.__diretor.phoneStudio.get().info.tasks[0].job.retryAt ?? 0);
+  const primeira = await tentativa();
+  await pc.evaluate(async () => {
+    window.__diretor.session.dispatch([{ op: 'addClip', clip: { kind: 'title', id: 'meu', text: 'MEU', start: 2, duration: 1 } }]);
+    await window.__diretor.flushProjects();
+    window.__diretor.phoneStudio.now(window.__diretor.phoneStudio.get().info.tasks[0].job.id);
+  });
+  await pc.waitForFunction((t) => (window.__diretor.phoneStudio.get().info.tasks[0].job.retryAt ?? 0) > t && !window.__diretor.phoneStudio.get().current, primeira, { timeout: 60_000 });
+  const meu = await estado();
+  check('celular: o que foi mexido no computador enquanto o pedido esperava não se perde', JSON.stringify(meu.titulos) === '[["MEU",2]]' && meu.etiquetas === 0, JSON.stringify(meu));
+  await pc.evaluate(async () => {
+    window.__diretor.session.dispatch([{ op: 'removeClip', clipId: 'meu' }]);
+    await window.__diretor.flushProjects();
+    await window.diretor.phoneCurrent(window.__diretor.phoneStudio.get().info.tasks[0].job.project, 1);
+  });
   await cel.close();
   await appC.close();
   [appC, pc] = await abrir();
@@ -315,6 +331,8 @@ if (installed) delete appEnv.DIRETOR_FFMPEG; // o app instalado tem de usar o ff
   // O computador desliga no meio da edição: ao voltar, o pedido começa de novo sozinho, sem ninguém pedir.
   // No Windows, appC.process() é o cmd que abriu o app: derruba o processo principal pelo número dele e espera acabar,
   // senão o Diretor novo acha que já há um aberto e sai.
+  // Com as etiquetas do pedido já gravadas no arquivo.
+  await pc.evaluate(() => window.__diretor.flushProjects());
   const principal = await appC.evaluate(() => process.pid);
   const morto = new Promise((r) => appC.process().once('exit', r));
   console.log(t0(), 'pid', appC.process().pid); quem('antes de matar');

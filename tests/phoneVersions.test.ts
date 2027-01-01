@@ -20,6 +20,9 @@ describe('versões guardadas para o celular', () => {
     expect(v.keep('a', p(1), 'um')).toEqual({ n: 1, isNew: true });
     expect(v.keep('a', { ...p(1), revision: 99, name: 'B', tags: [{}] }, 'dois')).toEqual({ n: 1, isNew: false });
     expect(v.read('a', 1)).toMatchObject({ name: 'B' });
+    // Um pedido cortado no meio não suja a cópia de antes com as etiquetas dele.
+    expect(v.keep('a', { ...p(1), name: 'C' }, 'dois', false)).toEqual({ n: 1, isNew: false });
+    expect(v.read('a', 1)).toMatchObject({ name: 'B' });
     expect(v.keep('a', p(2), 'dois')).toEqual({ n: 2, isNew: true });
   });
   it('volta para uma versão sem repetir os números', () => {

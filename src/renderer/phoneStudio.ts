@@ -134,9 +134,9 @@ async function run(t: PhoneTask): Promise<void> {
     await ok(api().phoneCurrent(project, n));
   };
   /** Guarda o projeto como está agora. */
-  const keep = async (label: string): Promise<number> => {
+  const keep = async (label: string, refresh = true): Promise<number> => {
     if (isHere() && !(await flush())) throw new Error('Não consegui salvar o projeto no notebook.');
-    return (await ok(api().phoneKeep(project, isHere() ? session.project : await ok(api().phoneVersion(project, 0)), label))).n;
+    return (await ok(api().phoneKeep(project, isHere() ? session.project : await ok(api().phoneVersion(project, 0)), label, refresh))).n;
   };
 
   let base = t.job.from;
@@ -155,15 +155,17 @@ async function run(t: PhoneTask): Promise<void> {
         playback.set({ playing: false });
         here();
       }
-      const now = await keep('Como estava no notebook');
-      // Ficou pela metade (o notebook desligou no meio): começa de novo, de antes do pedido. O de agora fica guardado.
-      if (base && kind === 'edit') await load(base);
-      else base = now;
-      await step({ from: base });
+      // Ficou pela metade (o notebook desligou no meio): começa de novo, de antes do pedido. O de agora fica guardado,
+      // sem tocar na cópia de antes: o projeto ainda pode ter as etiquetas do pedido.
+      const half = kind === 'edit' ? base : undefined;
+      const now = await keep('Como estava no notebook', !half);
+      if (half) await load(half);
+      const start = (base = half || now);
+      await step({ from: start });
       let said: { answers?: PhoneAnswer[]; note?: string } = {};
       if (kind === 'edit') {
         await step({ step: 'editing' });
-        said = await edit(t, base, here);
+        said = await edit(t, start, here);
         version = await keep(phoneLabel(t.request));
       } else if (kind === 'restore') {
         await load(t.request.version!);
@@ -182,9 +184,11 @@ async function run(t: PhoneTask): Promise<void> {
   } catch (e) {
     // A edição parou no meio: o projeto volta a ser o de antes do pedido.
     const undo = kind === 'edit' && !version && !!base;
-    if (undo && loads >= 0 && session.loads === loads) await load(base!).catch(() => undefined);
-    if (e instanceof Limit) await step({ step: 'limit', retryAt: Date.now() + phoneTimes.retryLimit });
-    else if (e instanceof Hiccup || (e instanceof Stopped && e.why === 'switched')) await step({ step: 'waiting', retryAt: Date.now() + phoneTimes.retryHiccup });
+    const clean = undo && loads >= 0 && session.loads === loads && (await load(base!).then(() => true, () => false));
+    // Já voltou: a próxima tentativa parte do projeto como ele estiver, com o que a pessoa fizer enquanto o pedido espera.
+    const from = clean ? { from: 0 } : {};
+    if (e instanceof Limit) await step({ step: 'limit', retryAt: Date.now() + phoneTimes.retryLimit, ...from });
+    else if (e instanceof Hiccup || (e instanceof Stopped && e.why === 'switched')) await step({ step: 'waiting', retryAt: Date.now() + phoneTimes.retryHiccup, ...from });
     else {
       const why = e instanceof Stopped ? 'O pedido foi parado no notebook.' : e instanceof Error ? e.message : String(e);
       await step({ step: 'failed', note: undo ? `${why} Nada mudou no projeto.` : why });

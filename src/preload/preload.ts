@@ -453,8 +453,8 @@ const api = {
   phoneAlone: (on: boolean): Promise<PhoneInfo> => ipcRenderer.invoke('phone:alone', on),
   phoneCancel: (id: string): Promise<{ ok: true }> => ipcRenderer.invoke('phone:cancel', id),
   phoneStep: (id: string, patch: Partial<Pick<PhoneJob, 'step' | 'percent' | 'from' | 'version' | 'retryAt' | 'answers' | 'note'>>): Promise<{ ok: true } | { error: string }> => ipcRenderer.invoke('phone:step', id, patch),
-  /** Guarda o projeto como a versão de agora (igual à de agora: devolve o mesmo número). */
-  phoneKeep: (project: string, json: unknown, label: string): Promise<{ n: number; isNew: boolean } | { error: string }> => ipcRenderer.invoke('phone:keep', project, json, label),
+  /** Guarda o projeto como a versão de agora (igual à de agora: devolve o mesmo número; `refresh: false` não mexe na cópia dela). */
+  phoneKeep: (project: string, json: unknown, label: string, refresh = true): Promise<{ n: number; isNew: boolean } | { error: string }> => ipcRenderer.invoke('phone:keep', project, json, label, refresh),
   /** Uma versão guardada (0: o projeto como está no arquivo). */
   phoneVersion: (project: string, n: number): Promise<unknown> => ipcRenderer.invoke('phone:version', project, n),
   phoneCurrent: (project: string, n: number): Promise<{ ok: true } | { error: string }> => ipcRenderer.invoke('phone:current', project, n),

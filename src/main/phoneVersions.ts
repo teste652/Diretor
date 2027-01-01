@@ -70,13 +70,13 @@ export class PhoneVersions {
   }
 
   /** Guarda o projeto como a versão de agora. Igual à de agora: nada novo. */
-  keep(id: string, project: unknown, label: string): { n: number; isNew: boolean } {
+  keep(id: string, project: unknown, label: string, refresh = true): { n: number; isNew: boolean } {
     const x = this.index(id);
     const hash = projectHash(project);
     const now = x.items.find((v) => v.n === x.current);
     if (now?.hash === hash) {
       // O vídeo é o mesmo, mas a thumb ou as etiquetas podem ter mudado: a cópia fica com as de agora.
-      writeAtomic(join(this.dir(id), `${now.n}.json`), JSON.stringify(project));
+      if (refresh) writeAtomic(join(this.dir(id), `${now.n}.json`), JSON.stringify(project));
       return { n: now.n, isNew: false };
     }
     const n = x.next;

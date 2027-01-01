@@ -495,8 +495,8 @@ export function registerPhone(deps: { window: () => BrowserWindow | null; workin
     if (!c) throw new Error('O projeto não está mais na lista do Diretor.');
     return c;
   };
-  handle('phone:keep', (id: string, project: unknown, label: string) => {
-    const r = versions.keep(cardOf(id).id, project, String(label));
+  handle('phone:keep', (id: string, project: unknown, label: string, refresh = true) => {
+    const r = versions.keep(cardOf(id).id, project, String(label), refresh !== false);
     sameAsVersion(id);
     return r;
   });
