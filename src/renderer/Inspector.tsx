@@ -1,4 +1,6 @@
+import { LAST_IN } from '../core/time';
 import { colorSummary } from '../core/color/grade';
+import { bornWidth, thickenOps, thinLine } from '../core/thinLines';
 import { groupMembers, groupOf, isGroup } from '../core/attach';
 import { mapInfo } from '../core/mapInfo';
 import { mapDialog } from './MapDialog';
@@ -14,6 +16,7 @@ import {
   canHaveVideoFx,
   type Clip,
   clipLabel,
+  COUNTER_STEP_MAX,
   findClip,
   GROUP_LOOK_KEYS,
   GROUP_LOOK_LABEL,
@@ -63,6 +66,7 @@ import { partnerOf, seamAfter, transitionLabel } from '../core/transitions';
 import { openSeam, TransitionPanel } from './TransitionPanel';
 import { SegmentCurvePicker } from './CurvePicker';
 import { isWave } from '../core/waves';
+import { CurlSection } from './CurlPanel';
 import { WavePanel } from './WavePanel';
 import { AnimationGallery } from './AnimationGallery';
 import { TextEffectsSection } from './TextEffects';
@@ -82,12 +86,13 @@ import { SPEED_SHAPES, speedShapeOps } from '../core/speedCurves';
 import { kfArea } from './KeyframeArea';
 import { pickSound, replaceSound, SoundLaneField } from './SoundLane';
 import { tipOnce } from './tips';
-import { ClipVolumeSlider } from './ClipVolume';
+import { ClipVolumeSlider, ManySounds } from './ClipVolume';
 import { KeyframeNav } from './KeyframeNav';
 import { cameraOf, EFFECT_PRESETS, effectName, effectPreset, effectTypeLabel, isEffectDate, isEffectTime } from '../core/effects';
 import { effectGallery } from './EffectGallery';
 import { ClickSection, ExtrasSection, LookRow, ShapeSection } from './LookPanel';
 import { EraseSection } from './ErasePanel';
+import { EchoField } from './EchoPanel';
 import { ToneField } from './TonePanel';
 import { BeatsField, WordStartsField } from './BeatsPanel';
 import { SceneZoomSection, SizeLimit } from './ZoomPanel';
@@ -104,9 +109,15 @@ export function Inspector() {
   return (
     <div className="inspector" ref={root}>
       <MultiPanel />
+      <SoundsOnTop />
       <InspectorBody />
     </div>
   );
+}
+
+function SoundsOnTop() {
+  useSession();
+  return <ManySounds time={draftTime(usePlayback().time)} />;
 }
 
 function InspectorBody() {
@@ -313,6 +324,7 @@ function InspectorBody() {
           </div>
           {s.view.media.find((m) => m.id === c.mediaId)?.hasAudio && <SoundFxField clip={c} />}
           {s.view.media.find((m) => m.id === c.mediaId)?.hasAudio && <ToneField clip={c} />}
+          {s.view.media.find((m) => m.id === c.mediaId)?.hasAudio && <EchoField clip={c} />}
           {(c.kind === 'audio' || s.view.media.find((m) => m.id === c.mediaId)?.beats) && <BeatsField clip={c} />}
           <WordStartsField clip={c} />
         </>
@@ -374,6 +386,7 @@ function InspectorBody() {
         <>
           <ShapeSection clip={c} time={t} project={s.view} />
           <AnchorField clip={c} time={t} />
+          {!c.shape.pattern && <ThinLineWarn clip={c} project={s.view} />}
           <ShapeExtras clip={c} time={t} set={set} />
         </>
       )}
@@ -418,6 +431,7 @@ function InspectorBody() {
         </div>
       )}
 
+      {c.kind === 'image' && !c.behind && <CurlSection key={`curl-${c.id}`} clip={c} time={t} />}
       {isKeyboard(c) && <KeyboardSection key={`kb-${c.id}`} clip={c} />}
       <MatchSection key={`match-${c.id}`} clip={c} time={t} />
       <ExtrasSection key={`extras-${c.id}`} clip={c} time={t} />
@@ -492,6 +506,12 @@ function GroupPieceSection({ clip: c, time: t }: { clip: ShapeClip; time: number
             </option>
           ))}
         </select>
+      </div>
+      <div className="field">
+        <label title="As camadas do grupo ficam seguidas: o texto de um cartão não aparece por cima do cartão da frente. Desligado, cada camada fica na ordem da faixa dela (os textos por cima das formas).">Juntas na ordem</label>
+        <button className={`btn small ${g.together ? 'on' : ''}`} aria-pressed={!!g.together} style={{ justifySelf: 'start' }} onClick={() => look({ together: !g.together }, g.together ? 'Soltar na ordem' : 'Juntar na ordem')} data-testid="group-together">
+          {g.together ? 'Sim' : 'Não'}
+        </button>
       </div>
       <div className="field">
         <label title="Toca no quadro em que o grupo aparece, pela faixa Sons">Som ao aparecer</label>
@@ -1226,6 +1246,9 @@ function StyleSection({ clip: c, time: t, set }: { clip: Extract<Clip, { kind: '
         </div>
       </div>
       {c.kind === 'title' && <LookRow clip={c} prop="textColor" time={t} label="Cor no tempo" help="A cor do texto mudando: ponha um ◆ em cada instante e escolha a cor dele." testId="look-textColor" />}
+      {c.kind === 'title' && (!!c.emphasis?.length || !!c.props.accentColor?.keyframes.length) && (
+        <LookRow clip={c} prop="accentColor" time={t} label="Cor de destaque" help="A cor das palavras em destaque. Com ◆, ela muda no tempo." testId="look-accentColor" />
+      )}
       <NeonFields clip={c} time={t} style={style} set={set} />
       {accentOn && (
         <div className="field">
@@ -1309,7 +1332,7 @@ export function AnchorField({ clip: c, time: t }: { clip: Extract<Clip, { kind: 
   if (c.kind === 'shape' && (c.shape.type === 'path' || c.group)) return null;
   const pick = (v: string) => {
     const set: Op = { op: 'updateClip', clipId: c.id, set: { anchor: v === 'center' ? null : v } as never };
-    run([set, ...stayPut(session.view, applyOps(session.view, [set]).project, c.id, Math.min(c.start + c.duration - 1e-3, Math.max(c.start, t)))], 'Ponto preso');
+    run([set, ...stayPut(session.view, applyOps(session.view, [set]).project, c.id, Math.min(c.start + c.duration - LAST_IN, Math.max(c.start, t)))], 'Ponto preso');
   };
   return (
     <div className="field">
@@ -1473,6 +1496,18 @@ function CounterSection({ clip: c }: { clip: Extract<Clip, { kind: 'title' }> })
           ))}
         </select>
       </div>
+      <div className="field">
+        <label title="O número pula de tanto em tanto: 100 mostra 100, 200, 300... 0 passa por todos. O último número aparece sempre certo.">Andar de</label>
+        <NumberField
+          value={c.counter?.step ?? 0}
+          min={0}
+          max={COUNTER_STEP_MAX}
+          step={step}
+          digits={decimals}
+          onCommit={(v) => run([{ op: 'updateClip', clipId: c.id, set: { counter: { step: v } } }], v ? 'Contador em passos' : 'Contador sem passos')}
+          testId="counter-step"
+        />
+      </div>
     </div>
   );
 }
@@ -1582,7 +1617,7 @@ function ShapeExtras({ clip: c, time: t, set }: { clip: Extract<Clip, { kind: 's
             const type = e.target.value as PatternType | '';
             if (!type) set({ shape: { pattern: null } }, 'Tirar quadriculado');
             else if (pt) set({ shape: { pattern: { type } } }, `Quadriculado: ${PATTERN_LABEL[type]}`);
-            else set({ shape: { pattern: { type, color: '#ffffff40', size: Math.round(80 * u), width: Math.max(1, Math.round(2 * u * 10) / 10) } } }, `Quadriculado: ${PATTERN_LABEL[type]}`);
+            else set({ shape: { pattern: { type, color: '#ffffff40', size: Math.round(80 * u), width: bornWidth(session.view, type, Math.max(1, Math.round(2 * u * 10) / 10), Math.round(80 * u)) } } }, `Quadriculado: ${PATTERN_LABEL[type]}`);
           }}
           data-testid="shape-pattern"
         >
@@ -1618,11 +1653,28 @@ function ShapeExtras({ clip: c, time: t, set }: { clip: Extract<Clip, { kind: 's
             <label title={pt.type === 'dots' ? 'O tamanho de cada ponto (px)' : 'A espessura da linha (px)'}>{pt.type === 'dots' ? 'Ponto' : 'Espessura'}</label>
             <NumberField value={pt.width} min={0.5} max={400} step={0.5} digits={1} onCommit={(width) => set({ shape: { pattern: { width } } }, 'Espessura do quadriculado')} testId="shape-pattern-width" />
           </div>
+          <ThinLineWarn clip={c} project={session.view} />
           {pt.type === 'dots' && !is3D(c) && <DotsReact clip={c} time={t} set={set} />}
         </>
       )}
       {behind}
     </>
+  );
+}
+
+/** Linha fina em vídeo em pé: sai serrilhada quando a rede comprime o vídeo. Um clique engrossa. */
+function ThinLineWarn({ clip: c, project: p }: { clip: ShapeClip; project: Project }) {
+  const thin = thinLine(p, c);
+  if (!thin) return null;
+  return (
+    <div className="thin-line" data-testid="thin-line-warn">
+      <p className="hint warn" title={thin.moving ? 'Zoom e movimento pioram o serrilhado. Engrossar ajuda; parada, a linha sai mais limpa ainda.' : 'O Instagram comprime o vídeo de novo, e linha fina se perde.'}>
+        {thin.moving ? 'Linha fina em movimento: deve serrilhar no Instagram.' : 'Linha fina: pode serrilhar no Instagram.'}
+      </p>
+      <button className="btn small" onClick={() => run(thickenOps([thin]), 'Engrossar a linha')} data-testid="thin-line-fix">
+        Engrossar para {String(thin.to).replace('.', ',')} px
+      </button>
+    </div>
   );
 }
 

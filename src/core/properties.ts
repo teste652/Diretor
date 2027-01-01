@@ -3,7 +3,7 @@
 // operações, a validação, o painel de propriedades e as ferramentas MCP são
 // genéricos e passam a aceitar a nova propriedade.
 
-import { FRAME_SLACK } from './time';
+import { EPS, LAST_IN, FRAME_SLACK } from './time';
 import type { AnimProp, Clip, ClipKind, Curve, Easing, Keyframe, ShapePts } from './model';
 
 export interface PropDef {
@@ -285,6 +285,14 @@ export const PROPS: PropDef[] = [
   // Arco do título no 3D: quanto o meio do texto sobe (px, no Tamanho 100%), com as pontas no lugar e as letras em pé.
   // Acompanha uma curva do vídeo (a barra de um para-brisa). Negativo: o meio desce.
   space('arc', 'Arco', { unit: 'px', min: -2000, max: 2000, kinds: ['title'] }),
+  // Curvar imagem (src/core/curl.ts): quanto ela dobra (100 = meia volta; positivo traz as pontas para a câmera), para que
+  // lado (0 = as pontas da esquerda e da direita, 90 = as de cima e de baixo), onde fica a dobra (−100 a 100 = de uma
+  // ponta à outra), quanto da imagem dobra e quanto a luz marca a curva.
+  space('curl', 'Curvar', { unit: '%', min: -100, max: 100, kinds: ['image'] }),
+  space('curlAngle', 'Direção da curva', { kinds: ['image'] }),
+  space('curlAt', 'Lugar da curva', { unit: '%', min: -100, max: 100, kinds: ['image'] }),
+  space('curlSize', 'Largura da curva', { unit: '%', min: 1, max: 100, default: 100, kinds: ['image'] }),
+  space('curlShade', 'Luz na curva', { unit: '%', min: 0, max: 100, default: 60, kinds: ['image'] }),
   // Zoom da lente da câmera: 100 = normal, 200 = duas vezes mais perto (sem andar com a câmera).
   space('zoom', 'Zoom', { unit: '%', min: 10, max: 1000, default: 100, kinds: ['camera'] }),
   // A lente da câmera (src/core/lens.ts): o Z que fica nítido, quanto o resto desfoca, e a neblina.
@@ -356,6 +364,7 @@ export const PROPS: PropDef[] = [
   look('letterSpacing', 'Espaço entre letras', ['title'], 'style.letterSpacing', { min: -50, max: 200, step: 0.5 }),
   look('wordSpacing', 'Espaço entre palavras', ['title'], 'style.wordSpacing', { min: -100, max: 500, step: 0.5 }),
   lookColor('textColor', 'Cor do texto', ['title'], 'style.color'),
+  lookColor('accentColor', 'Cor de destaque', ['title'], 'style.accent'),
   look('textStroke', 'Contorno do texto', ['title'], 'style.strokeWidth', { max: 40, step: 0.5 }),
   look('neonPower', 'Força do neon', ['title'], 'style.neon.power', { unit: '%', max: 200, default: 100 }),
   look('neonSize', 'Alcance do neon', ['title'], 'style.neon.size', { unit: '%', min: 25, max: 300, default: 100 }),
@@ -449,7 +458,7 @@ export function stretchOf(clip: Clip, timelineT: number): [number, number] | nul
 }
 
 /** Propriedades do espaço 3D (tela Motion 3D). */
-export const SPACE_PROPS = ['z', 'rotX', 'rotY', 'rotZ', 'arc', 'zoom', 'focus', 'focusBlur', 'fog', 'fogFrom', 'fogTo'];
+export const SPACE_PROPS = ['z', 'rotX', 'rotY', 'rotZ', 'arc', 'curl', 'curlAngle', 'curlAt', 'curlSize', 'curlShade', 'zoom', 'focus', 'focusBlur', 'fog', 'fogFrom', 'fogTo'];
 export const isSpaceProp = (name: string): boolean => propDef(name)?.group === '3d';
 
 export function defaultProps(kind: ClipKind): Record<string, AnimProp> {
@@ -694,7 +703,9 @@ export function keyframeAt(p: AnimProp | undefined, t: number, tol = 1e-3): Keyf
 
 /** Instante do clipe que o painel edita com o playhead em `timelineT` (limitado ao clipe). */
 export function clipLocalTime(clip: Clip, timelineT: number): number {
-  return Math.min(Math.max(timelineT - clip.start, 0), clip.duration);
+  const t = Math.max(timelineT - clip.start, 0);
+  // O último tico do clipe é o fim dele: a agulha não chega ao fim exato, que já é do que vem depois.
+  return t > clip.duration - LAST_IN - EPS ? clip.duration : t;
 }
 
 /**

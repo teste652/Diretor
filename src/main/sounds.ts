@@ -2,10 +2,12 @@
 // efeitos livres (src/core/stockSounds.ts). Tudo vai para a pasta Música/Diretor, para o projeto continuar achando depois.
 // Quem pede nunca passa um endereço: o download usa só o que veio da última busca.
 
-import { app, ipcMain, net } from 'electron';
-import { createWriteStream, existsSync, mkdirSync, renameSync, rmSync, statSync, writeFileSync } from 'node:fs';
-import { basename, join } from 'node:path';
+import { app, type BrowserWindow, dialog, ipcMain, net, shell } from 'electron';
+import { copyFileSync, createWriteStream, existsSync, mkdirSync, readFileSync, renameSync, rmSync, statSync, writeFileSync } from 'node:fs';
+import { basename, extname, join, resolve } from 'node:path';
 import { readySound, SOUNDS_VERSION, soundWav } from '../core/audio/sounds';
+import { freeSoundName, kindBySeconds, MY_SOUND_ID, type MySound, type MySoundKind, newMySoundId, parseMySounds, soundNameFromFile } from '../core/mySounds';
+import { AUDIO_EXTENSIONS } from '../shared/mediaFiles';
 import { slugify } from '../core/stockPhotos';
 import { parseSounds, publicSound, type SoundResult, soundExtension, soundFileName, soundsRequest, type StockSound, type StockSoundKind } from '../core/stockSounds';
 
@@ -13,7 +15,7 @@ const recent = new Map<string, StockSound>();
 const REMEMBER = 300;
 const MAX_BYTES = 120 * 1024 * 1024;
 
-export const soundsDir = () => join(app.getPath('music'), 'Diretor');
+export const soundsDir = () => process.env.DIRETOR_SOUNDS_DIR || join(app.getPath('music'), 'Diretor');
 
 const has = (path: string) => existsSync(path) && statSync(path).size > 0;
 
@@ -109,7 +111,103 @@ async function download(s: StockSound): Promise<SoundFile | { error: string }> {
   return { path, name: basename(path), ...credit };
 }
 
-export function registerSounds(): void {
+export interface SoundsDeps {
+  probe: (path: string) => Promise<{ duration: number; hasAudio: boolean } | { error: string }>;
+  window: () => BrowserWindow | null;
+}
+
+// ---------- Meus sons ----------
+function mySounds(deps: SoundsDeps) {
+  const index = () => join(app.getPath('userData'), 'meus-sons.json');
+  const dir = () => join(soundsDir(), 'Meus sons');
+  /** Os guardados cujo arquivo ainda existe (apagado por fora, some da lista e fica fora da próxima gravação). */
+  const read = (): MySound[] => {
+    try {
+      return parseMySounds(JSON.parse(readFileSync(index(), 'utf8'))).filter((s) => has(s.file));
+    } catch {
+      return [];
+    }
+  };
+  const write = (list: MySound[]) => {
+    mkdirSync(app.getPath('userData'), { recursive: true });
+    writeFileSync(`${index()}.part`, JSON.stringify(list, null, 2));
+    renameSync(`${index()}.part`, index());
+  };
+  const change = (id: unknown, fn: (s: MySound, rest: MySound[]) => void): MySound[] | { error: string } => {
+    const list = read();
+    const s = typeof id === 'string' && MY_SOUND_ID.test(id) ? list.find((x) => x.id === id) : undefined;
+    if (!s) return { error: 'Este som não está mais nos seus sons.' };
+    try {
+      fn(s, list.filter((x) => x !== s));
+      write(list);
+      return list;
+    } catch (e) {
+      return { error: `Não consegui gravar os seus sons: ${e instanceof Error ? e.message : e}.` };
+    }
+  };
+
+  async function add(o: { path?: unknown; name?: unknown; credit?: unknown }): Promise<{ sound: MySound; already?: true } | { error: string }> {
+    const path = typeof o?.path === 'string' && o.path ? resolve(o.path) : '';
+    const ext = extname(path).slice(1).toLowerCase();
+    if (!path || !has(path)) return { error: 'Não achei o arquivo do som.' };
+    if (!AUDIO_EXTENSIONS.includes(ext)) return { error: `Meus sons guarda só arquivo de som (${AUDIO_EXTENSIONS.join(', ')}).` };
+    const list = read();
+    const same = list.find((s) => s.from === path || s.file === path);
+    if (same) return { sound: same, already: true };
+    const info = await deps.probe(path);
+    if ('error' in info || !info.hasAudio || !(info.duration > 0)) return { error: 'Não consegui ler este som.' };
+    const id = newMySoundId();
+    const given = typeof o.name === 'string' ? o.name : '';
+    const name = freeSoundName(given.trim() || soundNameFromFile(path), list.map((s) => s.name));
+    const file = join(dir(), `${slugify(name) || 'som'}-${id.slice(4)}.${ext}`);
+    try {
+      mkdirSync(dir(), { recursive: true });
+      copyFileSync(path, `${file}.part`);
+      renameSync(`${file}.part`, file);
+      const credit = typeof o.credit === 'string' ? o.credit.trim().slice(0, 400) : '';
+      const sound: MySound = { id, name, file, from: path, kind: kindBySeconds(info.duration), secs: Math.round(info.duration * 100) / 100, ...(credit ? { credit } : {}), at: Date.now() };
+      write([...list, sound]);
+      return { sound };
+    } catch (e) {
+      rmSync(`${file}.part`, { force: true });
+      return { error: `Não consegui guardar o som: ${e instanceof Error ? e.message : e}.` };
+    }
+  }
+
+  ipcMain.handle('sounds:mine', () => read());
+  ipcMain.handle('sounds:mineAdd', (_e, o: { path?: unknown; name?: unknown; credit?: unknown }) => add(o));
+  ipcMain.handle('sounds:minePick', async (): Promise<string[]> => {
+    const opts = { title: 'Guardar nos meus sons', properties: ['openFile', 'multiSelections'] as ('openFile' | 'multiSelections')[], filters: [{ name: 'Som ou música', extensions: AUDIO_EXTENSIONS }] };
+    const w = deps.window();
+    const r = w ? await dialog.showOpenDialog(w, opts) : await dialog.showOpenDialog(opts);
+    return r.canceled ? [] : r.filePaths;
+  });
+  ipcMain.handle('sounds:mineRename', (_e, id: unknown, name: unknown) =>
+    change(id, (s, rest) => {
+      const n = typeof name === 'string' ? name.trim() : '';
+      if (n) s.name = freeSoundName(n, rest.map((x) => x.name));
+    }),
+  );
+  ipcMain.handle('sounds:mineKind', (_e, id: unknown, kind: unknown) => change(id, (s) => void (s.kind = (kind === 'music' ? 'music' : 'sound_effect') satisfies MySoundKind)));
+  /** A cópia vai para a Lixeira. Os projetos que já usam o som continuam com ele até a Lixeira ser esvaziada: o aviso diz isso. */
+  ipcMain.handle('sounds:mineRemove', async (_e, id: unknown): Promise<MySound[] | { error: string }> => {
+    const list = read();
+    const s = typeof id === 'string' ? list.find((x) => x.id === id) : undefined;
+    if (!s) return list;
+    try {
+      if (has(s.file)) await shell.trashItem(s.file);
+      const rest = list.filter((x) => x !== s);
+      write(rest);
+      return rest;
+    } catch (e) {
+      return { error: `Não consegui tirar o som: ${e instanceof Error ? e.message : e}.` };
+    }
+  });
+}
+
+export function registerSounds(deps: SoundsDeps): void {
+  mySounds(deps);
+
   ipcMain.handle('sounds:ready', (_e, id: unknown) => readyFile(id));
   ipcMain.handle('sounds:search', (_e, o: { query?: unknown; kind?: unknown }) => {
     const query = typeof o?.query === 'string' ? o.query.trim().slice(0, 200) : '';

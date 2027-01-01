@@ -453,6 +453,9 @@ export class SurfaceTracker {
   }
 }
 
+/** O que muda no pedaço seguido; "edge": não é um pedaço, é uma borda reta (src/core/edgeLine.ts). */
+export type FollowModel = SurfaceModel | 'edge';
+
 /** Uma miniatura do quadro, para achar os cortes. */
 export function thumb(g: Gray, cols = 32, rows = 32): Float32Array {
   const out = new Float32Array(cols * rows);

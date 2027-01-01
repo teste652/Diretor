@@ -5,6 +5,55 @@ Este arquivo registra mudanças para quem usa o Diretor e para continuar o traba
 ## Ainda não publicado
 
 - **A etiqueta que diz como a prévia está** (“Cópia leve 42%”, “Preparando 1 de 3”) aparecia cortada, só com as primeiras letras, quando a prévia estava estreita. Agora ela desce para baixo do tempo e dá para ler; os outros controles ficam no mesmo lugar.
+- **Vídeo novo começa por duas perguntas,** no resumo do pedido (Completar pedido): **qual estilo usar** e se você quer **fazer o título e a thumb antes**.
+  - **Estilo:** aparecem os estilos guardados em Mídia › Estilos. Os que você marcar com **Já vir marcado nos vídeos novos** (na janela Estilos) já vêm escolhidos; dá para trocar, juntar ou ficar sem estilo na hora, e escolher só algumas partes.
+  - **Título e thumb:** “Fazer antes” abre a tela Título e thumb e guarda o pedido no chat; “Depois” manda direto. Com o título já escolhido, a pergunta some e o título vai no resumo, para o vídeo cumprir o que ele promete. Não pergunta quando o pedido já fala da thumb.
+  - As antigas **Regras de estilo** do resumo (Dinâmico, Showreel, Logo com máscara e as que você guardou) viraram estilos de Mídia › Estilos, editáveis como os outros. As que estavam ligadas continuam valendo: já vêm marcadas.
+  - Para o Claude de fora (Claude Desktop ou Claude Code): ele faz as mesmas duas perguntas antes de montar um vídeo novo, e o `get_styles` diz quais estilos são os de sempre (`always`).
+- **Filtro de Vídeos Curtos:** avalia um Reels antes de postar e mostra onde ele perde quem assiste. Abre por **Exportar › Avaliar antes de postar** (o projeto aberto), pelo botão direito num vídeo da Mídia (**Avaliar como vídeo curto**) ou por um link. Vídeo de até 3 minutos.
+  - Cada critério recebe **passou**, **fraco**, **faltou**, **não se aplica** ou **não observado**, com o segundo do vídeo que justifica. Não há nota única nem "chance de viralizar".
+  - O veredito (**Refazer**, **Ajustar** ou **Pronto**) é conta do Diretor a partir das notas, e vêm até três correções, cada uma com o trecho de onde tirar.
+  - O Diretor mede os fatos e a IA só julga: cortes e primeira mudança da imagem a 24 quadros por segundo, quadros do começo, a fala com tempo e, no projeto aberto, os textos com o tempo exato da linha do tempo e o que fica atrás dos botões do Instagram.
+  - Quando falta um fato que o critério exige, a nota é "não observado" e a tela diz o que faltou. Sem a voz baixada, avisa antes de rodar que a avaliação sai parcial.
+  - **Os critérios ficam num arquivo separado, com versão.** Em **Trocar arquivo…** entra a versão nova do estudo, sem atualizar o Diretor; um arquivo com erro é recusado dizendo o que está errado.
+  - Cada avaliação fica guardada com a versão do filtro. **Depois de postar**, anote nela os números reais (views, taxa de pulos, retenção, envios...) com a idade do post em dias; a mediana do perfil é calculada quando há 5 posts anotados na mesma idade.
+  - **Copiar relatório** e **Copiar JSON** levam a avaliação inteira para fora. Pela IA: `check_short_video` e `get_short_checks`.
+- **Meus sons** (Sons e músicas › **Meus sons**): os sons que você sempre usa ficam guardados com nome e valem para todos os projetos. Guarde pelo botão **Guardar um arquivo**, pelo botão direito num som da Mídia (**Guardar nos meus sons**) ou pela estrela nos sons prontos e nos da internet.
+  - Cada som guardado é uma cópia, na pasta Música › Diretor › Meus sons: apagar o arquivo de origem não tira o som da lista. Dá para ouvir, mudar o nome, dizer se é efeito ou música e pôr no vídeo.
+  - No chat, peça pelo nome (“põe o meu riser”): a IA usa aquele arquivo, nunca um parecido. Pela IA: `search_sounds` com `mine`, `add_sound` com o `soundId` “meu:...” e `save_sound` para guardar um som da Mídia.
+  - Com sons guardados, o botão Sons e músicas já abre nos seus.
+- **Meu estilo** (Mídia › Estilos › Novo estilo › **Do meu jeito**): um estilo seu, sem vídeo. Escreva solto o que você gosta de usar e a IA separa nas sete partes; depois dá para contar mais (entra só o que é novo), mudar cada linha ou começar em branco.
+  - No chat, “faz no meu estilo” usa esse estilo, como os outros. Quando a parte de sons vai junto, a IA procura primeiro nos Meus sons.
+  - A parte **Música e batida** dos estilos passou a se chamar **Música e sons**.
+- **Grupos um em cima do outro não se misturam mais.** O texto do grupo de trás saía por cima do cartão da frente. Agora as camadas de um grupo novo ficam seguidas na ordem.
+  - Os grupos que já existem continuam como estão. Para juntar um deles, em Propriedades › **Grupo como peça só**, ligue **Juntas na ordem**. Pela IA: `setGroupLook` com `together`.
+- **Cor só em algumas letras:** em Propriedades › **Palavras**, escolha uma palavra e depois as letras em **Só estas letras**. Serve para um pedaço da palavra ou para a vírgula ficar de fora. Pela IA: `letters` em `words`.
+- **Cor de destaque com ◆:** a cor das palavras em destaque de um título muda ao longo do tempo. O botão **Destaque**, nas Palavras, põe ou tira a palavra do destaque. Pela IA: `accentColor`.
+- **Peso 500 em Inter, Montserrat e Poppins,** entre o normal e o meio grosso. Os textos que já existem não mudam de espessura.
+- **Linhas sem serrilhado no Instagram:** em vídeo em pé, o quadriculado e as linhas nascem com 3 px ou mais, também quando a IA cria. Mais finas que isso, elas se perdem quando a rede comprime o vídeo.
+  - Linha mais fina mostra um aviso nas Propriedades e na tela Exportar, mais forte se ela anda ou tem zoom, com o botão **Engrossar**. Os projetos que já existem não mudam sozinhos.
+- **Janela "Espaço usado" voltou a aceitar cliques.** Aberta pela tela Projetos, nenhum botão dela respondia (nem Apagar tudo, nem Fechar). A janela também explica melhor o que os botões não apagam, e por que o total pode passar do teto.
+- **Volume ao exportar com três escolhas:** Original, Confortável e **Redes sociais**, que agora tem o som do antigo Alto (−9 LUFS) e é o padrão. O Alto saiu; quem usava o Alto continua com o mesmo som.
+  - **Confortável** subiu de −16 para −12 LUFS, um pouco abaixo do Redes sociais, e não achata mais o som: quando os picos não cabiam, a parte calma podia sair quase tão alta quanto a forte.
+  - **Original** sai igual ao que se ouve na linha do tempo.
+- **Botões da Mídia alinhados à esquerda:** Adicionar mídia, Sons e músicas, Gravar a tela e Estilos com os ícones numa coluna só.
+- **Exportação com Quick Sync sem quadros antigos no meio do vídeo.** Em 720×1280 e outros tamanhos com largura e altura múltiplas de 16 (4K também), parte dos quadros podia sair repetida de um momento anterior. Quem exportou nesses tamanhos com o Quick Sync ligado deve exportar de novo.
+  - A prévia preparada de projetos em 4:3, 1:1 e 4:5 tinha o mesmo defeito: esses trechos são preparados de novo sozinhos.
+- **A prévia tocando agora mostra o mesmo que a exportação.** Um texto animado para seguir algo do vídeo (um celular na mão, por exemplo) parecia sair do lugar com a prévia tocando, mesmo certo no arquivo exportado.
+  - O texto andava pelo relógio, e o vídeo mostrava um quadro de antes ou de depois. Agora tudo é desenhado no quadro que o vídeo está mostrando, e só em quadros que existem na exportação.
+  - Vale para qualquer animação por cima de vídeo, nos cortes, nas transições, na câmera lenta e com vídeo por cima de vídeo, na tela Editar e na Motion 3D.
+  - Se o computador engasga e o vídeo fica longe do som, a imagem alcança o som em uns 0,3 s (antes, podia levar mais de 1 s).
+- **Curvar imagem** (nas Propriedades da imagem e no Motion 3D): dobra a imagem como papel, para uma nota de dinheiro voando, uma folha ou uma bandeira. Quanto, direção, lugar, largura e luz da curva se animam com ◆, também dentro de um grupo 3D. Pela IA: `curl`, `curlAngle`, `curlAt`, `curlSize` e `curlShade`.
+- **Contador em passos:** em Contador, **Andar de** faz o número pular de tanto em tanto (100, 200, 300...). O último número aparece sempre certo. Pela IA: `counter.step`.
+- **Borda arredondada no volume 3D** (Motion 3D, texto e forma): a frente desce até a lateral numa curva lisa, com raio de até 1000 px, como a lataria de um carro. Pela IA: `solid.round`.
+- **Brilho de metal no 3D:** a faixa de luz agora aparece nas camadas 3D, acompanha a inclinação e não sai da forma.
+- **O que está atrás de um objeto 3D some de verdade.** Num grupo 3D, um texto com sombra, ou separado do objeto por uma camada plana, continuava aparecendo quando o objeto virava de costas. Trechos 3D já preparados são refeitos uma vez.
+- **Exportar só um trecho digitando o começo e o fim** na tela Exportar, sem precisar marcar antes. Com I e O marcados, os tempos já vêm preenchidos.
+- **Sirene de polícia** nos sons prontos.
+- **Volume de vários sons de uma vez:** escolha os sons com Ctrl ou Shift + clique e arraste o Volume. Todos sobem ou descem o mesmo tanto, e a diferença entre eles fica como está. Antes, só o primeiro mudava. Vale em Propriedades e na tela Áudio, e um Ctrl+Z desfaz.
+- **Prender numa borda** (Prender no vídeo): risque na prévia uma beirada reta, como a do celular ou a da mesa, e o título, a forma ou o grupo anda e gira com ela, sempre à mesma distância. Funciona com objeto liso, com o fundo passando e com dedos na frente de parte da borda. Pela IA: `track_point` com `edge`.
+- **Eco numa frase** (Propriedades do vídeo e do áudio): só o trecho escolhido da fala se repete, cada vez mais baixo, por baixo do que vem depois. Intervalo, vezes, volume, queda e Abafar se ajustam, e a frase fica marcada na linha do tempo. Pela IA: `echo`.
+- **Um quadro a mais no fim de títulos e grupos:** com o começo e a duração arredondados em milésimos, dois títulos vizinhos podiam aparecer juntos por um quadro, ou um grupo passar um quadro do corte. Trechos já preparados são refeitos uma vez.
 - **Curto em 4:3: vídeo no tamanho do Reels (9:16) com o quadro 4:3 dentro.** Está no **Novo projeto** e no botão do formato ao lado do nome (era o cartão **Clássico**, que saía em 1440×1080).
   - A edição é no quadro 4:3, e o vídeo sai em 1080×1920, com o resto da tela preto. Na tela **Exportar**, **Lugar do 4:3** deixa o quadro **Em cima** (o padrão) ou **No meio**, e o celular ao lado mostra como fica.
   - Para o arquivo 4:3 puro (1440×1080), escolha **Personalizado** na tela Exportar.

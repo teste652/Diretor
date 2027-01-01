@@ -1,6 +1,8 @@
 import { BLOCK_IDS, blockLabel, filledBlocks, STYLE_MAX_SECONDS, styleForAi } from '../core/videoStyle';
 import { mediaKind } from './MediaPanel';
 import { styles } from './stylesStudio';
+import { type Evaluation, evaluationJson } from '../core/shortFilter';
+import { shortFilter } from './shortFilterStudio';
 import { youtubeId } from '../core/cover';
 import { editRequest, LENGTHS, inOrder, reportForAi } from '../core/moments';
 import { downloads } from './downloads';
@@ -16,7 +18,8 @@ import { compactItems, cutRanges, removeOps, savedSeconds, zigzagPlan } from '..
 import { readySound } from '../core/audio/sounds';
 import { beatsOnTimeline, wordsOnTimeline } from '../core/beats';
 import { findClip, projectDuration } from '../core/model';
-import { importSound, markBeats, markWords } from './sounds';
+import { importSound, loadMySounds, markBeats, markWords, refreshMySounds, saveMySound } from './sounds';
+import { matchMySounds, mySoundForAi, mySoundIdOf, soundNameFromFile } from '../core/mySounds';
 import { followCandidates } from '../core/tracking';
 import { playback } from './store';
 import { erases } from './erases';
@@ -59,6 +62,7 @@ import { storyboards } from './storyboards';
 import { sameMediaPath } from '../shared/mediaFiles';
 import { checksForAi, requiredChecks } from '../core/aiChecks';
 import { aiChecks } from './aiChecks';
+import { lineMin, thickenParams } from '../core/thinLines';
 import { fileWatch } from './fileWatch';
 
 /** lastDesktopCallAt: só as chamadas do Claude Desktop (as do chat do painel vêm marcadas). */
@@ -94,6 +98,7 @@ const LABEL: Record<string, string> = {
   add_photo: 'baixou uma foto para a Mídia',
   search_sounds: 'procurou sons e músicas livres',
   add_sound: 'trouxe um som para a Mídia',
+  save_sound: 'guardou um som nos Meus sons',
   find_beats: 'achou as batidas da música',
   compare_videos: 'comparou dois vídeos quadro a quadro',
   import_media: 'conferiu um arquivo do computador para a Mídia',
@@ -102,6 +107,8 @@ const LABEL: Record<string, string> = {
   bring_moment: 'trouxe um trecho dos Melhores momentos para a Mídia',
   get_styles: 'leu os Estilos guardados',
   add_style: 'analisou um vídeo para os Estilos',
+  check_short_video: 'avaliou um vídeo curto pelo filtro',
+  get_short_checks: 'leu as avaliações do filtro de vídeos curtos',
   propose_storyboard: 'mostrou o roteiro em quadros',
   get_user_messages: 'leu as suas mensagens do Diretor',
   get_chat_history: 'leu a conversa do chat',
@@ -220,14 +227,16 @@ async function solveForChat(params: Record<string, unknown>, point = false): Pro
         [x + h, y + h],
       ];
     }
+    const line = point && Array.isArray(params.edge) ? params.edge : null;
+    if (line) raw = line;
     const pts = Array.isArray(raw) && raw.every((q) => Array.isArray(q) && q.length === 2 && q.every((v) => typeof v === 'number' && Number.isFinite(v))) ? (raw as [number, number][]) : null;
     if (!pts || pts.length < 2) return { error: 'invalid_param', message: 'area: dois cantos opostos [[x0,y0],[x1,y1]] ou o contorno do objeto [[x,y],...] em px do projeto, do canto de cima à esquerda.' };
-    const area: [number, number][] = pts.length > 2 ? pts : [pts[0], [pts[1][0], pts[0][1]], pts[1], [pts[0][0], pts[1][1]]];
+    const area: [number, number][] = pts.length > 2 || line ? pts : [pts[0], [pts[1][0], pts[0][1]], pts[1], [pts[0][0], pts[1][1]]];
     const p = session.view;
     const c = findClip(p, params.clipId);
     const time = typeof params.time === 'number' ? params.time : playback.get().time;
     const span = c && (typeof params.from === 'number' || typeof params.to === 'number') ? { start: typeof params.from === 'number' ? params.from : c.start, end: typeof params.to === 'number' ? params.to : c.start + c.duration } : undefined;
-    const model = (['move', 'turn', 'bend', 'plane'] as const).find((m) => m === params.model);
+    const model = line ? ('edge' as const) : (['move', 'turn', 'bend', 'plane'] as const).find((m) => m === params.model);
     const r = solving.start(p, params.clipId, time, area, point ? 'surface' : params.kind === 'plane' ? 'plane' : 'object', span, model);
     if ('error' in r) return { error: 'invalid_param', message: r.error };
     job = r;
@@ -438,31 +447,57 @@ async function addPhotoForChat(params: Record<string, unknown>): Promise<unknown
   };
 }
 
-/** Sons e músicas livres da internet (Openverse), com a licença de cada um. */
+/** Os sons que o usuário guardou (Meus sons) e os livres da internet (Openverse), com a licença de cada um. */
 async function searchSoundsForChat(params: Record<string, unknown>): Promise<unknown> {
   const api = window.diretor;
-  if (!api?.soundsSearch) return { error: 'unavailable', message: 'Esta versão do Diretor não busca sons.' };
+  const saved = await refreshMySounds();
+  const MINE = 'mine = sons que o usuário guardou em Sons e músicas › Meus sons, com o nome que ele deu. Quando ele pedir "o meu ..." ou disser o nome, use o de mine (add_sound com o soundId "meu:..."), nunca um parecido da internet; com mais de um parecido, pergunte qual.';
+  if (params.mine === true)
+    return { mine: saved.map(mySoundForAi), hint: saved.length ? MINE : 'O usuário ainda não guardou nenhum som. Ele guarda em Sons e músicas › Meus sons, ou você guarda um som da Mídia com save_sound.' };
   const query = typeof params.query === 'string' ? params.query.trim() : '';
-  if (!query) return { error: 'invalid_param', message: 'Passe query: o que procurar (ex.: "rain on roof").' };
+  if (!query) return { error: 'invalid_param', message: 'Passe query: o que procurar (ex.: "rain on roof"), ou "mine": true para ver só os sons guardados do usuário.' };
+  const mine = matchMySounds(query, saved).map(mySoundForAi);
+  if (!api?.soundsSearch) return mine.length ? { mine, sounds: [], hint: MINE } : { error: 'unavailable', message: 'Esta versão do Diretor não busca sons.' };
   const kind = (['music', 'sound_effect'] as const).find((v) => v === params.kind);
   const r = await api.soundsSearch({ query, ...(kind ? { kind } : {}) });
-  if ('error' in r) return r;
+  // Sem internet, os guardados continuam valendo.
+  if ('error' in r) return mine.length ? { mine, sounds: [], internet: r, hint: MINE } : r;
   return {
+    ...(mine.length ? { mine } : {}),
     sounds: r.sounds.map(({ id, ...s }) => ({ soundId: id, ...s })),
-    hint: r.sounds.length ? 'Traga o escolhido com add_sound. Você não ouve o som: escolha pelo título e pela duração e diga isso ao usuário. Se vier credit, informe o crédito.' : 'Nada encontrado. Tente outras palavras, em inglês (ex.: "rain on roof").',
+    hint: `${mine.length ? `${MINE} ` : ''}${r.sounds.length ? 'Traga o escolhido com add_sound. Você não ouve o som: escolha pelo título e pela duração e diga isso ao usuário. Se vier credit, informe o crédito.' : mine.length ? 'Na internet, nada encontrado.' : 'Nada encontrado. Tente outras palavras, em inglês.'}`,
   };
 }
 
-/** Traz um som pronto ou da internet para a Mídia (sem pôr na linha do tempo: isso é do propose_edit). */
+/** Traz um som guardado, um pronto ou um da internet para a Mídia (sem pôr na linha do tempo: isso é do propose_edit). */
 async function addSoundForChat(params: Record<string, unknown>): Promise<unknown> {
   if (typeof params.soundId !== 'string' || !params.soundId) return { error: 'invalid_param', message: 'Passe soundId: um som pronto ou um id da resposta do search_sounds.' };
   const r = await importSound(params.soundId);
   if ('error' in r) return { error: 'import_failed', message: r.error };
   const hit = readySound(params.soundId)?.hit;
+  const own = mySoundIdOf(params.soundId);
+  const effect = readySound(params.soundId) || (own && (await loadMySounds()).find((x) => x.id === own)?.kind === 'sound_effect');
   return {
     ...r,
     ...(hit ? { hit, hitHint: `O momento forte fica ${hit} s depois do começo: comece o clipe ${hit} s antes do corte.` } : {}),
-    hint: `Na Mídia (o usuário desfaz com Ctrl+Z). Para pôr na linha do tempo: {"op":"addClip","clip":{"kind":"audio",${readySound(params.soundId) ? '"track":"sounds",' : ''}"mediaId":"${r.mediaId}","start":<segundos>}}.${readySound(params.soundId) ? '' : ' Se for efeito (e não música), acrescente "track":"sounds".'}`,
+    hint: `Na Mídia (o usuário desfaz com Ctrl+Z). Para pôr na linha do tempo: {"op":"addClip","clip":{"kind":"audio",${effect ? '"track":"sounds",' : ''}"mediaId":"${r.mediaId}","start":<segundos>}}.${effect || own ? '' : ' Se for efeito (e não música), acrescente "track":"sounds".'}`,
+  };
+}
+
+/** save_sound: guarda um som da Mídia nos Meus sons do usuário (uma cópia, para todos os projetos). */
+async function saveSoundForChat(params: Record<string, unknown>): Promise<unknown> {
+  const media = session.project.media.find((m) => m.id === params.mediaId);
+  if (!media) return { error: 'target_not_found', message: 'Passe mediaId: um som da Mídia deste projeto (veja em get_context).' };
+  if (media.still || media.width > 0) return { error: 'invalid_param', message: 'Só arquivos de som entram nos Meus sons (este é vídeo ou imagem).' };
+  const name = typeof params.name === 'string' && params.name.trim() ? params.name.trim() : soundNameFromFile(media.name);
+  const r = await saveMySound({ path: media.path, name, ...(media.credit ? { credit: media.credit } : {}) }, true);
+  if ('error' in r) return { error: 'save_failed', message: r.error };
+  return {
+    ...mySoundForAi(r.sound),
+    ...(r.already ? { already: true } : {}),
+    hint: r.already
+      ? `Este arquivo já estava guardado, com o nome "${r.sound.name}" (o nome não mudou). Diga isso ao usuário.`
+      : `Guardado em Sons e músicas › Meus sons como "${r.sound.name}". Vale para todos os projetos: em outro projeto, traga com add_sound e este soundId. Diga ao usuário o nome com que ficou.`,
   };
 }
 
@@ -706,7 +741,7 @@ async function addStyleForChat(params: Record<string, unknown>, signal: AbortSig
 async function getStylesForChat(params: Record<string, unknown>): Promise<unknown> {
   await styles.refresh();
   const { entries, busy } = styles.get();
-  const list = entries.map((e) => ({ id: e.id, name: e.name, summary: e.summary, blocks: e.blocks }));
+  const list = entries.map((e) => ({ id: e.id, name: e.name, summary: e.summary, blocks: e.blocks, ...(e.always ? { always: true } : {}) }));
   const want = typeof params.style === 'string' ? params.style.trim() : '';
   if (!want) return { styles: list, ...(busy ? { analyzing: busy.title } : {}), blocks: Object.fromEntries(BLOCK_IDS.map((id) => [id, blockLabel(id)])), next: list.length ? 'Peça um com style (nome ou id) e, se o usuário quiser só uma parte, blocks.' : 'Nenhum estilo ainda. Com o link de um vídeo curto, crie com add_style.' };
   const hit = entries.find((e) => e.id === want) ?? entries.find((e) => e.name.toLowerCase() === want.toLowerCase());
@@ -715,6 +750,69 @@ async function getStylesForChat(params: Record<string, unknown>): Promise<unknow
   const blocks = Array.isArray(params.blocks) ? BLOCK_IDS.filter((b) => (params.blocks as unknown[]).includes(b)) : [];
   const image = await styles.imageFor([{ style: s, blocks: blocks.length ? blocks : filledBlocks(s) }]);
   return { ...styleForAi(s, blocks), ...(image ? { jpeg: image.data } : {}) };
+}
+
+// ---------- Filtro de Vídeos Curtos ----------
+let checkingShort: { key: string; job: Promise<unknown>; done: boolean } | null = null;
+
+const evaluationForAi = (e: Evaluation) => ({
+  id: e.id,
+  titulo: e.titulo,
+  veredito_nome: e.veredito_nome,
+  ...evaluationJson(e),
+  aviso: 'O veredito é conta do Diretor a partir das notas. O filtro evita erros conhecidos, mas não prevê resultado: não dê nota única nem chance de viralizar.',
+});
+
+/** check_short_video: o mesmo que Exportar › Avaliar antes de postar. Chamar de novo com os mesmos dados espera a avaliação que está andando. */
+async function checkShortForChat(params: Record<string, unknown>, signal: AbortSignal): Promise<unknown> {
+  const word = (v: unknown, max: number) => (typeof v === 'string' ? v.trim().slice(0, max) : '');
+  const url = word(params.url, 2000);
+  const wanted = word(params.media, 512);
+  if (url && wanted) return { error: 'invalid_param', message: 'Passe url (um link) ou media (um vídeo da Mídia), não os dois. Sem nenhum, é o projeto aberto.' };
+  const form = { publico: word(params.publico, 300), objetivo: word(params.objetivo, 120), formato: word(params.formato, 40) };
+  const key = JSON.stringify([url, wanted, url || wanted ? null : [session.project.id, session.project.revision], form]);
+  const pending = () => {
+    const doing = Object.entries(shortFilter.get().busy?.steps ?? {}).find(([, v]) => v.state === 'doing')?.[0];
+    return { state: 'pending', retryAfterSeconds: 5, ...(doing ? { doing } : {}), message: 'Ainda avaliando o vídeo (costuma levar de 1 a 5 minutos). Chame check_short_video de novo com os mesmos dados para continuar esperando.' };
+  };
+  // A mesma chamada de novo continua esperando. Com again, uma avaliação que já acabou não é devolvida de novo: roda outra,
+  // para medir se as notas mudam de uma rodada para a outra.
+  if (checkingShort?.key === key && !(params.again === true && checkingShort.done)) return upTo40(checkingShort.job, pending, signal);
+  if (shortFilter.get().busy) return { error: 'busy', message: 'O Diretor está avaliando outro vídeo no filtro. Espere terminar.' };
+  const media = wanted ? session.project.media.find((m) => m.id === wanted || m.name === wanted) : undefined;
+  if (wanted && !(media && mediaKind(media) === 'video')) return { error: 'not_found', message: 'Não achei este vídeo na Mídia. Veja os nomes com get_context.' };
+  if (!url && !wanted && !session.project.clips.length) return { error: 'empty_project', message: 'O projeto aberto está vazio. Passe url ou media, ou monte o vídeo antes.' };
+  await Promise.all([shortFilter.loadSpec(), shortFilter.loadVoice()]);
+  const { spec, voice } = shortFilter.get();
+  if (form.formato && !spec.formatos.some((f) => f.id === form.formato)) return { error: 'invalid_param', message: `formato: um destes ids, ou sem ele para a IA identificar: ${spec.formatos.map((f) => f.id).join(', ')}.` };
+  if (voice && !voice.ready && params.partial !== true)
+    return {
+      state: 'voice_missing',
+      semNota: spec.criterios.filter((c) => c.fatos.obrigatorios.includes('fala')).map((c) => c.codigo),
+      message: 'A voz do Diretor não está baixada: a fala não seria ouvida, os critérios de semNota ficariam como "não observado" e a avaliação sairia parcial. Avise o usuário antes: ele pode baixar a voz (670 MB) em Exportar › Avaliar antes de postar, ou aceitar a avaliação parcial; nesse caso, chame de novo com partial: true.',
+    };
+  const job = (media ? shortFilter.evaluateMedia(media, form) : url ? shortFilter.evaluateLink(url, form) : shortFilter.evaluateProject(form)).then((made) => (made ? { state: 'ready', ...evaluationForAi(made) } : { error: 'check_failed', message: shortFilter.get().error?.message ?? 'A avaliação foi parada no Diretor.' }));
+  const mine = { key, job, done: false };
+  checkingShort = mine;
+  // Pronta, fica guardada por um tempo: quem chamou pode ter desistido de esperar bem antes. Se falhou, chamar de novo tenta de novo.
+  void job.then((r) => {
+    mine.done = true;
+    setTimeout(() => checkingShort === mine && (checkingShort = null), 'error' in (r as object) ? 0 : 120_000);
+  });
+  return upTo40(job, pending, signal);
+}
+
+/** get_short_checks: a lista das avaliações guardadas ou, com id (ou o título), uma delas inteira. */
+async function getShortChecksForChat(params: Record<string, unknown>): Promise<unknown> {
+  await Promise.all([shortFilter.refresh(), shortFilter.loadSpec()]);
+  const { entries, busy, spec } = shortFilter.get();
+  const list = entries.map((e) => ({ id: e.id, titulo: e.titulo, em: new Date(e.em).toISOString(), origem: e.origem, veredito: e.veredito, avaliacao_parcial: e.avaliacao_parcial, versao_filtro: e.versao_filtro, tem_numeros_do_post: !!e.resultado }));
+  const want = typeof params.id === 'string' ? params.id.trim() : '';
+  if (!want) return { versao_do_filtro_em_uso: spec.versao, avaliacoes: list, ...(busy ? { avaliando: busy.title } : {}), next: list.length ? 'Peça uma com id.' : 'Nenhuma avaliação ainda. Avalie com check_short_video.' };
+  const hit = entries.find((e) => e.id === want) ?? entries.find((e) => e.titulo.toLowerCase() === want.toLowerCase());
+  const e = hit && (await window.diretor!.filterLoad(hit.id));
+  if (!e) return { error: 'not_found', message: 'Não achei esta avaliação.', avaliacoes: list };
+  return evaluationForAi(e);
 }
 
 const whoIs = (client: string | undefined) => (client === 'codex' ? 'Codex' : client ? 'Claude' : 'Claude Desktop');
@@ -1251,7 +1349,9 @@ export function connectBridge(): () => void {
     for (const id of fromPanel) inflight.get(id)?.abort();
   });
   const offCancel = api.onBridgeCancel((id) => inflight.get(id)?.abort());
-  const offRequest = api.onBridgeRequest(async ({ id, method, params, client }) => {
+  const offRequest = api.onBridgeRequest(async ({ id, method, params: sent, client }) => {
+    // As linhas que a IA cria num vídeo em pé já nascem na espessura que não serrilha nas redes.
+    const { params, raised } = TAKES_OPS.has(method) && projects.isOpen() ? thickenParams(session.project, sent) : { params: sent, raised: 0 };
     const ctrl = new AbortController();
     inflight.set(id, ctrl);
     if (client) fromPanel.add(id);
@@ -1294,10 +1394,13 @@ export function connectBridge(): () => void {
       else if (method === 'add_photo') result = await addPhotoForChat((params ?? {}) as Record<string, unknown>);
       else if (method === 'search_sounds') result = await searchSoundsForChat((params ?? {}) as Record<string, unknown>);
       else if (method === 'add_sound') result = await addSoundForChat((params ?? {}) as Record<string, unknown>);
+      else if (method === 'save_sound') result = await saveSoundForChat((params ?? {}) as Record<string, unknown>);
       else if (method === 'find_beats') result = await findBeatsForChat((params ?? {}) as Record<string, unknown>);
       else if (method === 'compare_videos') result = await compareForChat((params ?? {}) as Record<string, unknown>);
       else if (method === 'get_styles') result = await getStylesForChat(p);
       else if (method === 'add_style') result = await addStyleForChat(p, ctrl.signal);
+      else if (method === 'check_short_video') result = await checkShortForChat(p, ctrl.signal);
+      else if (method === 'get_short_checks') result = await getShortChecksForChat(p);
       else if (method === 'bring_moment') result = await bringMomentForChat(p, ctrl.signal);
       else if (method === 'import_media') result = await importMediaForChat((params ?? {}) as Record<string, unknown>, client);
       else if (method === 'propose_storyboard') result = await proposeStoryboardForChat((params ?? {}) as Record<string, unknown>, client === 'claude' || client === 'codex' ? client : null, ctrl.signal);
@@ -1325,6 +1428,10 @@ export function connectBridge(): () => void {
       fromPanel.delete(id);
     }
     result = withChecks(method, params, client, result);
+    if (raised && result && typeof result === 'object' && !('error' in result)) {
+      const r = result as { warnings?: unknown };
+      result = { ...r, warnings: [...(Array.isArray(r.warnings) ? r.warnings : []), `Linhas finas criadas agora foram para ${lineMin(session.project)} px: em vídeo em pé, mais finas que isso saem serrilhadas no Instagram. Se a pessoa pediu uma linha fina, mude a espessura depois com updateClip.`] };
+    }
     // Ninguém espera mais esta resposta (as mensagens do Claude de fora continuam esperando ele).
     if (ctrl.signal.aborted) return;
     // O Claude de fora recebe junto o que a pessoa mandou para ele no Diretor, mesmo sem perguntar.

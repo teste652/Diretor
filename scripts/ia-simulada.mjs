@@ -67,6 +67,11 @@ if (codex ? !argv.some((a) => a.startsWith('mcp_servers.')) : !valueOf('--mcp-co
     copyFileSync(from, join(dir, 'exec-1.png'));
     end('pronto');
   }
+  // Meu estilo: arruma nas partes o que a pessoa escreveu; ao acrescentar, devolve uma linha repetida (que não pode entrar duas vezes).
+  if (/^O que a pessoa escreveu sobre o próprio estilo:/.test(ask)) {
+    if (/Já está guardado/.test(ask)) end(JSON.stringify({ summary: 'Sons marcando as viradas, movimento com desfoque, 3D e legenda amarela.', musica: ['Usar riser antes das viradas'], textos: ['Usar legenda amarela nas palavras fortes'], colors: [{ hex: '#ffd400', role: 'legenda' }] }));
+    end('```json\n' + JSON.stringify({ summary: 'Sons marcando as viradas, movimento com desfoque e 3D.', design: ['Usar grid no fundo'], animacoes: ['Deslizar o vídeo para cima e para baixo com um pouco de desfoque', 'Usar animações 3D'], musica: ['Usar riser antes das viradas', 'Usar som de câmera (shutter) nas fotos'], estrutura: [] }) + '\n```');
+  }
   // Estilos: descreve o vídeo medido, com uma cor lida "no olho" (perto da medida) e uma fonte que não existe na lista.
   if (/Vídeo analisado: /.test(ask)) {
     if (process.env.DIRETOR_IA_ESTILO_FALHA && !existsSync(process.env.DIRETOR_IA_ESTILO_FALHA)) (writeFileSync(process.env.DIRETOR_IA_ESTILO_FALHA, '1'), end('Não consegui responder agora.'));
@@ -85,6 +90,49 @@ if (codex ? !argv.some((a) => a.startsWith('mcp_servers.')) : !valueOf('--mcp-co
           estrutura: p('Um gancho visual e uma virada de cor no meio.', 'No gancho o quadro começa vazio e o bloco entra: provavelmente ajuda porque a pessoa espera o que vem', 'Na metade o fundo muda de cor e renova a atenção'),
           colors: [{ hex: '#111b3d', role: 'fundo da primeira parte' }, { hex: '#fe6b3c', role: 'fundo da segunda parte' }, { hex: '#ffffff', role: 'bloco principal' }, { hex: '#ffd428', role: 'detalhe' }],
           fonts: [{ role: 'título', looks: 'sem serifa, muito grossa', use: 'Anton' }, { role: 'texto de apoio', looks: 'sem serifa, fina', use: 'Fonte Que Não Existe' }],
+        }) +
+        '\n```',
+    );
+  }
+  // Filtro de Vídeos Curtos: uma nota para cada critério das instruções (menos os que o Diretor marcou como sem nota).
+  // Público "teste de recusa": a primeira resposta traz um segundo fora do vídeo (H3) e uma nota sem motivo (R1); na
+  // nova tentativa o H3 vem certo e o R1 continua sem motivo. Também devolve um veredito, que o Diretor tem de ignorar.
+  if (/FATOS MEDIDOS PELO DIRETOR/.test(ask)) {
+    // As regras vêm nas instruções; com um arquivo de critérios grande demais para a linha de comando, no começo do pedido.
+    const regras = `${argv.join('\n')}\n${ask}`;
+    const semNota = new Set([...(ask.split('Critérios SEM NOTA')[1]?.split('\n\n')[0] ?? '').matchAll(/^- ([A-Z]\d+):/gm)].map((m) => m[1]));
+    const codigos = [...new Set([...regras.matchAll(/^- ([A-Z]\d+), [a-z_]+, /gm)].map((m) => m[1]))].filter((c) => !semNota.has(c));
+    const inteiro = new Set([...regras.matchAll(/^- ([A-Z]\d+), .*Vale para o vídeo inteiro/gm)].map((m) => m[1]));
+    const recusa = /teste de recusa/.test(ask);
+    const denovo = /ATENÇÃO: uma primeira resposta/.test(ask);
+    const nota = (c) => {
+      const base = { codigo: c, nota: 'passou', segundo: inteiro.has(c) ? null : 1, motivo: `O critério ${c} aparece claro na tela.` };
+      if (c === 'G1') return { ...base, nota: 'fraco', segundo: [4, 6], motivo: 'O trecho do meio repete o que já foi mostrado.' };
+      if (c === 'S1') return { ...base, nota: 'sem_base', segundo: null, motivo: 'Não dá para julgar a batida só pelos quadros.' };
+      if (recusa && c === 'H3') return denovo ? { ...base, nota: 'faltou', segundo: 1.2, motivo: 'Nada indica o que vem depois.' } : { ...base, nota: 'faltou', segundo: 99, motivo: 'Nada indica o que vem depois.' };
+      if (recusa && c === 'R1') return { ...base, motivo: '' };
+      return base;
+    };
+    end(
+      'Avaliação:\n```json\n' +
+        JSON.stringify({
+          formato: 'demonstracao',
+          formato_confianca: 'media',
+          suposicoes: /Público informado pelo criador: não informado/.test(ask) ? 'Supus que o público é quem edita vídeo.' : '',
+          fatos: { fim_da_frase_do_hook_s: 1, primeira_mudanca_s: 1.02, texto_inicial: 'OLÁ' },
+          textos_lidos: [{ de_s: 0, ate_s: 2, texto: 'OLÁ' }],
+          blocos: [
+            { bloco: 'hook', inicio_s: 0, fim_s: 1 },
+            { bloco: 'primeira_prova', inicio_s: 1, fim_s: 2.4 },
+            { bloco: 'progressao', inicio_s: 2.4, fim_s: 4 },
+            { bloco: 'entrega', inicio_s: 4, fim_s: 5 },
+            { bloco: 'fecho', inicio_s: 5, fim_s: 5.5 },
+          ],
+          criterios: codigos.map(nota),
+          veredito: 'pronto',
+          resumo: recusa ? 'A abertura não cria expectativa.' : 'O meio repete o que a abertura já mostrou.',
+          correcoes: [{ prioridade: 1, bloco: 'progressao', o_que_fazer: 'Cortar o trecho de 4s a 5s, que repete o anterior.', origem_s: [4, 5], destino_s: null }],
+          limites: [],
         }) +
         '\n```',
     );

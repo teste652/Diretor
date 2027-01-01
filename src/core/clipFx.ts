@@ -25,7 +25,7 @@ export function fxSpan(s: FxSpan, duration: number): [number, number] {
 
 /**
  * O efeito vale no instante `local` (s do clipe)? Nas pontas do clipe quem decide é o próprio clipe: o primeiro quadro
- * dele pode cair até meio milésimo antes do começo guardado (coversFrame), e o efeito já vale ali.
+ * dele pode cair um tiquinho antes do começo guardado (coversFrame), e o efeito já vale ali.
  */
 export function fxActiveAt(s: FxSpan, duration: number, local: number): boolean {
   const [a, b] = fxSpan(s, duration);
@@ -76,9 +76,9 @@ export function splitFx<T extends FxSpan>(fx: T, duration: number, at: number): 
   return { left: left ? withSpan(fx, left) : null, right: right ? withSpan(fx, right) : null };
 }
 
-/** Os campos de efeito dentro do clipe (para percorrer os dois de uma vez). */
-export const INNER_FX_KEYS = ['videoFx', 'soundFx'] as const;
-type InnerFxHolder = { videoFx?: FxSpan; soundFx?: FxSpan };
+/** Os campos de efeito dentro do clipe (para percorrer todos de uma vez). */
+export const INNER_FX_KEYS = ['videoFx', 'soundFx', 'echo'] as const;
+type InnerFxHolder = { videoFx?: FxSpan; soundFx?: FxSpan; echo?: FxSpan };
 
 /** Aplica `fn` aos efeitos de dentro do clipe (null tira o efeito). Muda o clipe. */
 export function eachInnerFx(c: object, fn: (fx: FxSpan) => FxSpan | null): void {

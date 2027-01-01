@@ -2,7 +2,7 @@
 // "Volume do pedaço", na tela Áudio. É o mesmo volume da linha amarela da tela Áudio (`clip.props.volume`,
 // em dB): sem pontos, vale para o pedaço todo; com pontos ◆, a barrinha mexe no ponto do tempo da agulha
 // (ou cria um ali), e o volume muda com o tempo.
-import { type AnimProp, type Keyframe, type MediaClip, newId } from '../model';
+import { type AnimProp, findClip, type Keyframe, type MediaClip, newId, type Project } from '../model';
 import type { Op } from '../operations';
 import { evalProp, keyframeAt, propDef, sortedKeyframes } from '../properties';
 
@@ -63,4 +63,36 @@ export function volumeKeyframeOp(c: MediaClip, local: number): Op {
   return keyframe
     ? { op: 'removeKeyframe', clipId: c.id, prop: 'volume', keyframeId: keyframe.id }
     : { op: 'setKeyframe', clipId: c.id, prop: 'volume', t: local, v: value, ease: 'linear', keyframeId: newId('kf') };
+}
+
+/**
+ * Os sons escolhidos, na ordem em que foram escolhidos: música, falas, efeitos e vídeos com som. Ficam de fora os que
+ * não têm volume para mudar (vídeo sem som, com o áudio separado ou parado) e os de faixa travada.
+ */
+export function chosenSounds(p: Project, ids: readonly string[]): MediaClip[] {
+  return ids.flatMap((id) => {
+    const c = findClip(p, id);
+    if (!c || (c.kind !== 'audio' && c.kind !== 'video') || p.tracks.find((t) => t.id === c.trackId)?.locked) return [];
+    const heard = c.kind === 'audio' || (!c.freeze && !c.detachedAudio && !!p.media.find((m) => m.id === c.mediaId)?.hasAudio);
+    return heard ? [c] : [];
+  });
+}
+
+/** O volume `by` dB acima (ou abaixo), com os pontos: a diferença entre um som e outro continua a mesma. */
+export function shiftVolume(ap: AnimProp, by: number): AnimProp {
+  const at = (v: number) => Math.min(VOL.max, Math.max(VOL.min, Math.round((v + by) * 100) / 100));
+  return { value: at(ap.value), keyframes: ap.keyframes.map((k) => ({ ...k, v: at(k.v) })) };
+}
+
+/** Quanto falta para o som voltar a 0 dB (com pontos, o mais alto deles). */
+export const toZero = (ap: AnimProp): number => -(ap.keyframes.length ? Math.max(...ap.keyframes.map((k) => k.v)) : ap.value);
+
+/** As operações que gravam `shiftVolume` em cada som (um passo só no Ctrl+Z). */
+export function shiftVolumeOps(list: readonly MediaClip[], by: (ap: AnimProp) => number): Op[] {
+  return list.flatMap((c): Op[] => {
+    const ap = volumeOf(c);
+    const next = shiftVolume(ap, by(ap));
+    if (!ap.keyframes.length) return next.value === ap.value ? [] : [{ op: 'setProperty', clipId: c.id, prop: 'volume', value: next.value }];
+    return next.keyframes.filter((k, i) => k.v !== ap.keyframes[i].v).map((k) => ({ op: 'setKeyframe', clipId: c.id, prop: 'volume', t: k.t, v: k.v, keyframeId: k.id }));
+  });
 }

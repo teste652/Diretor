@@ -48,6 +48,8 @@ export interface SceneSolve {
   frame?: boolean;
   /** Só no "surface": o meio do pedaço no quadro marcado (larguras do vídeo) e onde a cena muda ou ele some (s, no arquivo). */
   center?: [number, number];
+  /** Só ao seguir uma borda reta (src/core/edgeLine.ts): as duas pontas marcadas, na mesma medida do meio. */
+  edge?: [[number, number], [number, number]];
   cutBefore?: number;
   cutAfter?: number;
   lostBefore?: number;

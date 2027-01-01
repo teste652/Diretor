@@ -226,7 +226,10 @@ describe('opacidade do grupo como uma peça só', () => {
   it('dois grupos lado a lado com as faixas trançadas; um por cima do outro mantém a ordem', () => {
     const both = (x: number) => run(createProject(), [...at('a1', -x), ...at('b1', x), ...at('a2', -x), ...at('b2', x), group(['a1', 'a2'], 'a'), group(['b1', 'b2'], 'b'), op('a', 0.5), op('b', 0.5)]);
     expect(show(items(both(400)))).toEqual([{ 0.5: ['a1=1', 'a2=1'] }, { 0.5: ['b1=1', 'b2=1'] }]);
-    expect(show(items(both(20)))).toEqual(['a1=0.5', 'b1=0.5', 'a2=0.5', 'b2=0.5']);
+    // Grupo novo: as camadas dele ficam seguidas na ordem. Grupo de antes (sem "together"): cada uma no seu lugar.
+    expect(show(items(both(20)))).toEqual([{ 0.5: ['a1=1', 'a2=1'] }, { 0.5: ['b1=1', 'b2=1'] }]);
+    const old = run(both(20), ['a', 'b'].map((clipId) => ({ op: 'setGroupLook', clipId, together: false }) as Op));
+    expect(show(items(old))).toEqual(['a1=0.5', 'b1=0.5', 'a2=0.5', 'b2=0.5']);
   });
   it('no 3D, o grupo parte a cena pela distância até a câmera', () => {
     const d = { threeD: true };

@@ -11,6 +11,7 @@ import { ease } from './properties';
 import { setTextFont, type TextLayout } from './render';
 import type { GhostGlyph, GlyphFx, TextFxFrame } from './textFx';
 import { layoutGlyphs } from './textFxRender';
+import { letterColor } from './words';
 
 type Ctx2D = CanvasRenderingContext2D | OffscreenCanvasRenderingContext2D;
 type Layout = (ctx: Ctx2D, p: Project, c: TitleClip, t: number) => TextLayout;
@@ -36,7 +37,7 @@ interface Side {
   ox: number;
   oy: number;
   /** As letras visíveis: a letra, a linha, a palavra e o meio dela (px do texto). */
-  glyphs: { ch: string; line: number; word: number; x: number; y: number }[];
+  glyphs: { ch: string; line: number; word: number; at: number; x: number; y: number }[];
 }
 
 function sideOf(ctx: Ctx2D, c: TitleClip, L: TextLayout): Side {
@@ -54,7 +55,7 @@ function sideOf(ctx: Ctx2D, c: TitleClip, L: TextLayout): Side {
     oy: L.box?.ty ?? 0,
     glyphs: layoutGlyphs(ctx, L.lines, c.style, L.textWidth ?? L.width, L.words)
       .filter((g) => !g.space)
-      .map((g) => ({ ch: g.ch, line: g.line, word: g.word, x: g.x + g.w / 2, y: top + L.lineHeight * (g.line + 0.5) })),
+      .map((g) => ({ ch: g.ch, line: g.line, word: g.word, at: g.at ?? 0, x: g.x + g.w / 2, y: top + L.lineHeight * (g.line + 0.5) })),
   };
 }
 const toFrame = (s: Side, tx: number, ty: number): [number, number] => {
@@ -115,7 +116,7 @@ const progress = (tau: number, at: number, time: number, kind: MorphSpec['stayEa
   return u <= 0 ? 0 : u >= 1 ? 1 : ease(kind, u, curve);
 };
 /** A cor de uma letra do título: a da palavra dela, a de destaque ou a do texto. */
-const colorOf = (c: TitleClip, word: number): string => c.words?.find((w) => w.i === word)?.color ?? (c.emphasis?.includes(word) ? c.style.accent || '#ffd400' : c.style.color);
+const colorOf = (c: TitleClip, { word, at }: { word: number; at: number }): string => letterColor(c.words?.find((w) => w.i === word), at) ?? (c.emphasis?.includes(word) ? c.style.accent || '#ffd400' : c.style.color);
 const weightOf = (c: TitleClip, word: number): TextStyle => {
   const w = c.words?.find((x) => x.i === word)?.weight;
   return w ? { ...c.style, fontWeight: w } : c.style;
@@ -146,7 +147,7 @@ export function morphFrame(ctx: Ctx2D, p: Project, c: TitleClip, t: number, L: T
   };
   const stroke = !!srcClip.style.stroke && (srcClip.style.strokeWidth ?? 0) > 0;
   const ghost = (i: number, x: number, y: number, scale: number, turn: number, alpha: number, blur: number): GhostGlyph => ({
-    ch: src.glyphs[i].ch, x, y, scale, rot: turn, alpha, blur, color: colorOf(srcClip, src.glyphs[i].word), style: weightOf(srcClip, src.glyphs[i].word), stroke,
+    ch: src.glyphs[i].ch, x, y, scale, rot: turn, alpha, blur, color: colorOf(srcClip, src.glyphs[i]), style: weightOf(srcClip, src.glyphs[i].word), stroke,
   });
   const ghosts: GhostGlyph[] = [];
   // As que saem: sobem e somem desfocadas, cada uma na vez dela.
@@ -175,7 +176,7 @@ export function morphFrame(ctx: Ctx2D, p: Project, c: TitleClip, t: number, L: T
     if ('stay' in r) {
       const e = progress(tau, r.stay.at, m.stayTime, m.stayEase, m.stayCurve);
       const [x, y] = at[r.stay.a];
-      const color = mixes && e < 1 ? mixHex(colorOf(srcClip, src.glyphs[r.stay.a].word), colorOf(c, here.word), e) : null;
+      const color = mixes && e < 1 ? mixHex(colorOf(srcClip, src.glyphs[r.stay.a]), colorOf(c, here), e) : null;
       return {
         ...b,
         dx: b.dx + (x - here.x) * (1 - e),

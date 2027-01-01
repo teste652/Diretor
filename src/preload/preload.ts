@@ -2,6 +2,8 @@ import { contextBridge, ipcRenderer, webUtils } from 'electron';
 import type { CoverResult } from '../main/cover';
 import type { StylePiece, StyleTimes } from '../main/styles';
 import type { StyleEntry, VideoStyle } from '../core/videoStyle';
+import type { FilterTimes, UserSpec } from '../main/shortFilter';
+import type { Evaluation, EvaluationEntry } from '../core/shortFilter';
 import type { MomentsEntry, MomentsFail, MomentsRead } from '../main/moments';
 import type { MomentComment, MomentsSaved, Word } from '../core/moments';
 import type { SeparateEvent, SeparateReply } from '../main/separate';
@@ -14,7 +16,7 @@ import type { CookieBrowser, DownloadMode, Section, VideoInfo } from '../core/do
 import type { DownloadEvent, ToolStatus } from '../main/downloader';
 import type { ProxyStatus } from '../main/proxies';
 import type { WaveStatus } from '../main/audioCache';
-import type { LoudnessMeasure } from '../core/export';
+import type { LoudnessMeasure, VolumeMode } from '../core/export';
 import type { ProjectCard } from '../core/projectList';
 
 /** Como codificar (tela Exportar): tamanho, fps, taxas, Quick Sync e a medida do volume. */
@@ -110,9 +112,9 @@ const api = {
   /** Caminho livre na pasta; `alt` (o formato) entra no nome quando ele já existe; `ext`: mp4, mp3 ou wav. */
   exportFreePath: (dir: string, name: string, taken: string[], alt?: string, ext?: string): Promise<{ path: string } | { error: string }> =>
     ipcRenderer.invoke('export:freePath', dir, name, taken, alt, ext),
-  /** Mede o volume da exportação para o alvo (LUFS; sem ele, −14). `limiter`: com os picos segurados (Alto). */
-  exportLoudness: (reqId: number, project: unknown, fps: number, target?: number, limiter?: boolean): Promise<{ measure: LoudnessMeasure | null } | { error: string } | { cancelled: true }> =>
-    ipcRenderer.invoke('export:loudness', reqId, project, fps, target, limiter),
+  /** Mede o volume da exportação  e, com `mode` (Confortável ou Redes sociais), acha o ganho que chega ao volume dele. */
+  exportLoudness: (reqId: number, project: unknown, fps: number, mode?: VolumeMode): Promise<{ measure: LoudnessMeasure | null } | { error: string } | { cancelled: true }> =>
+    ipcRenderer.invoke('export:loudness', reqId, project, fps, mode),
   exportLoudnessCancel: (reqId: number): Promise<boolean> => ipcRenderer.invoke('export:loudnessCancel', reqId),
   appInfo: (): Promise<{ version: string; packaged: boolean; ffmpeg: string; mcp: McpEntry; bridgeFile: string; platform: string }> => ipcRenderer.invoke('app:info'),
   /** Encaixa o Diretor à esquerda no monitor atual, se a área útil couber na janela mínima. */
@@ -194,6 +196,15 @@ const api = {
   stylesLoad: (id: string): Promise<VideoStyle | null> => ipcRenderer.invoke('styles:load', id),
   stylesSave: (s: VideoStyle): Promise<{ ok: true } | { error: string }> => ipcRenderer.invoke('styles:save', s),
   stylesDelete: (id: string): Promise<{ ok: true } | { error: string }> => ipcRenderer.invoke('styles:delete', id),
+  // Filtro de Vídeos Curtos: medir o vídeo, as avaliações guardadas e o arquivo de critérios.
+  filterMeasure: (p: StylePiece, hasAudio: boolean, soft: number[]): Promise<FilterTimes | { error: string }> => ipcRenderer.invoke('filter:measure', p, hasAudio, soft),
+  filterList: (): Promise<EvaluationEntry[]> => ipcRenderer.invoke('filter:list'),
+  filterLoad: (id: string): Promise<Evaluation | null> => ipcRenderer.invoke('filter:load', id),
+  filterSave: (e: Evaluation): Promise<{ ok: true } | { error: string }> => ipcRenderer.invoke('filter:save', e),
+  filterDelete: (id: string): Promise<{ ok: true } | { error: string }> => ipcRenderer.invoke('filter:delete', id),
+  filterSpec: (): Promise<UserSpec | null> => ipcRenderer.invoke('filter:spec'),
+  filterSpecPick: (): Promise<{ ok: true; versao: string; warnings: string[] } | { error: string } | null> => ipcRenderer.invoke('filter:specPick'),
+  filterSpecReset: (): Promise<{ ok: true } | { error: string }> => ipcRenderer.invoke('filter:specReset'),
   /** Baixa a thumb de um vídeo do YouTube pelo link. */
   coverFromLink: (link: string): Promise<CoverResult<{ path: string }>> => ipcRenderer.invoke('cover:fromLink', link),
   // ---------- Separar do fundo (src/main/separate.ts) ----------
@@ -309,6 +320,12 @@ const api = {
   /** Um som pronto (src/core/audio/sounds.ts) como arquivo WAV na pasta Música/Diretor. */
   soundReady: (id: string): Promise<import('../main/sounds').SoundFile | { error: string }> => ipcRenderer.invoke('sounds:ready', id),
   soundsSearch: (o: { query: string; kind?: import('../core/stockSounds').StockSoundKind }): Promise<{ sounds: import('../core/stockSounds').SoundResult[] } | { error: string }> => ipcRenderer.invoke('sounds:search', o),
+  soundsMine: (): Promise<import('../core/mySounds').MySound[]> => ipcRenderer.invoke('sounds:mine'),
+  soundsMineAdd: (o: { path: string; name?: string; credit?: string }): Promise<{ sound: import('../core/mySounds').MySound; already?: true } | { error: string }> => ipcRenderer.invoke('sounds:mineAdd', o),
+  soundsMinePick: (): Promise<string[]> => ipcRenderer.invoke('sounds:minePick'),
+  soundsMineRename: (id: string, name: string): Promise<import('../core/mySounds').MySound[] | { error: string }> => ipcRenderer.invoke('sounds:mineRename', id, name),
+  soundsMineKind: (id: string, kind: import('../core/mySounds').MySoundKind): Promise<import('../core/mySounds').MySound[] | { error: string }> => ipcRenderer.invoke('sounds:mineKind', id, kind),
+  soundsMineRemove: (id: string): Promise<import('../core/mySounds').MySound[] | { error: string }> => ipcRenderer.invoke('sounds:mineRemove', id),
   soundDownload: (id: string): Promise<import('../main/sounds').SoundFile | { error: string }> => ipcRenderer.invoke('sounds:download', id),
   /** O andamento e o tempo de cada batida (s do arquivo); null: sem batida clara. */
   /** Onde começa cada palavra, pelo som (s do arquivo). */

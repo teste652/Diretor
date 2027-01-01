@@ -6,7 +6,7 @@ import { stat } from 'node:fs/promises';
 import { constants as osConstants, setPriority } from 'node:os';
 import { basename, dirname, extname, join, resolve } from 'node:path';
 import { Readable } from 'node:stream';
-import { audioOnlyArgs, audioSources, hasAudio, buildFfmpegArgs, exportAudioFrames, fitLimiter, limiterScanArgs, type LoudnessMeasure, loudnessScanArgs, parseFfmpegProbe, parseLoudness, safeTarget } from '../core/export';
+import { audioOnlyArgs, audioSources, hasAudio, buildFfmpegArgs, exportAudioFrames, fitLimiter, limiterScanArgs, type LoudnessMeasure, loudnessScanArgs, loudnessToApply, parseFfmpegProbe, parseLoudness, volumeMode } from '../core/export';
 import { type SpeechMap, compileAudioPlan, duckPaths } from '../core/audio/plan';
 import { mixFileArgs, mixToFfmpeg, type MixRun } from './audioMix';
 import { candidateName } from '../core/exportSettings';
@@ -39,6 +39,7 @@ import { registerSeparate } from './separate';
 import { registerCover } from './cover';
 import { registerMoments } from './moments';
 import { registerStyles } from './styles';
+import { registerShortFilter } from './shortFilter';
 import { registerErases } from './erases';
 import { registerFrameReaders } from './frameReader';
 import { registerReferenceAnalyzer, type ReferenceRequest } from './referenceAnalyzer';
@@ -90,7 +91,7 @@ const downloader = registerDownloader({
 
 // Fotos da internet para o chat da IA (busca e download por id).
 registerPhotos();
-registerSounds();
+registerSounds({ probe: async (path) => (await probe(path)) ?? { error: 'Não consegui ler este som.' }, window: () => win });
 // Fontes do usuário (Documentos/Diretor/Fontes): carregadas junto com as embutidas; "+ Adicionar fonte" copia para lá.
 registerUserFonts(() => win);
 // Tela Projetos: lista, miniaturas e o salvar sozinho.
@@ -148,6 +149,7 @@ const separating = registerSeparate({ ffmpegPath: () => ffmpegPath() || null, ge
 // Tela Título e thumb: títulos e ideias pela IA, imagens pelo Codex e o recorte da pessoa.
 const moments = registerMoments(downloader.reader);
 const styles = registerStyles({ ffmpegPath: () => ffmpegPath() || null });
+registerShortFilter({ ffmpegPath: () => ffmpegPath() || null, window: () => win });
 const covers = registerCover({ still: cutouts.still, window: () => win, workDir: () => join(app.getPath('userData'), 'ia-thumb') });
 
 // Apagar do vídeo (riscos e manchas refeitos com os quadros vizinhos): conta pesada, num processo à parte.
@@ -1197,12 +1199,12 @@ ipcMain.handle('export:freePath', (_e, dir: string, name: string, taken: string[
 });
 
 /**
- * Primeira passada do volume (−14 LUFS das redes ou −16 do Confortável): mede o som que a
- * exportação vai ter. `limiter` (Alto): acha também o ganho que chega ao alvo com os picos segurados. Cancelável pelo mesmo número do pedido. { measure: null } = sem som para ajustar.
+ * Primeira passada do volume: mede o som que a exportação vai ter. Com `mode` (Confortável ou Redes sociais),
+ * acha também o ganho que chega ao volume dele com os picos segurados. Cancelável pelo mesmo número do pedido. { measure: null } = sem som para ajustar.
  */
 const scans = new Map<number, { cancel: () => void }>();
-ipcMain.handle('export:loudness', async (_e, reqId: number, project: Project, fps: number, target?: number, limiter?: boolean) => {
-  const goal = safeTarget(target);
+ipcMain.handle('export:loudness', async (_e, reqId: number, project: Project, fps: number, mode?: unknown) => {
+  const volume = volumeMode(mode) ?? 'original';
   if (!hasAudio(project)) return { measure: null };
   let cancelled = false;
   const ac = new AbortController();
@@ -1216,17 +1218,18 @@ ipcMain.handle('export:loudness', async (_e, reqId: number, project: Project, fp
     let failed = '';
     const scan = async (args: string[]) => {
       if (cancelled) return null;
-      const run = mixToFfmpeg(ffmpegPath(), plan, af.files, span.frame0, span.frames, args, target !== undefined);
+      const run = mixToFfmpeg(ffmpegPath(), plan, af.files, span.frame0, span.frames, args, volume !== 'original');
       mixes.add(run);
       scans.set(reqId, { cancel: () => ((cancelled = true), run.cancel()) });
       const r = await run.done;
       mixes.delete(run);
       if (r.code === -2) cancelled = true;
       else if (r.code !== 0) failed = `Não consegui medir o volume: ${r.stderr.trim().split('\n').slice(-3).join(' ')}`;
-      return r.code === 0 ? parseLoudness(r.stderr, goal) : null;
+      return r.code === 0 ? parseLoudness(r.stderr) : null;
     };
-    let measure = await scan(loudnessScanArgs(goal));
-    if (measure && limiter) measure = await fitLimiter(measure, goal, (gain) => scan(limiterScanArgs(gain)));
+    let measure = await scan(loudnessScanArgs());
+    const goal = loudnessToApply(volume, measure)?.target;
+    if (measure && goal !== undefined) measure = await fitLimiter(measure, goal, (gain) => scan(limiterScanArgs(gain)));
     if (cancelled) return { cancelled: true };
     if (failed) return { error: failed };
     return { measure };

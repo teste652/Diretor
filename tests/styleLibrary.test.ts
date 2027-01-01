@@ -1,63 +1,59 @@
-// Biblioteca de estilos do Completar pedido.
+// As antigas "Regras de estilo" do Completar pedido, que viram estilos de Mídia › Estilos.
 import { describe, expect, it } from 'vitest';
-import { analyzeRequest, composeBriefedPrompt } from '../src/core/briefing';
-import { allStyles, BUILTIN_STYLES, DEFAULT_SELECTED, emptyLibrary, parseLibrary, removeStyle, rulesFor, saveStyle, toggleStyle } from '../src/core/styleLibrary';
+import { BUILTIN_STYLES, DEFAULT_SELECTED, emptyLibrary, oldStyles, parseLibrary } from '../src/core/styleLibrary';
+import { filledBlocks, isWritten, parseStyle, presetPicks, styleEntry, styleFromRules, styleRequest } from '../src/core/videoStyle';
 
-const ctx = { width: 1080, height: 1920, formatChosen: true, clipCount: 0, media: [] };
+const made = (lib = emptyLibrary()) =>
+  oldStyles(lib).map(({ preset, on }, i) => styleFromRules({ id: `est_abc00${i}`, name: preset.name, at: i, summary: preset.hint, rules: preset.rules, kind: preset.builtIn ? 'pronto' : 'meu', always: on }));
 
 describe('estilos prontos', () => {
   it('Dinâmico, Showreel e Logo com máscara; da primeira vez, Dinâmico e Logo ligados', () => {
     expect(BUILTIN_STYLES.map((p) => p.name)).toEqual(['Dinâmico', 'Showreel', 'Logo com máscara']);
     expect(emptyLibrary().selected).toEqual(DEFAULT_SELECTED);
-    const rules = rulesFor(emptyLibrary());
-    expect(rules.find((r) => r.label === 'Ritmo (edição dinâmica)')?.value).toMatch(/3 a 5 s/);
-    expect(rules.some((r) => /máscara/.test(r.value))).toBe(true);
+    expect(oldStyles(emptyLibrary()).map((x) => [x.preset.name, x.on])).toEqual([['Dinâmico', true], ['Showreel', false], ['Logo com máscara', true]]);
   });
-  it('ligar e desligar muda o que entra no resumo', () => {
-    let lib = toggleStyle(emptyLibrary(), 'showreel');
-    expect(rulesFor(lib).some((r) => r.label === 'Ritmo (showreel)')).toBe(true);
-    lib = toggleStyle(toggleStyle(lib, 'dinamico'), 'logo');
-    expect(lib.selected).toEqual(['showreel']);
-    const b = analyzeRequest('cria um vídeo showreel de 15 segundos', { ...ctx, style: rulesFor(lib) });
-    const out = composeBriefedPrompt('x', b, {});
-    expect(out).toContain('Ritmo (showreel)');
-    expect(out).not.toContain('edição dinâmica');
+  it('cada regra antiga cai na parte certa do estilo, e o estilo continua editável como um escrito', () => {
+    const [dinamico, showreel, logo] = made();
+    expect(filledBlocks(dinamico)).toEqual(['cortes']);
+    expect(dinamico.blocks.cortes!.points.map((p) => p.text.slice(0, 20))).toEqual(['Algo diferente acont', 'Cortes no ritmo da m']);
+    expect(filledBlocks(showreel)).toEqual(['design', 'cortes', 'estrutura']);
+    expect(filledBlocks(logo)).toEqual(['animacoes']);
+    expect(logo.blocks.animacoes!.points[0].text).toMatch(/máscaras de fundo/);
+    expect(dinamico.source.kind).toBe('pronto');
+    expect(isWritten(dinamico)).toBe(true);
+    expect(parseStyle(JSON.parse(JSON.stringify(dinamico)))).toEqual(dinamico);
+    expect(styleRequest([{ style: dinamico, blocks: ['cortes'] }])).toContain('pronto do Diretor');
   });
-  it('rótulos repetidos ganham o nome do estilo e ids não se misturam', () => {
-    const lib = saveStyle(emptyLibrary(), 'Rápido', [{ id: 'x', label: 'Energia', value: 'tudo rápido' }], []);
-    const rules = rulesFor(lib);
-    const energia = rules.filter((r) => r.label.startsWith('Energia'));
-    expect(energia.map((r) => r.label)).toEqual(['Energia · Dinâmico', 'Energia · Rápido']);
-    expect(new Set(rules.map((r) => r.id)).size).toBe(rules.length);
+  it('os que estavam ligados já vêm marcados no vídeo novo; a parte que dois têm fica com o primeiro', () => {
+    const list = made().map(styleEntry);
+    expect(list.map((e) => !!e.always)).toEqual([true, false, true]);
+    expect(presetPicks(list)).toEqual([{ id: 'est_abc000', blocks: ['cortes'] }, { id: 'est_abc002', blocks: ['animacoes'] }]);
+    expect(presetPicks(list.map((e) => ({ ...e, always: true as const })))).toEqual([
+      { id: 'est_abc000', blocks: ['cortes'] },
+      { id: 'est_abc001', blocks: ['design', 'estrutura'] },
+      { id: 'est_abc002', blocks: ['animacoes'] },
+    ]);
+    expect(presetPicks(list.map(({ always: _a, ...e }) => e))).toEqual([]);
   });
 });
 
-describe('estilos da pessoa', () => {
-  it('salvar cria um estilo ligado no lugar dos que deram origem', () => {
-    const lib = saveStyle(emptyLibrary(), 'Meu showreel', [
-      { id: 'estilo-dinamico-ritmo', label: 'Ritmo', value: 'a cada 2 s' },
-      { id: 'estilo-logo-motion', label: 'Motion', value: '' },
-    ], DEFAULT_SELECTED);
-    expect(lib.selected).toEqual(['meu-meu-showreel']);
-    const mine = allStyles(lib).find((p) => p.id === 'meu-meu-showreel')!;
-    expect(mine.rules).toEqual([{ id: 'ritmo', label: 'Ritmo', value: 'a cada 2 s' }]);
-  });
-  it('mesmo nome substitui; apagar tira; os prontos não se apagam', () => {
-    let lib = saveStyle(emptyLibrary(), 'A', [{ id: 'r', label: 'R', value: '1' }]);
-    lib = saveStyle(lib, 'a', [{ id: 'r', label: 'R', value: '2' }]);
-    expect(lib.custom).toHaveLength(1);
-    expect(lib.custom[0].rules[0].value).toBe('2');
-    lib = removeStyle(lib, lib.custom[0].id);
-    expect(lib.custom).toHaveLength(0);
-    expect(removeStyle(lib, 'dinamico')).toBe(lib);
-  });
-  it('lê o que foi guardado, tolera lixo e traz o "Meu estilo" antigo', () => {
-    const saved = JSON.parse(JSON.stringify(saveStyle(emptyLibrary(), 'X', [{ id: 'r', label: 'R', value: 'v' }])));
-    expect(parseLibrary(saved)).toEqual(saved);
+describe('estilos que a pessoa tinha guardado no resumo', () => {
+  it('viram estilos dela, com o que estava ligado; regra vazia e lixo ficam de fora', () => {
+    const saved = { custom: [{ id: 'meu-rapido', name: 'Rápido', hint: '', rules: [{ id: 'x', label: 'Energia', value: 'tudo rápido' }, { id: 'y', label: 'Cor', value: ' ' }] }, { id: 'oco', name: 'Oco', rules: [] }], selected: ['meu-rapido', 'nao-existe', 'logo', 'logo'] };
+    const lib = parseLibrary(saved);
+    expect(lib.selected).toEqual(['meu-rapido', 'logo']);
+    const mine = made(lib).find((s) => s.name === 'Rápido')!;
+    expect(mine.source.kind).toBe('meu');
+    expect(mine.always).toBe(true);
+    expect(mine.blocks.cortes!.points).toEqual([{ text: 'tudo rápido' }]);
+    expect(made(lib).some((s) => s.name === 'Oco')).toBe(false);
     expect(parseLibrary('lixo')).toEqual(emptyLibrary());
-    expect(parseLibrary({ selected: ['nao-existe', 'logo', 'logo'] }).selected).toEqual(['logo']);
+  });
+  it('o "Meu estilo" mais antigo (só regras) também vem, ligado sozinho', () => {
     const legacy = parseLibrary(null, [{ id: 'ritmo', label: 'Ritmo', value: 'meu ritmo' }]);
     expect(legacy.selected).toEqual(['meu']);
-    expect(rulesFor(legacy)[0].value).toBe('meu ritmo');
+    const all = made(legacy);
+    expect(all.filter((s) => s.always).map((s) => s.name)).toEqual(['Meu estilo']);
+    expect(all.at(-1)!.blocks.cortes!.points[0].text).toBe('meu ritmo');
   });
 });

@@ -6,7 +6,7 @@ import { useSyncExternalStore } from 'react';
 import { type SceneSolve, type SolveData, areaOnVideo, solveStore } from '../core/glue';
 import { type CornerFile, solveCorners } from '../core/cornerTrack';
 import { type MediaItem, type Project, type VideoClip, findClip, in3D } from '../core/model';
-import type { SurfaceModel } from '../core/surface';
+import type { FollowModel } from '../core/surface';
 import { sourceEnd, toSource, toTimeline } from '../core/speed';
 
 export interface SolveJob {
@@ -56,7 +56,7 @@ export const solving = {
    * Acha o 3D do que está dentro de `area` (px do projeto, do canto de cima à esquerda) no vídeo `clipId`, no instante
    * `t`. `span`: só este trecho da linha do tempo (sem ele, o clipe). Um pedido igual devolve a mesma tarefa.
    */
-  start(p: Project, clipId: string, t: number, area: [number, number][], kind: SceneSolve['kind'], span?: { start: number; end: number }, model?: SurfaceModel): SolveJob | { error: string } {
+  start(p: Project, clipId: string, t: number, area: [number, number][], kind: SceneSolve['kind'], span?: { start: number; end: number }, model?: FollowModel): SolveJob | { error: string } {
     const api = window.diretor;
     if (!api?.solveStart) return { error: 'Só funciona no aplicativo.' };
     const c = findClip(p, clipId);
@@ -67,7 +67,7 @@ export const solving = {
     if (!media || media.still) return { error: 'O arquivo deste vídeo não está no projeto.' };
     const at = Math.min(c.start + Math.max(0, c.duration - 1 / p.settings.fps), Math.max(c.start, t));
     const part = areaOnVideo(p, c, area, at);
-    if (!part || area.length < 3) return { error: 'Marque a área em volta do objeto.' };
+    if (!part || area.length < (model === 'edge' ? 2 : 3)) return { error: 'Marque a área em volta do objeto.' };
     const xs = part.map((q) => q[0]);
     const ys = part.map((q) => q[1]);
     if (Math.min(...xs) > 0.98 || Math.max(...xs) < 0.02 || Math.min(...ys) > 0.98 || Math.max(...ys) < 0.02) return { error: 'A área está fora do vídeo.' };

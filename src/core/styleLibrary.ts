@@ -1,7 +1,6 @@
-// Biblioteca de estilos do Completar pedido: modelos de edição feitos uma vez e reaproveitados
-// ("Dinâmico", "Showreel", "Logo com máscara"...). A pessoa liga um ou mais no resumo, e as
-// regras deles entram no pedido de todo vídeo novo. Os prontos podem ser ajustados; os dela
-// nascem do resumo ("Salvar como estilo"). Aqui só a lógica pura; o armazenamento fica no chat.
+// As antigas "Regras de estilo" do Completar pedido ("Dinâmico", "Showreel", "Logo com máscara" e as que a pessoa
+// guardou pelo resumo). Hoje elas são estilos de Mídia › Estilos: aqui ficam os prontos e a leitura do que estava
+// guardado, para a passagem de um para o outro (stylesStudio.ts, uma vez só).
 
 import { DEFAULT_STYLE, type StyleRule } from './briefing';
 
@@ -108,56 +107,9 @@ export function allStyles(lib: StyleLibrary): StylePreset[] {
   return [...BUILTIN_STYLES, ...lib.custom];
 }
 
-/**
- * As regras dos estilos ligados, na ordem, prontas para o resumo. Cada id leva o estilo
- * (para dois estilos com "Ritmo" não se misturarem) e o rótulo repetido ganha o nome do estilo.
- */
-export function rulesFor(lib: StyleLibrary): StyleRule[] {
-  const styles = allStyles(lib);
-  const out: StyleRule[] = [];
-  const labels = new Map<string, number>();
-  const chosen = lib.selected.map((id) => styles.find((p) => p.id === id)).filter((p): p is StylePreset => !!p);
-  for (const p of chosen) for (const r of p.rules) labels.set(r.label, (labels.get(r.label) ?? 0) + 1);
-  for (const p of chosen)
-    for (const r of p.rules) {
-      if (!r.value.trim()) continue;
-      out.push({ id: `${p.id}-${r.id}`, label: (labels.get(r.label) ?? 0) > 1 ? `${r.label} · ${p.name}` : r.label, value: r.value });
-    }
-  return out;
-}
-
-export function toggleStyle(lib: StyleLibrary, id: string): StyleLibrary {
-  const on = lib.selected.includes(id);
-  return { ...lib, selected: on ? lib.selected.filter((x) => x !== id) : [...lib.selected, id] };
-}
-
-const slug = (s: string) =>
-  s
-    .normalize('NFD')
-    .replace(/[̀-ͯ]/g, '')
-    .toLowerCase()
-    .replace(/[^a-z0-9]+/g, '-')
-    .replace(/^-|-$/g, '') || 'estilo';
-
-/**
- * Guarda as regras como um estilo da pessoa (com o mesmo nome, substitui) e deixa só ele ligado
- * no lugar dos que deram origem às regras. Regras vazias ficam de fora.
- */
-export function saveStyle(lib: StyleLibrary, name: string, rules: StyleRule[], replacing: string[] = []): StyleLibrary {
-  const clean = name.trim().slice(0, 40) || 'Meu estilo';
-  const kept = rules.filter((r) => r.value.trim()).map((r, i) => ({ id: slug(r.label) || `regra-${i + 1}`, label: r.label, value: r.value.trim() }));
-  const same = lib.custom.find((p) => p.name.toLowerCase() === clean.toLowerCase());
-  const builtInIds = new Set(BUILTIN_STYLES.map((p) => p.id));
-  let id = same?.id ?? `meu-${slug(clean)}`;
-  while (!same && (builtInIds.has(id) || lib.custom.some((p) => p.id === id))) id += '-2';
-  const preset: StylePreset = { id, name: clean, hint: kept.map((r) => r.label).join(', '), rules: kept };
-  const custom = same ? lib.custom.map((p) => (p.id === id ? preset : p)) : [...lib.custom, preset];
-  const selected = [...lib.selected.filter((x) => !replacing.includes(x) && x !== id), id];
-  return { ...lib, custom, selected };
-}
-
-/** Tira um estilo da pessoa (os prontos ficam). */
-export function removeStyle(lib: StyleLibrary, id: string): StyleLibrary {
-  if (BUILTIN_STYLES.some((p) => p.id === id)) return lib;
-  return { ...lib, custom: lib.custom.filter((p) => p.id !== id), selected: lib.selected.filter((x) => x !== id) };
+/** Os estilos antigos, na ordem, com quais estavam ligados: viram estilos de Mídia › Estilos (uma vez só). */
+export function oldStyles(lib: StyleLibrary): { preset: StylePreset; on: boolean }[] {
+  return allStyles(lib)
+    .map((preset) => ({ preset: { ...preset, rules: preset.rules.filter((r) => r.value.trim()) }, on: lib.selected.includes(preset.id) }))
+    .filter((x) => x.preset.rules.length > 0);
 }

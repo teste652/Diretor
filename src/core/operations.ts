@@ -95,6 +95,8 @@ import {
   SHAPE_SIZE_MAX,
   SHAPE_TYPES,
   SOLID_BEVEL_MAX,
+  SOLID_ROUND_MAX,
+  COUNTER_STEP_MAX,
   SOLID_DEPTH_MAX,
   dropBrokenMattes,
   dropBrokenParents,
@@ -264,6 +266,7 @@ import {
 } from './maskEdges';
 import { DEFAULT_VOICE, type VoiceSettings, voiceErrors } from './audio/voice';
 import { type ClipSoundFx, isSoundFxPreset, mergeSoundFx, normalizeSoundFx, SOUND_FX_IDS, soundFxErrors, soundFxName, soundFxPreset } from './audio/soundFx';
+import { echoErrors, type EchoPatch, mergeEcho } from './audio/echo';
 import { mergeTone, toneErrors, type ToneKey } from './audio/tone';
 import { normalizeBeats, normalizeForce } from './beats';
 import { FOLLOW_TOLERANCE_MAX, FOLLOW_TOLERANCE_MIN, type FollowTarget, followOps, trackStore } from './tracking';
@@ -365,7 +368,7 @@ export type ClipChanges = {
   /** Legenda: o emoji em cima ("" tira). */
   emoji?: string;
   /** Título: o contador (o # do texto vira o número da prop `count`); null tira o contador e o número. */
-  counter?: { decimals?: number } | null;
+  counter?: { decimals?: number; step?: number } | null;
   /** Título: a Posição X é a borda esquerda ou direita do texto (null: o meio). */
   anchor?: ShapeAnchor | null;
   /** Imagem: encaixe no quadro (Preencher, Ajustar ou Original). */
@@ -388,6 +391,8 @@ export type ClipChanges = {
   soundFx?: Partial<ClipSoundFx> | null;
   /** Vídeo e música: equalizador e tom (só os campos que mudam; um campo null volta ao normal; null tira tudo). */
   tone?: Partial<Record<ToneKey, number | null>> | null;
+  /** Eco numa frase (vídeo e áudio): from/to (s do clipe), gap, times, volume, drop e muffle; null tira. */
+  echo?: EchoPatch | null;
   /**
    * Vídeo, imagem e forma: efeito de vídeo DENTRO do clipe (só nele, não no que está embaixo nem nos textos): o modelo
    * (os mesmos de addEffect), a força (0 a 100) e o trecho from/to (s do clipe; sem eles, fica o de agora ou o clipe
@@ -646,7 +651,7 @@ export type NewClipSpec = {
   /** Segue esta camada 3D ou câmera. */
   parentId?: string;
   /** Só na forma: é um grupo (invisível), com o ponto do meio (px, a partir do meio do quadro). Use a operação group. */
-  group?: { x: number; y: number; map?: MapInfo; chat?: ChatInfo };
+  group?: { x: number; y: number; together?: boolean; map?: MapInfo; chat?: ChatInfo };
   /** Só na forma: é uma Onda em círculo (src/core/waveSpec.ts), a transição entre duas camadas ou grupos. */
   wave?: Partial<WaveSpec>;
   /** Volume (título, forma e imagem 3D). */
@@ -657,7 +662,7 @@ export type NewClipSpec = {
   words?: WordStyle[];
   emoji?: string;
   /** Título: contador (o # do texto vira o número da prop `count`) e a âncora da Posição X. */
-  counter?: { decimals?: number };
+  counter?: { decimals?: number; step?: number };
   anchor?: ShapeAnchor;
   /** Vídeo: um quadro parado (o do instante `in` do arquivo), sem som, pelo tempo de `duration` (padrão 3 s). */
   freeze?: boolean;
@@ -994,7 +999,7 @@ export type Op =
    * no grupo e não aparecia ("on" liga, "drop" apaga). Máscara, molde, sombra, desfoque (shape.blur), mistura, efeito
    * de vídeo e rastro do grupo são os mesmos campos de qualquer camada (updateClip, setMatte...).
    */
-  | { op: 'setGroupLook'; clipId: string; clipBy?: string | null; restore?: 'on' | 'drop'; sound?: GroupSound | null }
+  | { op: 'setGroupLook'; clipId: string; clipBy?: string | null; restore?: 'on' | 'drop'; sound?: GroupSound | null; together?: boolean }
   /** Menos keyframes para o mesmo movimento (erro até `tolerance` px, padrão 0,5) e, com `smooth` (0 a 100), mais macio. */
   | { op: 'simplifyKeyframes'; clipId: string; props?: string[]; tolerance?: number; smooth?: number }
   /** Soma `by` ao valor fixo ou a todos os keyframes da propriedade, sem mudar as curvas (o caminho inteiro anda). */
@@ -1173,10 +1178,10 @@ const CAPTION_PRESET_NAMES: CaptionPreset[] = CAPTION_PRESET_IDS;
 const PRESET_LIST = CAPTION_PRESET_IDS.join(', ');
 const COLOR_RE = /^(#[0-9a-f]{3,4}|#[0-9a-f]{6}|#[0-9a-f]{8}|(rgb|rgba|hsl|hsla)\([\d\s.,%+-]+\)|[a-z]{3,24})$/i;
 const STYLE_KEYS = ['fontFamily', 'fontSize', 'fontWeight', 'color', 'background', 'align', 'shadow', 'stroke', 'strokeWidth', 'stroke2', 'stroke2Width', 'caps', 'accent', 'wrap', 'letterSpacing', 'wordSpacing', 'lineHeight', 'glow', 'neon', 'box', 'fit'];
-const CHANGE_KEYS = ['name', 'start', 'duration', 'in', 'speed', 'text', 'style', 'preset', 'muted', 'fadeIn', 'fadeOut', 'threeD', 'parentId', 'solid', 'shape', 'mask', 'matte', 'emphasis', 'words', 'emoji', 'counter', 'anchor', 'fit', 'front', 'cutoutTune', 'cutout', 'row', 'behind', 'textFx', 'morph', 'effect', 'soundFx', 'tone', 'videoFx', 'blend', 'blur', 'sceneLight', 'wave', 'shadow', 'shadow2', 'shadow3', 'repeat', 'motionBlur', 'level', 'fogColor', 'colorKey', 'flipX', 'flipY', 'ownPerspective', 'track'];
+const CHANGE_KEYS = ['name', 'start', 'duration', 'in', 'speed', 'text', 'style', 'preset', 'muted', 'fadeIn', 'fadeOut', 'threeD', 'parentId', 'solid', 'shape', 'mask', 'matte', 'emphasis', 'words', 'emoji', 'counter', 'anchor', 'fit', 'front', 'cutoutTune', 'cutout', 'row', 'behind', 'textFx', 'morph', 'effect', 'soundFx', 'tone', 'echo', 'videoFx', 'blend', 'blur', 'sceneLight', 'wave', 'shadow', 'shadow2', 'shadow3', 'repeat', 'motionBlur', 'level', 'fogColor', 'colorKey', 'flipX', 'flipY', 'ownPerspective', 'track'];
 const TRACK_HELP = 'track vale só para áudio: "voice" (voz, abaixa a música), "sounds" (som) ou "music" (música).';
 /** Campos de updateClip que aceitam null (tirar). */
-const NULLABLE_KEYS = ['words', 'parentId', 'solid', 'mask', 'matte', 'counter', 'anchor', 'textFx', 'morph', 'soundFx', 'tone', 'videoFx', 'blend', 'blur', 'sceneLight', 'shadow', 'shadow2', 'shadow3', 'repeat', 'motionBlur', 'level', 'fogColor', 'colorKey', 'flipX', 'flipY', 'ownPerspective'];
+const NULLABLE_KEYS = ['words', 'parentId', 'solid', 'mask', 'matte', 'counter', 'anchor', 'textFx', 'morph', 'soundFx', 'tone', 'echo', 'videoFx', 'blend', 'blur', 'sceneLight', 'shadow', 'shadow2', 'shadow3', 'repeat', 'motionBlur', 'level', 'fogColor', 'colorKey', 'flipX', 'flipY', 'ownPerspective'];
 /** A faixa do clipe novo: a Sons, quando pedida, ou a do tipo dele. */
 const specTrack = (p: Project, s: Pick<NewClipSpec, 'kind' | 'track'>) => (s.track ? soundLaneTrack(p, s.track) : trackForKind(p, s.kind));
 const CLIP_SPEC_KEYS = ['kind', 'track', 'id', 'name', 'start', 'duration', 'text', 'mediaId', 'in', 'speed', 'style', 'preset', 'shape', 'threeD', 'parentId', 'group', 'solid', 'mask', 'matte', 'emphasis', 'words', 'emoji', 'counter', 'anchor', 'fit', 'front', 'cutoutTune', 'cutout', 'row', 'behind', 'textFx', 'morph', 'effect', 'soundFx', 'blend', 'blur', 'sceneLight', 'wave', 'shadow', 'shadow2', 'shadow3', 'repeat', 'motionBlur', 'level', 'fogColor', 'colorKey', 'flipX', 'flipY', 'ownPerspective', 'freeze'];
@@ -1186,7 +1191,7 @@ const MATTE_FIELDS = ['clipId', 'mode', 'invert'];
 const SHAPE_KEYS = ['keyboard', 'type', 'width', 'height', 'radius', 'color', 'color2', 'angle', 'radial', 'radialX', 'radialY', 'radialReach', 'color3At', 'stroke', 'strokeWidth', 'hollow', 'blur', 'color3', 'spin', 'pattern', 'lights', 'points', 'smooth', 'bend', 'sCurve', 'd', 'evenodd', 'from', 'to', 'drawStart', 'drawBack', 'tip', 'tail', 'dash', 'gap', 'dashMove', 'linkA', 'linkB', 'glass'];
 const PATTERN_KEYS = ['type', 'color', 'size', 'width', 'moveX', 'moveY', 'fade', 'react'];
 const FX_PICK_KEYS = ['effect', 'duration', 'amount', 'colors', 'soft', ...CURVE_KEYS, ...FX_EXTRA_KEYS, ...TYPING_KEYS];
-const SOLID_KEYS = ['depth', 'bevel', 'material', 'side', 'sideBack', 'drawn'];
+const SOLID_KEYS = ['depth', 'bevel', 'material', 'side', 'sideBack', 'drawn', 'round'];
 /** Campos aceitos em cada operação (além de "op"): um campo com nome errado é recusado, não ignorado. */
 const OP_KEYS: Record<Op['op'], string[]> = {
   addMedia: ['media'],
@@ -1246,7 +1251,7 @@ const OP_KEYS: Record<Op['op'], string[]> = {
   setWordStarts: ['mediaId', 'words'],
   group: ['clipIds', 'id', 'name'],
   ungroup: ['clipId'],
-  setGroupLook: ['clipId', 'clipBy', 'restore', 'sound'],
+  setGroupLook: ['clipId', 'clipBy', 'restore', 'sound', 'together'],
   simplifyKeyframes: ['clipId', 'props', 'tolerance', 'smooth'],
   offsetProperty: ['clipId', 'prop', 'by'],
   freezeFrame: ['clipId', 'at', 'duration', 'push'],
@@ -1421,9 +1426,10 @@ function validateTitleExtras(kind: ClipKind, f: { counter?: unknown; anchor?: un
   if (kind !== 'title') return push('invalid_param', 'counter vale só para título, e anchor para título e forma.');
   if (f.counter !== undefined && f.counter !== null) {
     const c = f.counter as Record<string, unknown>;
-    if (!isObj(c) || Object.keys(c).some((k) => k !== 'decimals')) push('invalid_param', 'counter deve ser {decimals?} (casas depois da vírgula) ou null.');
+    if (!isObj(c) || Object.keys(c).some((k) => k !== 'decimals' && k !== 'step')) push('invalid_param', 'counter deve ser {decimals?, step?} (casas depois da vírgula; de quanto em quanto o número anda) ou null.');
     else if (c.decimals !== undefined && (!Number.isInteger(c.decimals) || (c.decimals as number) < 0 || (c.decimals as number) > COUNTER_DECIMALS_MAX))
       push('out_of_range', `counter.decimals vai de 0 a ${COUNTER_DECIMALS_MAX}.`);
+    if (isObj(c) && c.step !== undefined && (!isNum(c.step) || c.step < 0 || c.step > COUNTER_STEP_MAX)) push('out_of_range', `counter.step (de quanto em quanto) vai de 0 (sem pular) a ${COUNTER_STEP_MAX}.`);
   }
   if (f.anchor !== undefined && f.anchor !== null && !TEXT_ANCHORS.includes(f.anchor as TextAnchor)) push('invalid_param', 'anchor: left (a Posição X é a borda esquerda do texto), right ou null (o meio).');
 }
@@ -1853,13 +1859,16 @@ function validateTextFx(kind: ClipKind, v: unknown, push: (code: OpError['code']
   }
 }
 
-function validateSolid(v: unknown, push: (code: OpError['code'], m: string) => void): void {
+/** `round`: a borda do volume de agora é arredondada. */
+function validateSolid(v: unknown, round: boolean, push: (code: OpError['code'], m: string) => void): void {
   if (v === undefined || v === null) return;
-  if (!isObj(v)) return push('invalid_param', 'solid deve ser um objeto {depth?, bevel?, material?, side?, sideBack?, drawn?} ou null.');
+  if (!isObj(v)) return push('invalid_param', 'solid deve ser um objeto {depth?, bevel?, material?, side?, sideBack?, drawn?, round?} ou null.');
   for (const k of Object.keys(v)) if (!SOLID_KEYS.includes(k)) push('invalid_param', `solid.${k} não existe (use ${SOLID_KEYS.join(', ')}).`);
   const so = v as Partial<Record<keyof Solid3D, unknown>>;
   if (so.depth !== undefined && (!isNum(so.depth) || so.depth < 0 || so.depth > SOLID_DEPTH_MAX)) push('out_of_range', `solid.depth (profundidade) vai de 0 a ${SOLID_DEPTH_MAX} px.`);
-  if (so.bevel !== undefined && (!isNum(so.bevel) || so.bevel < 0 || so.bevel > SOLID_BEVEL_MAX)) push('out_of_range', `solid.bevel (chanfro) vai de 0 a ${SOLID_BEVEL_MAX} px.`);
+  if (so.round !== undefined && typeof so.round !== 'boolean') push('invalid_param', 'solid.round (borda arredondada) deve ser true ou false.');
+  const edge = so.round === false || (so.round === undefined && !round) ? SOLID_BEVEL_MAX : SOLID_ROUND_MAX;
+  if (so.bevel !== undefined && (!isNum(so.bevel) || so.bevel < 0 || so.bevel > edge)) push('out_of_range', `solid.bevel (${edge === SOLID_ROUND_MAX ? 'raio da borda arredondada' : 'chanfro'}) vai de 0 a ${edge} px${edge === SOLID_ROUND_MAX ? '' : ` (com solid.round true, até ${SOLID_ROUND_MAX})`}.`);
   if (so.drawn !== undefined && typeof so.drawn !== 'boolean') push('invalid_param', 'solid.drawn (manter o desenho do texto) deve ser true ou false.');
   if (so.material !== undefined && !MATERIALS_3D.includes(so.material as Solid3D['material'])) push('invalid_param', `solid.material: ${MATERIALS_3D.join(', ')}.`);
   if (so.side !== undefined && (!isStr(so.side) || (so.side !== '' && !COLOR_RE.test(so.side.trim())))) push('invalid_param', 'solid.side (cor da lateral) deve ser uma cor CSS ou "" (automática).');
@@ -2012,7 +2021,7 @@ function validate3dFields(
   }
   if (f.solid !== undefined) {
     if (!isSolidKind(c.kind)) push('invalid_param', 'solid (volume 3D) vale só para título, forma e imagem.');
-    else validateSolid(f.solid, push);
+    else validateSolid(f.solid, !!(c.id && (findClip(p, c.id) as ShapeClip | undefined)?.solid?.round), push);
   }
 }
 
@@ -2252,6 +2261,10 @@ export function validateOp(p: Project, o: Op, index = 0): OpError[] {
           if (isFrozen(c)) push('invalid_param', 'O quadro parado não tem som (não leva equalizador).');
           else for (const m of toneErrors(ch.tone)) push('invalid_param', m);
         }
+        if (ch.echo !== undefined) {
+          if (isFrozen(c)) push('invalid_param', 'O quadro parado não tem som (não leva eco).');
+          else if (isNum(dur)) for (const m of echoErrors(ch.echo, c.echo, dur)) push('invalid_param', m);
+        }
         for (const k of ['fadeIn', 'fadeOut'] as const) {
           const v = ch[k];
           if (v !== undefined && (!isNum(v) || v < 0 || v > 10)) push('out_of_range', `${k} vai de 0 a 10 s.`);
@@ -2262,7 +2275,7 @@ export function validateOp(p: Project, o: Op, index = 0): OpError[] {
         if (isNum(fi) && isNum(fo) && isNum(dur) && fi + fo > dur + EPS) push('out_of_range', 'fadeIn + fadeOut não cabem no pedaço.');
       } else if (c.kind === 'sfx') {
         // O bloco de efeito de som: só o modelo e a força (o trecho é o próprio bloco).
-        if (ch.in !== undefined || ch.muted !== undefined || ch.fadeIn !== undefined || ch.fadeOut !== undefined || ch.speed !== undefined || ch.text !== undefined || ch.style !== undefined || ch.tone !== undefined)
+        if (ch.in !== undefined || ch.muted !== undefined || ch.fadeIn !== undefined || ch.fadeOut !== undefined || ch.speed !== undefined || ch.text !== undefined || ch.style !== undefined || ch.tone !== undefined || ch.echo !== undefined)
           push('invalid_param', 'O bloco de efeito de som só muda o tempo (start, duration) e o soundFx (preset, amount).');
         if (ch.soundFx === null) push('invalid_param', 'Para tirar o bloco de efeito de som, use removeClip.');
         else if (ch.soundFx !== undefined) {
@@ -2270,8 +2283,8 @@ export function validateOp(p: Project, o: Op, index = 0): OpError[] {
           if (isObj(ch.soundFx) && (ch.soundFx.from !== undefined || ch.soundFx.to !== undefined)) push('invalid_param', 'soundFx.from/to não valem no bloco: mude start e duration.');
         }
       } else {
-        if (ch.in !== undefined || ch.muted !== undefined || ch.fadeIn !== undefined || ch.fadeOut !== undefined || ch.speed !== undefined || ch.soundFx !== undefined || ch.tone !== undefined)
-          push('invalid_param', 'in, speed, muted, fadeIn, fadeOut, soundFx e tone só valem para vídeo e áudio.');
+        if (ch.in !== undefined || ch.muted !== undefined || ch.fadeIn !== undefined || ch.fadeOut !== undefined || ch.speed !== undefined || ch.soundFx !== undefined || ch.tone !== undefined || ch.echo !== undefined)
+          push('invalid_param', 'in, speed, muted, fadeIn, fadeOut, soundFx, tone e echo só valem para vídeo e áudio.');
         if ((ch.text !== undefined || ch.style !== undefined) && c.kind !== 'title' && c.kind !== 'caption') push('invalid_param', 'text e style valem só para título e legenda.');
         if (ch.text !== undefined && (!isStr(ch.text) || ch.text.length > MAX_TEXT)) push('invalid_param', `text deve ser um texto (até ${MAX_TEXT} caracteres).`);
         validateStyle(ch.style, push);
@@ -3092,9 +3105,10 @@ export function validateOp(p: Project, o: Op, index = 0): OpError[] {
         push('invalid_param', 'Esta camada não é um grupo.');
         break;
       }
-      for (const k of Object.keys(o)) if (!['op', 'clipId', 'clipBy', 'restore', 'sound'].includes(k)) push('invalid_param', `Campo desconhecido: ${k} (use clipBy, sound e restore).`);
+      for (const k of Object.keys(o)) if (!['op', 'clipId', 'clipBy', 'restore', 'sound', 'together'].includes(k)) push('invalid_param', `Campo desconhecido: ${k} (use clipBy, sound, together e restore).`);
+      if (o.together !== undefined && typeof o.together !== 'boolean') push('invalid_param', 'together deve ser true (as camadas do grupo ficam seguidas na ordem) ou false.');
       if (o.sound !== undefined && o.sound !== null && !readGroupSound(o.sound)) push('invalid_param', `sound: {"id","volume"?(dB)} com um dos sons prontos (${READY_SOUNDS.map((x) => x.id).join(', ')}), ou null.`);
-      if (o.clipBy === undefined && o.restore === undefined && o.sound === undefined) push('invalid_param', 'Diga o que mudar: clipBy (o id de uma forma de dentro do grupo, ou null), sound ou restore ("on" ou "drop").');
+      if (o.clipBy === undefined && o.restore === undefined && o.sound === undefined && o.together === undefined) push('invalid_param', 'Diga o que mudar: clipBy (o id de uma forma de dentro do grupo, ou null), sound, together ou restore ("on" ou "drop").');
       if (o.clipBy !== undefined && o.clipBy !== null) {
         const by = isStr(o.clipBy) ? findClip(p, o.clipBy) : undefined;
         if (!by) push('target_not_found', `Camada "${String(o.clipBy)}" não existe.`);
@@ -4763,7 +4777,7 @@ function withStyle(base: TextStyle, patch: Partial<TextStyle> | undefined): Text
   return out;
 }
 
-const roundSolid = (v: Solid3D): Solid3D => ({ depth: Math.round(v.depth * 10) / 10, bevel: Math.round(v.bevel * 10) / 10, material: v.material, ...(v.side ? { side: v.side } : {}), ...(v.sideBack ? { sideBack: v.sideBack } : {}), ...(v.drawn ? { drawn: true } : {}) });
+const roundSolid = (v: Solid3D): Solid3D => ({ depth: Math.round(v.depth * 10) / 10, bevel: Math.round(v.bevel * 10) / 10, material: v.material, ...(v.side ? { side: v.side } : {}), ...(v.sideBack ? { sideBack: v.sideBack } : {}), ...(v.drawn ? { drawn: true } : {}), ...(v.round ? { round: true } : {}) });
 /** Os tipos de clipe que ganham volume 3D. */
 const isSolidKind = (k: ClipKind) => k === 'title' || k === 'shape' || k === 'image';
 const roundShape = (v: ShapeSpec): ShapeSpec => {
@@ -4841,7 +4855,7 @@ function applyPrimitive(p: Project, o: Op): void {
           duration: wave && s.duration === undefined ? WAVE_DURATION : dur(),
           ...(wave ? { wave } : {}),
           shape: roundShape(normalizeShape(look)),
-          ...(s.group ? { group: { x: s.group.x, y: s.group.y, ...(readMapInfo(s.group.map) ? { map: readMapInfo(s.group.map)! } : {}), ...(readChatInfo(s.group.chat) ? { chat: readChatInfo(s.group.chat)! } : {}) } } : {}),
+          ...(s.group ? { group: { x: s.group.x, y: s.group.y, ...(s.group.together ? { together: true as const } : {}), ...(readMapInfo(s.group.map) ? { map: readMapInfo(s.group.map)! } : {}), ...(readChatInfo(s.group.chat) ? { chat: readChatInfo(s.group.chat)! } : {}) } } : {}),
           ...(s.anchor && !s.group && look.type !== 'path' ? { anchor: s.anchor } : {}),
           ...l3d,
           ...(s.solid ? { solid: roundSolid(normalizeSolid({ ...DEFAULT_SOLID, ...s.solid })!) } : {}),
@@ -5030,6 +5044,11 @@ function applyPrimitive(p: Project, o: Op): void {
           const tone = mergeTone(c.tone, s.tone);
           if (tone) c.tone = tone;
           else delete c.tone;
+        }
+        if (s.echo !== undefined) {
+          const echo = mergeEcho(c.echo, s.echo, c.duration);
+          if (echo) c.echo = echo;
+          else delete c.echo;
         }
       } else if (c.kind === 'title' || c.kind === 'caption') {
         if (s.text !== undefined) c.text = s.text;
@@ -5262,6 +5281,7 @@ function applyPrimitive(p: Project, o: Op): void {
         ...(v.speed !== undefined && v.speed !== 1 ? { speed: v.speed } : {}),
         ...(v.soundFx ? { soundFx: structuredClone(v.soundFx) } : {}),
         ...(v.tone ? { tone: { ...v.tone } } : {}),
+        ...(v.echo ? { echo: { ...v.echo } } : {}),
       };
       // O som (volume, entrada e saída, efeito) foi para o áudio: o vídeo fica mudo e sem as marcas de som.
       v.muted = true;
@@ -5270,6 +5290,7 @@ function applyPrimitive(p: Project, o: Op): void {
       v.fadeOut = 0;
       delete v.soundFx;
       delete v.tone;
+      delete v.echo;
       if (v.props.volume) v.props.volume = { value: 0, keyframes: [] };
       p.clips.splice(i + 1, 0, audio);
       return;
@@ -5549,6 +5570,10 @@ function applyPrimitive(p: Project, o: Op): void {
         if (sound) g.sound = sound;
         else delete g.sound;
       }
+      if (o.together !== undefined) {
+        if (o.together) g.together = true;
+        else delete g.together;
+      }
       const kept = o.restore ? g.unused : undefined;
       if (o.restore) delete g.unused;
       c.group = g;
@@ -5827,6 +5852,7 @@ export function describeOp(o: Op): string {
       if (o.set.effect !== undefined) return o.set.effect.preset ? `Trocar efeito: ${effectName(o.set.effect.preset)}` : o.set.effect.camera !== undefined ? 'Letreiros da câmera' : 'Editar efeito';
       if (o.set.mask !== undefined) return o.set.mask === null ? 'Tirar a máscara' : 'Máscara';
       if (o.set.soundFx !== undefined) return o.set.soundFx === null ? 'Tirar o efeito de som' : o.set.soundFx.preset ? `Efeito de som: ${soundFxName(o.set.soundFx.preset)}` : o.set.soundFx.amount === undefined ? 'Trecho do efeito de som' : 'Força do efeito de som';
+      if (o.set.echo !== undefined) return o.set.echo === null ? 'Tirar o eco da frase' : 'Eco na frase';
       if (o.set.tone !== undefined) return o.set.tone === null ? 'Som sem equalizador' : 'Equalizador e tom';
       if (o.set.videoFx !== undefined) return o.set.videoFx === null ? 'Tirar o efeito do clipe' : o.set.videoFx.preset ? `Efeito no clipe: ${effectName(o.set.videoFx.preset)}` : o.set.videoFx.amount === undefined ? 'Trecho do efeito' : 'Força do efeito';
       if (o.set.speed !== undefined && isNum(o.set.speed)) return `Velocidade ${speedLabel(normalizeSpeed(o.set.speed))}`;
@@ -5903,7 +5929,7 @@ export function describeOp(o: Op): string {
     case 'ungroup':
       return 'Desagrupar';
     case 'setGroupLook':
-      return o.restore === 'on' ? 'Ligar o visual do grupo' : o.restore === 'drop' ? 'Apagar o visual antigo do grupo' : o.clipBy ? 'Recortar pela forma' : 'Tirar o recorte pela forma';
+      return o.together !== undefined ? (o.together ? 'Juntar na ordem' : 'Soltar na ordem') : o.restore === 'on' ? 'Ligar o visual do grupo' : o.restore === 'drop' ? 'Apagar o visual antigo do grupo' : o.clipBy ? 'Recortar pela forma' : 'Tirar o recorte pela forma';
     case 'simplifyKeyframes':
       return 'Simplificar keyframes';
     case 'offsetProperty':

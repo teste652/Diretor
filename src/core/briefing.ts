@@ -23,8 +23,8 @@ export interface BriefContext {
   media: BriefMedia[];
   /** Quantos clipes a linha do tempo já tem. */
   clipCount: number;
-  /** "Meu estilo": preferências fixas da pessoa, que entram em todo resumo (vazio: nenhuma). */
-  style?: StyleRule[];
+  /** O título e a thumb do projeto (tela Título e thumb): `title` é o título escolhido. Sem isto, o resumo pergunta se faz antes. */
+  cover?: { title?: string; started: boolean };
 }
 
 /** Uma preferência fixa de edição ("Ritmo: algo muda a cada 3 a 5 s"). */
@@ -34,7 +34,7 @@ export interface StyleRule {
   value: string;
 }
 
-/** O estilo padrão do Bruno: edição dinâmica e motion graphics com máscaras. A pessoa edita no cartão. */
+/** As regras do estilo pronto Dinâmico e do Logo com máscara (hoje, estilos de Mídia › Estilos: ver styleLibrary.ts). */
 export const DEFAULT_STYLE: StyleRule[] = [
   {
     id: 'ritmo',
@@ -50,7 +50,7 @@ export const DEFAULT_STYLE: StyleRule[] = [
   },
 ];
 
-export type BriefSource = 'pedido' | 'projeto' | 'midia' | 'padrao' | 'resposta' | 'estilo';
+export type BriefSource = 'pedido' | 'projeto' | 'midia' | 'padrao' | 'resposta';
 
 export interface BriefItem {
   id: string;
@@ -74,6 +74,8 @@ export interface BriefQuestion {
   why: string;
   options: BriefOption[];
   recommended: number;
+  /** Só as opções dadas (sem o "Outra…"). */
+  closed?: true;
 }
 
 export interface Brief {
@@ -84,6 +86,8 @@ export interface Brief {
 }
 
 export const MAX_QUESTIONS = 3;
+/** A resposta "Fazer antes" da pergunta do título e da thumb: o cartão leva para a tela deles em vez de enviar. */
+export const COVER_BEFORE = 'antes';
 
 /** Minúsculas e sem acento, para comparar palavras. */
 export function fold(s: string): string {
@@ -174,6 +178,8 @@ const MANY = /\b(bastante|bastantes|muit[oa]s?|vari[oa]s|cheio|cheia|monte de|va
 const MENTIONS_FX = /\b(efeitos?|animac(ao|oes)|transic(ao|oes)|motion|movimento)\b/;
 const MENTIONS_COLOR = /\b(contraste|saturac(ao)|satura|cor|cores|color|grading|look|cinematografic[oa]s?|profissional)\b/;
 const MENTIONS_MUSIC = /\b(musica|trilha|som|batida|beat|audio)\b/;
+/** O pedido já fala do título e da thumb do vídeo (não de um título escrito na tela). */
+const MENTIONS_COVER = /\b(thumbs?|thumbnails?|miniaturas?|capa|titulo e (a )?thumb|titulo do video)\b/;
 const MENTIONS_COMPARE = /\b(compar[ae]r?|confir[ae]|confira|ver se (eles )?(estao|ficou)|conferir)\b/;
 
 /** Frase depois de "relacionadas a", "sobre", "tema"... (o assunto das imagens e do texto). */
@@ -295,9 +301,6 @@ export function analyzeRequest(text: string, ctx: BriefContext): Brief {
     'padrao',
   );
 
-  // Meu estilo: as preferências fixas da pessoa valem em todo vídeo criado.
-  for (const r of ctx.style ?? []) if (r.value.trim()) add(`estilo-${r.id}`, r.label, r.value.trim(), 'estilo');
-
   // Tema e o que evitar.
   const theme = themeFromText(text);
   if (theme) add('tema', 'Tema das imagens', theme, 'pedido');
@@ -379,6 +382,23 @@ export function analyzeRequest(text: string, ctx: BriefContext): Brief {
       ref.pick ? 'midia' : 'pedido',
     );
 
+  // Título e thumb: feitos antes, o vídeo já nasce entregando o que eles prometem. Com eles prontos, o título vai no resumo.
+  const title = ctx.cover?.title?.trim();
+  if (title) add('capa', 'Título e thumb', `O vídeo já tem o título “${title}”: ele precisa entregar o que o título promete, de preferência logo nos primeiros segundos.`, 'projeto');
+  else if (ctx.cover && !ctx.cover.started && !MENTIONS_COVER.test(t))
+    questions.unshift({
+      id: 'capa',
+      label: 'Título e thumb',
+      question: 'Fazer o título e a thumb antes do vídeo?',
+      why: 'É por eles que a pessoa decide clicar. Feitos antes, o vídeo já nasce entregando o que prometem.',
+      options: [
+        { label: 'Fazer antes', value: COVER_BEFORE },
+        { label: 'Depois', value: '' },
+      ],
+      recommended: 0,
+      closed: true,
+    });
+
   const assumed = items.filter((i) => i.source === 'padrao').length;
   return { needed: questions.length > 0 || assumed >= 2, items, questions };
 }
@@ -392,12 +412,12 @@ export const BRIEF_HEADER = 'Resumo do pedido (confirmado pelo usuário no Diret
 export function composeBriefedPrompt(text: string, brief: Brief, answers: Record<string, string>, edits: Record<string, string> = {}): string {
   const lines: string[] = [];
   const answered = brief.questions.map((q) => ({ id: q.id, label: q.label, value: answers[q.id] ?? q.options[q.recommended].value }));
-  const order = ['referencia', 'formato', 'duracao', 'estilo', ...brief.items.filter((i) => i.source === 'estilo').map((i) => i.id), 'tema', 'evitar', 'midia', 'textos', 'efeitos', 'cor', 'musica', 'conferir'];
+  const order = ['referencia', 'formato', 'duracao', 'capa', 'estilo', 'tema', 'evitar', 'midia', 'textos', 'efeitos', 'cor', 'musica', 'conferir'];
   const all = [...brief.items.map((i) => ({ id: i.id, label: i.label, value: i.value })), ...answered];
   all.sort((a, b) => (order.indexOf(a.id) + 1 || 99) - (order.indexOf(b.id) + 1 || 99));
   for (const it of all) {
     const v = (edits[it.id] ?? it.value).trim();
-    if (v) lines.push(`- **${it.label}:** ${v}`);
+    if (v && !(it.id === 'capa' && v === COVER_BEFORE)) lines.push(`- **${it.label}:** ${v}`);
   }
   return `${text.trim()}\n\n**${BRIEF_HEADER}:**\n${lines.join('\n')}`;
 }

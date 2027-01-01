@@ -57,6 +57,8 @@ input, textarea, select, button { font: inherit; color: inherit; }
 .panel { background: var(--panel); border: 1px solid var(--line); border-radius: var(--radius); min-height: 0; display: flex; flex-direction: column; }
 
 /* ---------- barra de título ---------- */
+/* Janela aberta por um botão da barra: sem isto ela herda o "arrastar" da barra, e o Windows engole todos os cliques nela. */
+dialog { -webkit-app-region: no-drag; }
 .titlebar { display: flex; align-items: center; gap: 14px; -webkit-app-region: drag; padding-right: 150px; }
 .titlebar .brand { font-size: 17px; font-weight: 650; letter-spacing: 0.2px; padding-left: 6px; }
 .titlebar .sep { width: 1px; height: 24px; background: var(--line); }
@@ -801,6 +803,8 @@ dialog:modal { top: var(--titlebar); }
 .ex-platforms button { height: 28px; font-size: 12.5px; }
 .ex-safe-note { margin: 0; font-size: 11px; text-align: center; }
 .ex-warn { display: flex; flex-direction: column; align-items: flex-start; gap: 8px; margin-top: 10px; padding: 10px 12px; border-radius: 10px; border: 1px solid rgba(255, 212, 138, 0.45); background: rgba(255, 212, 138, 0.08); color: var(--warn); font-size: 12.5px; }
+.thin-line { display: flex; flex-direction: column; align-items: flex-start; gap: 6px; margin: 4px 0 10px; }
+.thin-line .hint { margin: 0; }
 .ex-queue-head { display: flex; align-items: center; justify-content: space-between; gap: 8px; }
 .ex-queue-head .ex-h { margin-bottom: 10px; }
 .ex-queue { display: flex; flex-direction: column; gap: 8px; }
@@ -825,9 +829,13 @@ dialog:modal { top: var(--titlebar); }
 .ex-name .input { flex: 1; height: 36px; user-select: text; }
 .ex-name span { color: var(--muted); }
 .ex-dir { display: flex; align-items: center; justify-content: space-between; gap: 8px; height: 36px; padding: 0 5px 0 10px; border-radius: 9px; border: 1px solid var(--line); background: var(--panel-2); }
+.ex-range { display: grid; grid-template-columns: 1fr 1fr; gap: 8px; margin: -4px 0 4px; }
+.ex-range-field { display: flex; align-items: center; gap: 8px; font-size: 12.5px; color: var(--muted); }
+.ex-range-field .input { flex: 1; min-width: 0; }
 .ex-dir span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .ex-quality button, .ex-volume button { height: 30px; }
 .seg button:disabled { opacity: 0.45; cursor: default; }
+.ex-volume button, .audio-volume .seg button { flex: 1 1 auto; padding: 0 6px; white-space: nowrap; }
 .ex-volume-note { margin: 6px 0 2px; font-size: 11.5px; line-height: 1.45; }
 .ex-switch { display: flex; align-items: center; justify-content: space-between; gap: 12px; padding: 10px 0; border-bottom: 1px solid var(--line); }
 .ex-quality + .ex-switch { margin-top: 8px; }
@@ -1212,6 +1220,8 @@ button.link:hover { text-decoration: underline; }
 .tpl-gallery .anim-grid { width: 100%; }
 .anim-tile.on { border-color: var(--accent); color: var(--accent); }
 .word-chips { display: flex; flex-wrap: wrap; gap: 5px; }
+.letter-chips { gap: 3px; }
+.letter-chips .chip-btn { min-width: 24px; padding: 0 6px; }
 .emoji-row { display: grid; grid-template-columns: repeat(10, minmax(0, 1fr)); gap: 3px; }
 .emoji-btn { height: 28px; border-radius: 7px; border: 1px solid transparent; background: var(--panel-2); font-size: 16px; cursor: pointer; padding: 0; }
 .emoji-btn:hover { border-color: var(--line); }

@@ -5,7 +5,8 @@
 
 import { groupMembers, isGroup, withMembers } from '../core/attach';
 import { groupBlock } from '../core/attachOps';
-import type { Clip, MediaItem } from '../core/model';
+import type { Clip, MediaItem, Project } from '../core/model';
+import { layerQuad, visibleClipsAt } from '../core/render';
 import { clipsSpan, type KeyframeCopy, keyframesAt, pasteProp, snapshotClips, snapshotMedia } from '../core/clipboard';
 import { hasLook } from '../core/look';
 import { type ClipMask, isMaskKind, maskCount, maskIndexOfProp, maskItems, maskPathIndex } from '../core/mask';
@@ -67,7 +68,10 @@ export function groupSelection(): void {
   const why = groupBlock(view(), list);
   if (why) return void showToast(why, true);
   const id = newId('grp');
-  if (run([{ op: 'group', clipIds: list, id }], `Agrupar ${list.length} camadas`)) session.setSelection({ clipIds: [id] });
+  const before = view();
+  if (!run([{ op: 'group', clipIds: list, id }], `Agrupar ${list.length} camadas`)) return;
+  session.setSelection({ clipIds: [id] });
+  if (nowCovered(before, view(), list, playback.get().time)) showToast('As camadas do grupo ficaram juntas na ordem, e uma passou para trás de outra. Para voltar: Propriedades → Juntas na ordem.');
 }
 
 /** Ctrl+Shift+G: desfaz os grupos escolhidos; cada camada fica onde está. */
@@ -417,4 +421,22 @@ export function detachAudio(clipId: string): boolean {
   setTimeout(() => revealLane('voice'), 60);
   showToast('Áudio separado: ele está na faixa Áudio, embaixo do vídeo, e se edita sozinho. Ctrl+Z junta de novo.', false, { ms: 6000, tip: true });
   return true;
+}
+
+/** Agrupar pôs alguma destas camadas atrás de uma de fora do grupo que ela cobria na tela, neste instante? */
+function nowCovered(before: Project, after: Project, ids: readonly string[], t: number): boolean {
+  const all = new Set(ids.flatMap((id) => [id, ...groupMembers(before, id).map((m) => m.id)]));
+  const [was, now] = [visibleClipsAt(before, t), visibleClipsAt(after, t).map((c) => c.id)];
+  const box = (c: Clip) => {
+    const q = layerQuad(before, c, t);
+    return q && [Math.min(...q.map((v) => v[0])), Math.max(...q.map((v) => v[0])), Math.min(...q.map((v) => v[1])), Math.max(...q.map((v) => v[1]))];
+  };
+  return was.some((c, i) =>
+    all.has(c.id) &&
+    was.slice(0, i).some((o) => {
+      if (all.has(o.id) || now.indexOf(o.id) < now.indexOf(c.id)) return false;
+      const [a, b] = [box(c), box(o)];
+      return !!a && !!b && a[0] < b[1] && b[0] < a[1] && a[2] < b[3] && b[2] < a[3];
+    }),
+  );
 }

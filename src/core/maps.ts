@@ -13,6 +13,7 @@ import { type Clip, type Curve, type Easing, type Project, type ShapeClip, type 
 import type { NewClipSpec, Op } from './operations';
 import { colorToNum, evalClipProp, numToColor } from './properties';
 import { frontLevelAt } from './stack';
+import { bornWidth } from './thinLines';
 import { round } from './time';
 
 type P2 = [number, number];
@@ -579,7 +580,7 @@ function parts(b: Build, p: Project, o: PartsIn): void {
     return o.t + next++ * Math.min(STEP, 6 / Math.max(1, spots.length));
   };
 
-  if (scan && body) scanner(b, o, body, scan, S, free('scanner'));
+  if (scan && body) scanner(b, o, body, scan, S, free('scanner'), bornWidth(p, 'grid', px(1.4 * o.u), px(34 * o.u)));
 
   // Estados pintados: com número em dois ou mais, quem tem mais fica com a cor mais forte.
   const valued = spots.filter((s) => s.area && s.item.value !== undefined && !s.item.color);
@@ -633,7 +634,7 @@ function mainPart(area: Areas, v: MapView, W: number, H: number): Areas {
 }
 
 /** A luz que varre o lugar: a faixa (recortada pelo contorno), a linha e o quadriculado que fica aceso por onde ela passou. */
-function scanner(b: Build, o: PartsIn, body: Outline, dir: MapScan, S: number, id: string): void {
+function scanner(b: Build, o: PartsIn, body: Outline, dir: MapScan, S: number, id: string, grid: number): void {
   const { parent, l, u, t } = o;
   const tall = dir === 'down' || dir === 'up';
   const back = dir === 'up' || dir === 'left';
@@ -642,7 +643,7 @@ function scanner(b: Build, o: PartsIn, body: Outline, dir: MapScan, S: number, i
   const axis = tall ? 'y' : 'x';
   const still = tall ? { x: body.x, y: 0 } : { x: 0, y: body.y };
   const until = t + S + 0.35;
-  const lit = b.draw(`${id}_aceso`, 'Scanner: aceso', body, { color: l.fill, pattern: { type: 'grid', color: fade(l.accent, l.glow ? 0.34 : 0.25), size: px(34 * u), width: px(1.4 * u) } }, parent, t, { mask: { shape: 'rect' } })!;
+  const lit = b.draw(`${id}_aceso`, 'Scanner: aceso', body, { color: l.fill, pattern: { type: 'grid', color: fade(l.accent, l.glow ? 0.34 : 0.25), size: px(34 * u), width: grid } }, parent, t, { mask: { shape: 'rect' } })!;
   b.set(lit, tall ? 'maskW' : 'maskH', 110);
   // A máscara cresce a partir do lado por onde a luz entra.
   b.keys(lit, tall ? 'maskH' : 'maskW', [[0, 0], [S, 100]]);

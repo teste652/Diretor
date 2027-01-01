@@ -3,7 +3,7 @@
 // que a interface de cada rede cobre.
 import { useEffect, useMemo, useRef, useState } from 'react';
 import { saveFrameAndTell } from './frameImage';
-import { AUDIO_FORMATS, type AudioFormat, COMFORT_LUFS, COMFORT_MAX_BOOST_DB, exportDuration, frameCount, LOUD_LUFS, LOUDNESS_TARGET, VOLUME_MODES, type VolumeMode } from '../core/export';
+import { AUDIO_FORMATS, type AudioFormat, COMFORT_LUFS, COMFORT_MAX_BOOST_DB, exportDuration, frameCount, SOCIAL_LUFS, VOLUME_MODES, volumeMode, type VolumeMode } from '../core/export';
 import {
   aspectMismatch,
   AUDIO_BITRATE,
@@ -44,6 +44,7 @@ import {
 import { findClip, PROJECT_FORMATS, PROJECT_FPS, type Project } from '../core/model';
 import { formatMenu } from './FormatPicker';
 import { type Covered, coveredTexts } from '../core/safeArea';
+import { thickenOps, thinLines } from '../core/thinLines';
 import { renderFrame } from '../core/render';
 import { colorize } from './colorPass';
 import { transition } from './transitionPass';
@@ -52,14 +53,15 @@ import { compareWith } from './CompareVideos';
 import { scene3d } from './scene3dPass';
 import { imageGetter } from './images';
 import { exportQueue, type QueueItem, remainingSeconds, useExportQueue } from './exportQueue';
+import { shortFilter } from './shortFilterStudio';
 import { previewPool, previewSettled } from './Preview';
 import { copyCredits, creditsOf } from './sounds';
-import { fmtTime, playback, session, useMarks, usePlayback, useSession } from './store';
+import { fmtTime, parseClock, playback, session, useMarks, usePlayback, useSession } from './store';
 import { markedRange } from './timelineLogic';
 import { type ExportLook, projectRange, rangeLook } from '../core/exportRange';
 import { blocksExport, missingDialog, useMissing } from './MissingFiles';
 import { fileWatch } from './fileWatch';
-import { Icon, run, showToast } from './ui';
+import { Icon, run, showToast, TextField } from './ui';
 import { chooseProjectFps } from './projectFps';
 
 /** Nome do formato na fila: "TikTok", "YouTube", "1080×1080". */
@@ -84,18 +86,14 @@ const PLACE_CHOICES: { id: FramePlace; label: string; tip: string }[] = [
 
 /** Volume do som que sai (também na tela Áudio). */
 export const VOLUME_CHOICES: Record<VolumeMode, { label: string; note: string }> = {
-  original: { label: 'Original', note: 'O som sai como está no projeto, sem mexer no volume.' },
+  original: { label: 'Original', note: 'Sai igual ao que você ouve na linha do tempo, sem mexer em nada.' },
   confortavel: {
     label: 'Confortável',
-    note: `−${Math.abs(COMFORT_LUFS)} LUFS, o mais baixo dos três: som alto abaixa. Som baixo sobe no máximo ${COMFORT_MAX_BOOST_DB} dB, para o chiado de fundo não subir muito.`,
+    note: `−${Math.abs(COMFORT_LUFS)} LUFS, um pouco mais baixo que o Redes sociais: nem alto, nem baixo. Som baixo sobe no máximo ${COMFORT_MAX_BOOST_DB} dB, para o chiado não subir muito.`,
   },
   redes: {
-    label: 'Redes',
-    note: `−${Math.abs(LOUDNESS_TARGET.I)} LUFS, o volume dos vídeos do TikTok, Reels e YouTube. Som baixo sobe, e um chiado de fundo sobe junto.`,
-  },
-  alto: {
-    label: 'Alto',
-    note: `−${Math.abs(LOUD_LUFS)} LUFS, alto como uma música lançada: o melhor para ouvir no celular. Os picos são segurados para não distorcer.`,
+    label: 'Redes sociais',
+    note: `−${Math.abs(SOCIAL_LUFS)} LUFS, alto como uma música lançada: o melhor para ouvir no celular. Os picos são segurados para não distorcer.`,
   },
 };
 
@@ -212,7 +210,7 @@ export async function exportFromChat(params: Record<string, unknown>, by: 'claud
   const content = oneOf(params.content, EXPORT_CONTENTS);
   const audioFormat = oneOf(params.audioFormat, AUDIO_FORMATS);
   const place = oneOf(params.place, FRAME_PLACES);
-  const volume = oneOf(params.volume, VOLUME_MODES);
+  const volume = params.volume === undefined ? undefined : volumeMode(params.volume);
   if (format === null) return invalid(`format: ${FORMATS.join(', ')}.`);
   if (platform === null) return invalid(`platform: ${PLATFORMS.join(', ')}.`);
   if (quality === null) return invalid(`quality: ${QUALITIES.join(', ')}.`);
@@ -313,10 +311,17 @@ export function ExportPage() {
   useEffect(() => void getQsv().then(setQsv), []);
 
   // Trecho marcado com I e O na tela Editar: dá para exportar só ele (para mandar um pedaço para aprovar).
-  const range = markedRange(useMarks());
+  // Aqui também se digita o começo e o fim: o que foi digitado vale nesta tela e não mexe nas marcas.
+  const marked = markedRange(useMarks());
+  const total = exportDuration(project);
   const [onlyRange, setOnlyRange] = useState(false);
-  const useRange = onlyRange && !!range;
-  const toExport = useMemo(() => (useRange && range ? projectRange(project, range[0], range[1]) : project), [project, useRange, range?.[0], range?.[1]]);
+  const [typed, setTyped] = useState<[number, number] | null>(null);
+  useEffect(() => setTyped(null), [marked?.[0], marked?.[1]]);
+  const [from, to] = typed ?? marked ?? [0, total];
+  const range: [number, number] = [Math.min(from, total), Math.min(to, total)];
+  const toExport = useMemo(() => (onlyRange && range[1] > range[0] ? projectRange(project, range[0], range[1]) : project), [project, onlyRange, range[0], range[1]]);
+  // (O trecho que é o vídeo todo sai como o vídeo todo.)
+  const useRange = toExport !== project;
   // Rascunho rápido: vale só para este clique (não fica guardado, para um vídeo de publicar nunca sair em rascunho sem querer).
   const [draft, setDraft] = useState(false);
   const settings: ExportSettings = { ...prefs, preset, draft: draft && prefs.content !== 'audio' };
@@ -345,6 +350,7 @@ export function ExportPage() {
   const busy = q.busy();
   const tall = fmt.height > fmt.width;
   const net = PLATFORM_NAMES[prefs.platform];
+  const thinNet = prefs.platform === 'reels' ? 'Instagram' : net;
   const covered = useMemo(
     () => {
       const ctx = tall && !audioOnly ? document.createElement('canvas').getContext('2d') : null;
@@ -352,6 +358,7 @@ export function ExportPage() {
     },
     [project, fmt.width, fmt.height, prefs.platform, tall, audioOnly, place],
   );
+  const thin = useMemo(() => (tall && !audioOnly ? thinLines(project) : []), [project, tall, audioOnly]);
   const wav = audioOnly && prefs.audioFormat === 'wav';
   const fixable = covered.filter((w) => w.shiftPx !== null);
   // Um clique leva os textos da faixa de cima ou de baixo para logo fora dela (Ctrl+Z desfaz).
@@ -376,8 +383,8 @@ export function ExportPage() {
     if (blocksExport(toExport, audioOnly).length) return missingDialog.set(true);
     if (session.openProposal?.status === 'active' && !confirm('Há um rascunho pendente. A exportação usa só o que já foi aceito. Continuar?')) return;
     const r = await queueExport({
-      project: useRange && range ? projectRange(session.project, range[0], range[1]) : session.project,
-      ...(useRange && range ? { look: rangeLook(session.project, range[0], range[1]) } : {}),
+      project: useRange ? projectRange(session.project, range[0], range[1]) : session.project,
+      ...(useRange ? { look: rangeLook(session.project, range[0], range[1]) } : {}),
       settings,
       platform: prefs.platform,
       name: useRange ? `${name} (trecho)` : name,
@@ -519,13 +526,19 @@ export function ExportPage() {
             ))}
           </div>
           <Switch
-            on={useRange}
-            disabled={!range}
+            on={onlyRange && !empty}
+            disabled={empty}
             onChange={setOnlyRange}
-            label={range ? `Só o trecho marcado (${fmtTime(range[0])} a ${fmtTime(range[1])})` : 'Só um trecho'}
-            note={range ? 'Bom para mandar um pedaço para aprovar. O projeto não muda.' : 'Marque o trecho na tela Editar (I e O, ou Shift+arrastar na régua) para exportar só ele.'}
+            label={marked ? `Só um trecho (marcado: ${fmtTime(marked[0])} a ${fmtTime(marked[1])})` : 'Só um trecho'}
+            note="Bom para mandar um pedaço para aprovar. O projeto não muda."
             testId="export-range"
           />
+          {onlyRange && !empty && (
+            <div className="ex-range">
+              <RangeField label="Começo" value={range[0]} fps={project.settings.fps} onSet={(v) => setTyped([Math.min(v, total), range[1]])} valid={(v) => v < range[1]} testId="export-range-from" />
+              <RangeField label="Fim" value={range[1]} fps={project.settings.fps} onSet={(v) => setTyped([range[0], Math.min(v, total)])} valid={(v) => v > range[0]} testId="export-range-to" />
+            </div>
+          )}
           {!audioOnly && (
             <Switch
               on={draft}
@@ -565,6 +578,14 @@ export function ExportPage() {
           <p className="hint ex-volume-note" data-testid="export-volume-note">
             {sound ? VOLUME_CHOICES[prefs.volume].note : content === 'video' ? 'Só o vídeo: o arquivo sai sem som.' : 'O projeto não tem som.'}
           </p>
+          {thin.length > 0 && (
+            <div className="ex-warn" title={thin.some((l) => l.moving) ? 'Zoom e movimento pioram o serrilhado. Engrossar ajuda; parada, a linha sai mais limpa ainda.' : 'A rede comprime o vídeo de novo, e linha fina se perde.'} data-testid="export-thin-lines">
+              {thin.some((l) => l.moving) ? `Linhas finas em movimento: devem serrilhar no ${thinNet}.` : `Linhas finas: podem serrilhar no ${thinNet}.`}
+              <button className="btn small ex-fix" onClick={() => run(thickenOps(thin), 'Engrossar as linhas') && showToast('Linhas engrossadas. Ctrl+Z desfaz.')} data-testid="export-thin-fix">
+                Engrossar
+              </button>
+            </div>
+          )}
           <div className="ex-estimate" data-testid="export-estimate" title={q.speed() ? undefined : 'Fica mais certo depois da primeira exportação.'}>
             Tempo estimado: <b>{fmtDuration(seconds)}</b> · Tamanho: <b>~{fmtSize(bytes)}</b>
           </div>
@@ -641,9 +662,36 @@ export function ExportPage() {
           >
             {Icon.snapshot} Salvar quadro como imagem
           </button>
+          <button
+            className="btn ghost ex-still"
+            onClick={() => shortFilter.show('nova')}
+            title="Filtro de Vídeos Curtos: dá nota a cada critério (ideia, hook, primeira prova...) com o segundo que justifica, um veredito e até três correções. Também avalia um vídeo da Mídia ou um link."
+            data-testid="export-filter"
+          >
+            {Icon.spark} Avaliar antes de postar
+          </button>
         </div>
       </section>
     </div>
+  );
+}
+
+/** Um tempo digitado ("8,5" ou "0:08.50"). O que não dá para usar volta ao de antes, com o motivo. */
+function RangeField(p: { label: string; value: number; fps: number; onSet: (v: number) => void; valid: (v: number) => boolean; testId: string }) {
+  return (
+    <label className="ex-range-field" title="Em segundos (8,5) ou minutos e segundos (1:02,5)">
+      <span>{p.label}</span>
+      <TextField
+        value={fmtTime(p.value, p.fps)}
+        onCommit={(text) => {
+          const v = parseClock(text);
+          if (v === null) return showToast('Não entendi esse tempo: use 8,5 ou 1:02,5.', true);
+          if (!p.valid(v)) return showToast('O fim precisa vir depois do começo.', true);
+          p.onSet(v);
+        }}
+        testId={p.testId}
+      />
+    </label>
   );
 }
 

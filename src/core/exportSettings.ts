@@ -31,7 +31,7 @@ export interface ExportSettings {
   quality: ExportQuality;
   /** Codificar pelo Quick Sync do processador Intel, quando ele funciona neste computador. */
   quickSync: boolean;
-  /** Volume: como está, Confortável (−16 LUFS, sobe no máximo 10 dB), o das redes (−14 LUFS) ou Alto (−9 LUFS, com limitador). */
+  /** Volume: como está, Confortável (−12 LUFS, sobe no máximo 14 dB) ou Redes sociais (−9 LUFS). */
   volume: VolumeMode;
   /** Projeto 4:3 no tamanho do Reels: onde o quadro fica (os outros projetos ficam sempre no meio). */
   place: FramePlace;
@@ -47,7 +47,7 @@ export const DEFAULT_EXPORT_SETTINGS: ExportSettings = {
   height: 0,
   quality: 'alta',
   quickSync: true,
-  volume: 'alto',
+  volume: 'redes',
   place: 'top',
 };
 

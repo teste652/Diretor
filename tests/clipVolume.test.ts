@@ -1,7 +1,7 @@
 // Volume do pedaço pela barrinha (Propriedades e tela Áudio): o valor no tempo da agulha, o que a onda mostra
 // enquanto ela é arrastada e a operação gravada ao soltar.
 import { describe, expect, it } from 'vitest';
-import { clampVolume, fmtVolume, volumeAt, volumeKeyframeOp, volumeOf, volumeOps, withVolumeAt } from '../src/core/audio/clipVolume';
+import { chosenSounds, clampVolume, fmtVolume, shiftVolume, shiftVolumeOps, toZero, volumeAt, volumeKeyframeOp, volumeOf, volumeOps, withVolumeAt } from '../src/core/audio/clipVolume';
 import { waveGain } from '../src/core/audio/plan';
 import { createProject, type MediaClip, type Project } from '../src/core/model';
 import { type Op, applyOps } from '../src/core/operations';
@@ -101,5 +101,40 @@ describe('barrinha de Volume do pedaço', () => {
   it('a Animação à mão não repete o Volume (ele tem a barrinha em Som)', () => {
     expect(editorPropsForKind('video').map((d) => d.name)).not.toContain('volume');
     expect(editorPropsForKind('audio')).toEqual([]);
+  });
+});
+
+describe('vários sons de uma vez', () => {
+  const base = () =>
+    applyOps(createProject(), [
+      { op: 'addMedia', media: { id: 'v', path: '/v.mp4', name: 'v', duration: 20, width: 64, height: 64, hasAudio: true } },
+      { op: 'addMedia', media: { id: 'mudo', path: '/mudo.mp4', name: 'mudo', duration: 20, width: 64, height: 64, hasAudio: false } },
+      { op: 'addMedia', media: { id: 's', path: '/s.wav', name: 's', duration: 5, width: 0, height: 0, hasAudio: true } },
+      { op: 'addClip', clip: { kind: 'video', id: 'v1', mediaId: 'v', start: 0, duration: 4 } },
+      { op: 'addClip', clip: { kind: 'video', id: 'v2', mediaId: 'mudo', start: 4, duration: 4 } },
+      ...['a', 'b', 'c'].map((id, i) => ({ op: 'addClip', clip: { kind: 'audio', track: 'sounds', id, mediaId: 's', start: i, duration: 1 } }) as Op),
+      { op: 'addClip', clip: { kind: 'title', id: 't', text: 'x', start: 0, duration: 1 } },
+      { op: 'setProperty', clipId: 'a', prop: 'volume', value: -3.3 },
+      { op: 'setProperty', clipId: 'b', prop: 'volume', value: -50 },
+      { op: 'setKeyframe', clipId: 'c', prop: 'volume', t: 0, v: 0 },
+      { op: 'setKeyframe', clipId: 'c', prop: 'volume', t: 1, v: -12 },
+    ]).project;
+  it('só entram os que têm som para mudar, na ordem da escolha', () => {
+    const p = base();
+    expect(chosenSounds(p, ['t', 'c', 'v2', 'a', 'v1', 'sumiu']).map((c) => c.id)).toEqual(['c', 'a', 'v1']);
+    const track = p.clips.find((c) => c.id === 'a')!.trackId;
+    const locked = applyOps(p, [{ op: 'updateTrack', trackId: track, set: { locked: true } }]).project;
+    expect(chosenSounds(locked, ['a', 'v1']).map((c) => c.id)).toEqual(['v1']);
+  });
+  it('todos descem o mesmo tanto, com os pontos, sem passar dos limites; voltar a 0 dB vale para todos', () => {
+    const p = base();
+    const list = chosenSounds(p, ['a', 'b', 'c']);
+    const vols = (q: typeof p) => chosenSounds(q, ['a', 'b', 'c']).map((c) => (volumeOf(c).keyframes.length ? volumeOf(c).keyframes.map((k) => k.v) : volumeOf(c).value));
+    const down = applyOps(p, shiftVolumeOps(list, () => -14.5)).project;
+    expect(vols(down)).toEqual([-17.8, -60, [-14.5, -26.5]]);
+    // O que a onda mostra durante o arraste é o que fica gravado.
+    expect(list.map((c) => shiftVolume(volumeOf(c), -14.5).value)[0]).toBe(-17.8);
+    expect(vols(applyOps(down, shiftVolumeOps(chosenSounds(down, ['a', 'b', 'c']), toZero)).project)).toEqual([0, 0, [0, -12]]);
+    expect(shiftVolumeOps(list, () => 0)).toEqual([]);
   });
 });

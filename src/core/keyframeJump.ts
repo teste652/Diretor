@@ -2,14 +2,14 @@
 // teclas [ e ] (todos os pontos do clipe escolhido). Contas puras, com testes em tests/keyframeJump.test.ts.
 
 import type { Clip } from './model';
-import { SAME_T } from './time';
+import { LAST_IN, SAME_T } from './time';
 
 /**
  * Onde a agulha para num ponto do clipe (`t` no clipe): no próprio ponto. O ponto no fim exato do clipe para um tico
- * antes, porque no fim exato a prévia já mostra o que vem depois (e o ◆ continua aceso: keyframeAt aceita até SAME_T).
+ * antes, porque no fim exato a prévia já mostra o que vem depois (e o ◆ continua aceso: ali o painel já mostra o fim do clipe, ver clipLocalTime).
  */
 export function keyStop(c: Clip, t: number): number {
-  return c.start + Math.max(0, Math.min(t, c.duration - 0.8 * SAME_T));
+  return c.start + Math.max(0, Math.min(t, c.duration - LAST_IN));
 }
 
 /** Folga para "a agulha já está neste ponto" (s): bem menor que o recuo do ponto do fim, para não juntar os dois. */

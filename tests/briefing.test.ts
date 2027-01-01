@@ -1,6 +1,6 @@
 // Briefing antes da IA editar: pedidos vagos de criar um vídeo viram um resumo completo.
 import { describe, expect, it } from 'vitest';
-import { analyzeRequest, BRIEF_HEADER, DEFAULT_STYLE, type BriefContext, composeBriefedPrompt, durationFromText, isCreationRequest, MAX_QUESTIONS, nameScore } from '../src/core/briefing';
+import { analyzeRequest, BRIEF_HEADER, type BriefContext, composeBriefedPrompt, COVER_BEFORE, durationFromText, isCreationRequest, MAX_QUESTIONS, nameScore } from '../src/core/briefing';
 import { INSTRUCTIONS } from '../src/main/assistant';
 
 /** O pedido do Bruno que motivou o briefing. */
@@ -103,7 +103,7 @@ describe('lacunas de formato e referência', () => {
   });
   it('preserva uma cena de luz sem impor letreiros, brilho geral ou ritmo de anúncio', () => {
     const pedido = 'Crie um vídeo de 10 s de uma TV de tubo em fundo preto. A tela acende e ilumina só a área próxima. Use brilho fraco e S suave.';
-    const b = analyzeRequest(pedido, ctx({ style: DEFAULT_STYLE }));
+    const b = analyzeRequest(pedido, ctx());
     expect(b.items.some((item) => item.id === 'textos' || item.id === 'efeitos')).toBe(false);
     expect(b.items.find((item) => item.id === 'estilo')?.value).toContain('pausas intencionais');
     expect(composeBriefedPrompt(pedido, b, {})).toMatch(/^Crie um vídeo de 10 s.*S suave\./);
@@ -118,21 +118,28 @@ describe('lacunas de formato e referência', () => {
   });
 });
 
-describe('meu estilo', () => {
-  it('o estilo padrão (edição dinâmica e motion com máscaras) entra em todo resumo de criação', () => {
-    const b = analyzeRequest(BRUNO, ctx({ style: DEFAULT_STYLE }));
-    const ritmo = b.items.find((i) => i.id === 'estilo-ritmo');
-    expect(ritmo?.source).toBe('estilo');
-    expect(ritmo?.value).toMatch(/3 a 5 s/);
-    expect(b.items.find((i) => i.id === 'estilo-motion')?.value).toMatch(/máscara/);
-    const out = composeBriefedPrompt(BRUNO, b, {});
-    expect(out).toContain('**Ritmo (edição dinâmica):**');
-    // O estilo vem logo depois da receita, antes do tema.
-    expect(out.indexOf('Ritmo (edição dinâmica)')).toBeLessThan(out.indexOf('Tema das imagens'));
+describe('título e thumb antes do vídeo', () => {
+  it('sem título nem thumb no projeto, é a primeira pergunta, fechada, com "Fazer antes" recomendado', () => {
+    const b = analyzeRequest(BRUNO, ctx({ cover: { started: false } }));
+    expect(b.questions[0]).toMatchObject({ id: 'capa', closed: true, recommended: 0 });
+    expect(b.questions[0].options.map((o) => o.label)).toEqual(['Fazer antes', 'Depois']);
+    expect(b.needed).toBe(true);
+    // "Depois" não escreve nada no pedido; "Fazer antes" leva para a tela, e também não vai para a IA.
+    expect(composeBriefedPrompt(BRUNO, b, { capa: '' })).not.toContain('Título e thumb');
+    expect(composeBriefedPrompt(BRUNO, b, { capa: COVER_BEFORE })).not.toContain('Título e thumb');
   });
-  it('item de estilo vazio fica de fora; edição pontual não recebe estilo', () => {
-    expect(analyzeRequest(BRUNO, ctx({ style: [{ id: 'ritmo', label: 'Ritmo', value: ' ' }] })).items.some((i) => i.source === 'estilo')).toBe(false);
-    expect(analyzeRequest('anima o título', ctx({ style: DEFAULT_STYLE })).items).toEqual([]);
+  it('não pergunta quando o pedido já fala da thumb, quando a pessoa já começou, ou em ajuste pontual', () => {
+    expect(analyzeRequest('cria um vídeo de 15 segundos e depois a thumb', ctx({ cover: { started: false } })).questions.some((q) => q.id === 'capa')).toBe(false);
+    expect(analyzeRequest(BRUNO, ctx({ cover: { started: true } })).questions.some((q) => q.id === 'capa')).toBe(false);
+    expect(analyzeRequest(BRUNO, ctx()).questions.some((q) => q.id === 'capa')).toBe(false);
+    expect(analyzeRequest('anima o título', ctx({ cover: { started: false } })).questions).toEqual([]);
+  });
+  it('com o título escolhido, ele entra no resumo para o vídeo cumprir', () => {
+    const b = analyzeRequest(BRUNO, ctx({ cover: { title: 'Comprei todos os salgados dessa loja', started: true } }));
+    expect(b.questions.some((q) => q.id === 'capa')).toBe(false);
+    expect(b.items.find((i) => i.id === 'capa')).toMatchObject({ source: 'projeto' });
+    const out = composeBriefedPrompt(BRUNO, b, {});
+    expect(out).toContain('**Título e thumb:** O vídeo já tem o título “Comprei todos os salgados dessa loja”');
   });
 });
 

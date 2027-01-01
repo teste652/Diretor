@@ -1,7 +1,6 @@
 import { Fragment, type ReactNode, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
-import { analyzeRequest, type BriefContext, composeBriefedPrompt, isCreationRequest } from '../core/briefing';
+import { analyzeRequest, type BriefContext, composeBriefedPrompt, COVER_BEFORE, isCreationRequest } from '../core/briefing';
 import { appliedSince, type Flow, type FlowView, flowSteps, flowView, scrollForCard } from '../core/chatFlow';
-import { allStyles, parseLibrary, removeStyle, rulesFor, saveStyle, type StyleLibrary, toggleStyle } from '../core/styleLibrary';
 import { describeOp } from '../core/operations';
 import type { Proposal } from '../core/session';
 import { tagNotes, withTagNotes } from '../core/tags';
@@ -23,7 +22,8 @@ import { scopedMessage, SegmentBar, StoryboardCard } from './StoryboardCard';
 import { storyboards, useStoryboards } from './storyboards';
 import { clock, outside, useOutside } from './outside';
 import { StyleBar } from './StyleBar';
-import { styles } from './stylesStudio';
+import { pages } from './pages';
+import { styles, useStyles } from './stylesStudio';
 
 const STEP_LABEL: Record<string, string> = { waiting: 'na fila', draft: 'em rascunho', accepted: 'aceita', discarded: 'descartada', invalid: 'inválida' };
 
@@ -294,9 +294,11 @@ function ProjectChat() {
     const sc = scoped && t ? scopedMessage(t) : null;
     // Pedido que cita uma etiqueta da linha do tempo: também é ajuste pontual, e leva junto onde ela fica.
     const tagged = t ? tagNotes(session.project, t) : null;
-    if (briefOn && t && !sc && !tagged) {
+    if (briefOn && t && !sc && !tagged && isCreationRequest(t)) {
       const ctx = briefContext(s);
-      if (analyzeRequest(t, { ...ctx, style: rulesFor(loadLibrary()) }).needed) {
+      // Vídeo novo sem estilo escolhido: os estilos "de sempre" já vêm marcados, e o resumo pergunta qual usar.
+      const offer = !styles.get().picks.length && (await styles.preset());
+      if (analyzeRequest(t, ctx).needed || offer) {
         setPending({ text: t, images, ctx, kind: tab });
         startFlow(tab, true);
         setText('');
@@ -540,7 +542,7 @@ function ProjectChat() {
           </button>
         )}
         <SegmentBar kind={tab} scoped={scoped} onScoped={setScoped} disabled={running && !toOutside} />
-        <StyleBar />
+        {!briefWaiting && <StyleBar />}
         {images.length > 0 && (
           <div className="attachments" data-testid="ai-attachments">
             {images.map((img, i) => (
@@ -849,28 +851,20 @@ function briefContext(s: ReturnType<typeof useSession>): BriefContext {
     formatChosen: !!p.formatChosen,
     clipCount: p.clips.length,
     media: p.media.map((m) => ({ name: m.name, duration: m.duration, width: m.width, height: m.height, still: m.still, hasAudio: m.hasAudio })),
+    cover: coverOf(p),
   };
 }
 
-/** Biblioteca de estilos (Dinâmico, Showreel, Logo com máscara e os da pessoa), guardada no computador. */
-const STYLE_KEY = 'diretor.chat.estilos';
-const LEGACY_STYLE_KEY = 'diretor.chat.estilo';
-function loadLibrary(): StyleLibrary {
-  try {
-    return parseLibrary(JSON.parse(localStorage.getItem(STYLE_KEY) ?? 'null'), JSON.parse(localStorage.getItem(LEGACY_STYLE_KEY) ?? 'null'));
-  } catch {
-    return parseLibrary(null);
-  }
-}
-function storeLibrary(lib: StyleLibrary): void {
-  try {
-    localStorage.setItem(STYLE_KEY, JSON.stringify(lib));
-  } catch {
-    /* sem armazenamento */
-  }
+/** O título e a thumb do projeto: o título escolhido, e se a pessoa já começou a fazer. */
+function coverOf(p: ReturnType<typeof useSession>['project']): NonNullable<BriefContext['cover']> {
+  const c = p.cover;
+  return { ...(c?.title?.trim() ? { title: c.title.trim() } : {}), started: !!(c && (c.title?.trim() || c.titles?.length || c.ideas?.length || c.layers?.length)) };
 }
 
-const SOURCE_LABEL: Record<string, string> = { pedido: 'do seu pedido', projeto: 'do projeto', midia: 'da Mídia', padrao: 'suposição', resposta: 'sua resposta', estilo: 'estilo' };
+/** A última resposta à pergunta do título e da thumb: vem marcada da próxima vez. */
+const COVER_ANSWER = 'diretor.chat.capa';
+
+const SOURCE_LABEL: Record<string, string> = { pedido: 'do seu pedido', projeto: 'do projeto', midia: 'da Mídia', padrao: 'suposição', resposta: 'sua resposta' };
 
 /**
  * Resumo antes de enviar: o que o Diretor deduziu, as perguntas essenciais (no máximo 3, com
@@ -879,14 +873,17 @@ const SOURCE_LABEL: Record<string, string> = { pedido: 'do seu pedido', projeto:
  * (clique para editar) e os botões presos embaixo enquanto o cartão está na tela.
  */
 function BriefCard({ text, ctx, onSend, onBack }: { text: string; ctx: BriefContext; onSend: (t: string) => void; onBack: () => void }) {
-  const [lib, setLib] = useState(loadLibrary);
-  const brief = useMemo(() => analyzeRequest(text, { ...ctx, style: rulesFor(lib) }), [text, ctx, lib]);
-  const [naming, setNaming] = useState<string | null>(null);
-  const changeLib = (next: StyleLibrary) => {
-    setLib(next);
-    storeLibrary(next);
-  };
-  const [answers, setAnswers] = useState<Record<string, string>>(() => Object.fromEntries(brief.questions.map((q) => [q.id, q.options[q.recommended].value])));
+  // O título e a thumb são lidos do projeto de agora: a pessoa pode ir fazer e voltar com o cartão aberto.
+  const project = useSession().project;
+  const cover = useMemo(() => coverOf(project), [project.cover]);
+  const brief = useMemo(() => analyzeRequest(text, { ...ctx, cover }), [text, ctx, cover]);
+  const st = useStyles();
+  const offered = st.entries.filter((e) => e.blocks.length > 0);
+  const [answers, setAnswers] = useState<Record<string, string>>(() => ({
+    ...Object.fromEntries(brief.questions.map((q) => [q.id, q.options[q.recommended].value])),
+    ...(localStorage.getItem(COVER_ANSWER) === 'depois' ? { capa: '' } : {}),
+  }));
+  const coverFirst = brief.questions.some((q) => q.id === 'capa') && answers.capa === COVER_BEFORE;
   const [other, setOther] = useState<Record<string, boolean>>({});
   const [edits, setEdits] = useState<Record<string, string>>({});
   const [editing, setEditing] = useState<string | null>(null);
@@ -902,6 +899,43 @@ function BriefCard({ text, ctx, onSend, onBack }: { text: string; ctx: BriefCont
       <blockquote className="brief-request" title={text}>
         {text}
       </blockquote>
+      <section className="brief-section" data-testid="brief-styles">
+        <h4>Qual estilo usar?</h4>
+        {offered.length > 0 ? (
+          <>
+            <div className="brief-options">
+              {offered.map((e) => {
+                const on = st.picks.some((p) => p.id === e.id);
+                return (
+                  <button
+                    key={e.id}
+                    className={`chip-btn ${on ? 'on' : ''}`}
+                    aria-pressed={on}
+                    title={`${e.summary || e.name}${e.always ? '\n★ Já vem marcado (mude em Mídia › Estilos)' : ''}`}
+                    onClick={() => styles.toggleAll(e.id, !on)}
+                    data-testid="brief-style"
+                    data-style-id={e.id}
+                  >
+                    {e.name}
+                    {e.always ? ' ★' : ''}
+                  </button>
+                );
+              })}
+              <button className={`chip-btn ${st.picks.length ? '' : 'on'}`} aria-pressed={!st.picks.length} title="A IA segue só o pedido e o resumo abaixo" onClick={styles.clearPicks} data-testid="brief-style-none">
+                Sem estilo
+              </button>
+            </div>
+            <StyleBar />
+          </>
+        ) : (
+          <div className="row">
+            <span className="hint">Você ainda não guardou nenhum estilo.</span>
+            <button className="btn small" onClick={() => styles.show('novo')} data-testid="brief-style-new">
+              Criar o meu estilo
+            </button>
+          </div>
+        )}
+      </section>
       {brief.questions.length > 0 && (
         <section className="brief-section">
           <h4>Responda {brief.questions.length === 1 ? 'esta pergunta' : `estas ${brief.questions.length} perguntas`}</h4>
@@ -918,21 +952,24 @@ function BriefCard({ text, ctx, onSend, onBack }: { text: string; ctx: BriefCont
                     onClick={() => {
                       setOther((c) => ({ ...c, [q.id]: false }));
                       setAnswers((c) => ({ ...c, [q.id]: o.value }));
+                      if (q.id === 'capa') localStorage.setItem(COVER_ANSWER, o.value === COVER_BEFORE ? 'antes' : 'depois');
                     }}
                   >
                     {o.label}
                     {i === q.recommended ? ' ★' : ''}
                   </button>
                 ))}
-                <button
-                  className={`chip-btn ${other[q.id] ? 'on' : ''}`}
-                  onClick={() => {
-                    setOther((c) => ({ ...c, [q.id]: true }));
-                    setAnswers((c) => ({ ...c, [q.id]: '' }));
-                  }}
-                >
-                  Outra…
-                </button>
+                {!q.closed && (
+                  <button
+                    className={`chip-btn ${other[q.id] ? 'on' : ''}`}
+                    onClick={() => {
+                      setOther((c) => ({ ...c, [q.id]: true }));
+                      setAnswers((c) => ({ ...c, [q.id]: '' }));
+                    }}
+                  >
+                    Outra…
+                  </button>
+                )}
               </div>
               {other[q.id] && (
                 <input
@@ -947,35 +984,6 @@ function BriefCard({ text, ctx, onSend, onBack }: { text: string; ctx: BriefCont
           ))}
         </section>
       )}
-      <section className="brief-section" data-testid="brief-styles">
-        <h4>Regras de estilo</h4>
-        <div className="brief-options">
-          {allStyles(lib).map((st) => (
-            <span key={st.id} className="brief-style">
-              <button
-                className={`chip-btn ${lib.selected.includes(st.id) ? 'on' : ''}`}
-                aria-pressed={lib.selected.includes(st.id)}
-                title={st.hint || st.rules.map((r) => r.label).join(', ')}
-                onClick={() => changeLib(toggleStyle(lib, st.id))}
-                data-testid={`brief-style-${st.id}`}
-              >
-                {st.name}
-              </button>
-              {!st.builtIn && (
-                <button
-                  className="brief-style-x"
-                  title={`Apagar o estilo “${st.name}”`}
-                  onClick={() => {
-                    if (confirm(`Apagar o estilo “${st.name}”?`)) changeLib(removeStyle(lib, st.id));
-                  }}
-                >
-                  ×
-                </button>
-              )}
-            </span>
-          ))}
-        </div>
-      </section>
       <section className="brief-section">
         <h4>O que a IA vai fazer</h4>
         <p className="hint">Completei o que faltou no pedido. Clique num item para mudar; apague o texto para tirar.</p>
@@ -1016,44 +1024,24 @@ function BriefCard({ text, ctx, onSend, onBack }: { text: string; ctx: BriefCont
           })}
         </div>
       </section>
-      {brief.items.some((it) => it.source === 'estilo') &&
-        (naming === null ? (
+      <div className="card-actions">
+        {coverFirst ? (
           <button
-            className="btn small ghost"
-            style={{ alignSelf: 'flex-start' }}
-            title="Guarda os itens de estilo deste resumo (com o que você mudou) como um estilo seu, para ligar com um clique nos próximos vídeos"
-            onClick={() => setNaming('')}
-            data-testid="brief-save-style"
+            className="btn primary next-action"
+            title="Abre a tela Título e thumb. O pedido fica guardado aqui: volte e envie quando terminar."
+            onClick={() => {
+              pages.set('capa');
+              showToast('O pedido fica guardado no chat. Volte e envie quando o título e a thumb estiverem prontos.', false, { ms: 7000 });
+            }}
+            data-testid="brief-cover"
           >
-            Salvar como estilo…
+            {Icon.image} Fazer o título e a thumb
           </button>
         ) : (
-          <div className="row brief-name">
-            <input className="input" autoFocus placeholder="Nome do estilo (ex.: Meu showreel)" value={naming} onChange={(e) => setNaming(e.target.value)} data-testid="brief-style-name" />
-            <button
-              className="btn small primary"
-              disabled={!naming.trim()}
-              onClick={() => {
-                const rules = brief.items.filter((it) => it.source === 'estilo').map((it) => ({ id: it.id, label: it.label, value: edits[it.id] ?? it.value }));
-                const next = saveStyle(lib, naming, rules, lib.selected);
-                changeLib(next);
-                setEdits((c) => Object.fromEntries(Object.entries(c).filter(([k]) => !k.startsWith('estilo-'))));
-                setNaming(null);
-                showToast(`Estilo “${naming.trim()}” guardado e ligado. Ele aparece nos próximos resumos.`);
-              }}
-              data-testid="brief-style-ok"
-            >
-              Guardar
-            </button>
-            <button className="btn small ghost" onClick={() => setNaming(null)}>
-              Cancelar
-            </button>
-          </div>
-        ))}
-      <div className="card-actions">
-        <button className="btn primary next-action" onClick={() => onSend(composeBriefedPrompt(text, brief, answers, edits))} data-testid="brief-send">
-          Enviar com este resumo {Icon.send}
-        </button>
+          <button className="btn primary next-action" onClick={() => onSend(composeBriefedPrompt(text, brief, answers, edits))} data-testid="brief-send">
+            Enviar com este resumo {Icon.send}
+          </button>
+        )}
         <button className="btn small ghost" onClick={() => onSend(text)} title="Manda só o que você escreveu, sem o resumo" data-testid="brief-raw">
           Enviar como escrevi
         </button>

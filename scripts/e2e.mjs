@@ -1894,19 +1894,39 @@ const briefShown = await page
   .catch(() => false);
 const briefQs = await ev(() => [...document.querySelectorAll('[data-testid^=brief-q-]')].map((e) => e.getAttribute('data-testid')));
 const heldBack = iaCalls().length === callsBrief;
-const briefInView = briefShown && (await guided('brief-card', 'brief-send'));
+// O começo do vídeo novo: o estilo (os "de sempre" já marcados) e o título e a thumb antes (recomendado: o botão leva para lá).
+const briefStart = await ev(() => ({
+  estilos: [...document.querySelectorAll('[data-testid=brief-style]')].map((b) => `${b.textContent.trim()}${b.getAttribute('aria-pressed') === 'true' ? ' (marcado)' : ''}`),
+  primeira: document.querySelector('[data-testid^=brief-q-]')?.getAttribute('data-testid'),
+  botao: document.querySelector('.brief-card .next-action')?.getAttribute('data-testid'),
+  barra: document.querySelector('.brief-card [data-testid=style-bar]')?.textContent ?? '',
+}));
+await shot('6c0-chat-estilo-e-thumb');
+const briefInView = briefShown && (await guided('brief-card', briefStart.botao ?? 'brief-send'));
 const briefGuide = await guideNow();
 await shot('6c-chat-completar-pedido');
 check(
-  'chat guiado: o resumo aparece sozinho na conversa, com "Enviar com este resumo" à vista, e o guia diz o próximo passo nas etapas',
+  'chat guiado: o resumo aparece sozinho na conversa, com o botão de seguir à vista, e o guia diz o próximo passo nas etapas',
   briefInView && /Confira o resumo do pedido/.test(briefGuide.texto) && /^resumo:current roteiro:todo montagem:todo/.test(briefGuide.etapas),
   JSON.stringify(briefGuide),
 );
+if (briefStart.botao === 'brief-cover') {
+  await page.click('[data-testid=brief-cover]');
+}
+const wentToCover = await ev(() => window.__diretor.pages.get());
+await ev(() => window.__diretor.pages.set('editar'));
+const briefKept = await page.waitForSelector('[data-testid=brief-card]', { timeout: 5_000 }).then(() => true).catch(() => false);
+await page.click('[data-testid=brief-q-capa] .chip-btn >> nth=1').catch(() => {});
+check(
+  'chat: vídeo novo pergunta o estilo (os de sempre já marcados) e se faz o título e a thumb antes; "Fazer antes" abre a tela deles e guarda o pedido',
+  briefStart.estilos.join() === 'Dinâmico ★ (marcado),Showreel,Logo com máscara ★ (marcado)' && briefStart.primeira === 'brief-q-capa' && briefStart.botao === 'brief-cover' && /Dinâmico/.test(briefStart.barra) && wentToCover === 'capa' && briefKept,
+  JSON.stringify({ ...briefStart, foi: wentToCover, guardou: briefKept }),
+);
 if (briefShown) {
   await page.click('[data-testid=brief-q-midia] .chip-btn >> nth=1');
-  // Biblioteca de estilos: liga o Showreel junto com os que já vêm ligados.
-  await page.click('[data-testid=brief-style-showreel]');
-  await page.waitForSelector('[data-testid=brief-item-estilo-showreel-ritmo]', { timeout: 5_000 }).catch(() => {});
+  // Estilos: liga o Showreel. Os cortes passam a ser os dele (o Dinâmico só tinha cortes e sai), e o Logo com máscara continua.
+  await page.locator('[data-testid=brief-style]', { hasText: 'Showreel' }).click();
+  await page.waitForFunction(() => /Showreel/.test(document.querySelector('.brief-card [data-testid=style-bar]')?.textContent ?? ''), null, { timeout: 5_000 }).catch(() => {});
   await page.click('[data-testid=brief-send]');
 }
 for (let i = 0; i < 120 && iaCalls().length === callsBrief; i++) await new Promise((r) => setTimeout(r, 500));
@@ -1914,8 +1934,9 @@ await page.waitForFunction(() => !document.querySelector('[data-testid=ai-thinki
 const cb = iaCalls()[callsBrief];
 check(
   'chat: pedido vago de criar vídeo mostra o resumo, pergunta o que é ambíguo e só envia depois, com as respostas',
-  briefShown && heldBack && briefQs.includes('brief-q-midia') && briefQs.includes('brief-q-textos') &&
-    /Resumo do pedido/.test(cb?.text ?? '') && /nenhuma foto baixada/.test(cb?.text ?? '') && /15 s exatos/.test(cb?.text ?? '') && /edição dinâmica/.test(cb?.text ?? '') && /Ritmo \(showreel\)/.test(cb?.text ?? ''),
+  briefShown && heldBack && briefQs.includes('brief-q-capa') && briefQs.includes('brief-q-midia') && briefQs.includes('brief-q-textos') &&
+    /Resumo do pedido/.test(cb?.text ?? '') && /nenhuma foto baixada/.test(cb?.text ?? '') && /15 s exatos/.test(cb?.text ?? '') &&
+    /\[Estilo escolhido pelo usuário/.test(cb?.text ?? '') && /Cortes rápidos de 1,5 a 3 s/.test(cb?.text ?? '') && /máscaras de fundo/.test(cb?.text ?? '') && !/a cada 3 a 5 s/.test(cb?.text ?? '') && !/Título e thumb/.test(cb?.text ?? ''),
   JSON.stringify({ mostrou: briefShown, segurou: heldBack, perguntas: briefQs, texto: cb?.text?.slice(-400) }),
 );
 await discardOpen();
@@ -3760,8 +3781,8 @@ check(
   `${((Date.now() - tQueue) / 1000).toFixed(1)} s; ${JSON.stringify({ inicio: qStart, botao: goLabel, aba: badge, fim: qEnd.map((x) => `${basename(x.out)}: ${x.state} ${x.error ?? x.warning ?? ''}`) })}`,
 );
 check(
-  'TikTok: 1080x1920, 30 fps, H.264 e som AAC 48 kHz no volume das redes (−14 LUFS)',
-  /Video: h264.* 1080x1920/.test(tkProbe) && /\b30 fps/.test(tkProbe) && /Audio: aac.* 48000 Hz/.test(tkProbe) && tkLufs !== null && Math.abs(tkLufs + 14) <= 1,
+  'TikTok: 1080x1920, 30 fps, H.264 e som AAC 48 kHz no volume das redes (−9 LUFS)',
+  /Video: h264.* 1080x1920/.test(tkProbe) && /\b30 fps/.test(tkProbe) && /Audio: aac.* 48000 Hz/.test(tkProbe) && tkLufs !== null && Math.abs(tkLufs + 9) <= 1,
   `${/Video: .*/.exec(tkProbe)?.[0] ?? 'sem vídeo'}; ${/Audio: .*/.exec(tkProbe)?.[0] ?? 'sem som'}; ${tkLufs} LUFS`,
 );
 // YouTube a partir do projeto em pé: o quadro inteiro no meio (607x1080), com faixas pretas dos lados.
@@ -3810,10 +3831,10 @@ await page.waitForFunction(() => window.__diretor.exportQueue.items().length ===
 await page.waitForFunction(() => window.__diretor.exportQueue.items().every((it) => !['waiting', 'running'].includes(it.state)), null, { timeout: 240_000 });
 const soEnd = await ev(() => window.__diretor.exportQueue.items().map((it) => ({ state: it.state, out: it.outPath, label: it.label, error: it.result?.error ?? null, warning: it.result?.warning ?? null })));
 await shot('exportar-6-so-audio-e-so-video');
-// Alto: −9 LUFS, com os picos segurados.
+// Redes sociais: −9 LUFS, com os picos segurados.
 await page.click('[data-testid=export-content-audio]');
 await page.click('[data-testid=export-audio-wav]');
-await page.click('[data-testid=export-volume-alto]');
+await page.click('[data-testid=export-volume-redes]');
 await page.click('[data-testid=export-go]');
 await page.waitForFunction(() => window.__diretor.exportQueue.items().length === 4 && ['done', 'failed', 'cancelled'].includes(window.__diretor.exportQueue.items()[3].state), null, { timeout: 60_000 });
 const loudIt = await ev(() => {
@@ -3821,7 +3842,7 @@ const loudIt = await ev(() => {
   return { state: it.state, out: it.outPath, error: it.result?.error ?? null };
 });
 const loudLufs = loudIt.state === 'done' ? lufsOf(loudIt.out) : null;
-check('volume Alto: leva o som a −9 LUFS', loudLufs !== null && Math.abs(loudLufs + 9) <= 1, `${loudLufs} LUFS ${loudIt.error ?? ''}`);
+check('volume Redes sociais: leva o som a −9 LUFS', loudLufs !== null && Math.abs(loudLufs + 9) <= 1, `${loudLufs} LUFS ${loudIt.error ?? ''}`);
 // Volta ao padrão para o resto do roteiro.
 await page.click('[data-testid=export-content-both]');
 await ev(() => window.__diretor.exportQueue.setPrefs({ volume: 'redes', audioFormat: 'mp3' }));
@@ -3833,7 +3854,7 @@ const mp3Lufs = mp3It?.state === 'done' ? lufsOf(mp3It.out) : null;
 const wavLufs = wavIt?.state === 'done' ? lufsOf(wavIt.out) : null;
 check(
   'Só o áudio na tela: troca os formatos de vídeo por MP3 e WAV, some a prévia do celular e o Quick Sync, e o nome vira .mp3/.wav',
-  audioUi.ext === '.mp3' && audioUi.mp3 && !audioUi.phone && !audioUi.qsv && /MP3 · 320 kbps/.test(audioUi.summary) && /o mais baixo dos três/.test(audioUi.note) && wavUi.ext === '.wav' && /WAV · 16 bits/.test(wavUi.summary),
+  audioUi.ext === '.mp3' && audioUi.mp3 && !audioUi.phone && !audioUi.qsv && /MP3 · 320 kbps/.test(audioUi.summary) && /um pouco mais baixo que o Redes sociais/.test(audioUi.note) && wavUi.ext === '.wav' && /WAV · 16 bits/.test(wavUi.summary),
   JSON.stringify({ audioUi, wavUi }),
 );
 check(
@@ -3851,10 +3872,10 @@ check(
     exportLeft().length === 0,
   JSON.stringify(soEnd.map((x) => `${basename(x.out)}: ${x.state} ${x.error ?? x.warning ?? ''}`).concat([/Audio: .*/.exec(mp3Probe)?.[0] ?? 'mp3 sem som', /Audio: .*/.exec(wavProbe)?.[0] ?? 'wav sem som'])),
 );
-// Confortável: o som vai a −16 LUFS; um som mais baixo sobe, mas no máximo 10 dB (o WAV, no Original, é a referência).
-const comfortGoal = wavLufs === null ? null : Math.min(-16, wavLufs + 10);
+// Confortável: o som vai a −12 LUFS; um som mais baixo sobe, mas no máximo 14 dB (o WAV, no Original, é a referência).
+const comfortGoal = wavLufs === null ? null : Math.min(-12, wavLufs + 14);
 const comfortOk = mp3Lufs !== null && comfortGoal !== null && Math.abs(mp3Lufs - comfortGoal) <= 1;
-check('volume Confortável: leva o som a −16 LUFS (som baixo sobe no máximo 10 dB)', comfortOk, `MP3 Confortável ${mp3Lufs} LUFS; WAV Original ${wavLufs} LUFS`);
+check('volume Confortável: leva o som a −12 LUFS (som baixo sobe no máximo 14 dB)', comfortOk, `MP3 Confortável ${mp3Lufs} LUFS; WAV Original ${wavLufs} LUFS`);
 check(
   'Só o vídeo: MP4 sem a faixa de som, e o volume fica desligado na tela',
   mutedIt?.state === 'done' &&
@@ -8020,7 +8041,8 @@ await ev(() => {
           last = D.previewState.draws;
           g.drawImage(src, 0, 0, 640, 360);
           const d = g.getImageData(0, 0, 640, 360).data;
-          const mid = 320 + 6.4 * (-20 + (40 * p.time) / 3.9);
+          // O lugar da pessoa no quadro desenhado: a cena segue o vídeo, que pode estar longe do relógio num computador ocupado.
+          const mid = 320 + 6.4 * (-20 + (40 * (D.previewState.frame / D.session.view.settings.fps)) / 3.9);
           let over = 0;
           let ink = 0;
           for (let i = 0; i < d.length; i += 4) {
@@ -8385,6 +8407,94 @@ await ev(() => {
   await ev(() => {
     window.__diretor.session.dirty = false;
   });
+}
+
+// ---- Prévia tocando igual à exportação: uma forma animada para seguir o vídeo não sai de cima dele, nem nos cortes ----
+{
+  const file = join(out, 'quadrado-andando.mp4');
+  execFileSync(FFMPEG, ['-y', '-loglevel', 'error', '-f', 'lavfi', '-i', 'color=0x202020:s=640x360:r=30:d=4', '-f', 'lavfi', '-i', 'color=red:s=60x60:r=30:d=4', '-filter_complex', "[0][1]overlay=x='290+220*sin(2*PI*0.5*t)':y=80:eval=frame[v]", '-map', '[v]', '-c:v', 'libx264', '-pix_fmt', 'yuv420p', file]);
+  const autoWas = await ev(() => {
+    const d = window.__diretor;
+    const p = structuredClone(d.session.project);
+    Object.assign(p, { clips: [], media: [], luts: [], settings: { width: 640, height: 360, fps: 60 } });
+    d.session.load(p, null);
+    d.pages.set('editar');
+    const was = d.renderCache.auto();
+    d.renderCache.setAuto(false);
+    return was;
+  });
+  await ev((f) => window.__diretor.importPaths([f], { timeline: 'never' }), file);
+  await page.waitForFunction(() => window.__diretor.session.project.media.length === 1);
+  await ev(() => {
+    const s = window.__diretor.session;
+    const mediaId = s.project.media[0].id;
+    // [começo, duração, ponto do arquivo]: um corte seco no mesmo ponto e dois pulos.
+    const parts = [[0, 1, 0], [1, 0.7, 1], [1.7, 0.6, 0.4], [2.3, 1.2, 2.5]];
+    const keys = [];
+    for (let n = 0, last = -1; n < 210; n++) {
+      const [start, , from] = parts.findLast((x) => n / 60 >= x[0] - 1e-6);
+      const k = Math.floor((from + n / 60 - start + 1e-3) * 30 + 1e-6);
+      if (k !== last) keys.push([Math.round((n / 60) * 1000) / 1000, Math.trunc(290 + 220 * Math.sin((Math.PI * k) / 30)) + 30 - 320]);
+      last = k;
+    }
+    s.dispatch([
+      ...parts.map(([start, duration, from], i) => ({ op: 'addClip', clip: { kind: 'video', id: `seg${i}`, mediaId, start, duration, in: from } })),
+      { op: 'addClip', clip: { kind: 'shape', id: 'segue', start: 0, duration: 3.5, shape: { type: 'rect', width: 60, height: 60, color: '#00ff00' } } },
+      { op: 'setProperty', clipId: 'segue', prop: 'y', value: 70 },
+      { op: 'setKeyframes', clipId: 'segue', prop: 'x', keys, ease: 'hold' },
+    ]);
+  });
+  const follow = await ev(async () => {
+    const D = window.__diretor;
+    const src = document.querySelector('[data-testid=preview-canvas]');
+    const c = document.createElement('canvas');
+    c.width = 640;
+    c.height = 360;
+    const g = c.getContext('2d', { willReadFrequently: true });
+    /** O meio da cor na linha `y` (px): 0 vermelho (o vídeo), 1 verde (a forma). */
+    const mid = (y, ch) => {
+      const d = g.getImageData(0, y, 640, 1).data;
+      let sum = 0;
+      let n = 0;
+      for (let i = 0; i < 640; i++) if (d[i * 4 + ch] > 150 && d[i * 4 + 1 - ch] < 90) (sum += i), n++;
+      return n ? sum / n : null;
+    };
+    D.playback.seek(0);
+    await D.previewSettled();
+    const got = [];
+    let last = D.previewState.draws;
+    D.playback.set({ playing: true });
+    await new Promise((done) => {
+      const step = () => {
+        const p = D.playback.get();
+        if (D.previewState.draws !== last) {
+          last = D.previewState.draws;
+          g.drawImage(src, 0, 0, 640, 360);
+          got.push({ frame: D.previewState.frame, red: mid(110, 0), green: mid(250, 1) });
+        }
+        if (p.playing && p.time < 3.2) requestAnimationFrame(step);
+        else done();
+      };
+      requestAnimationFrame(step);
+    });
+    D.playback.set({ playing: false });
+    const off = got.map((x) => (x.red === null || x.green === null ? 999 : Math.abs(x.red - x.green)));
+    // O mesmo quadro com a prévia parada (o caminho da exportação) tem o vídeo no mesmo lugar.
+    let still = 0;
+    for (let i = 4; i < got.length; i += Math.ceil(got.length / 12)) {
+      D.playback.seek(got[i].frame / 60);
+      await D.previewSettled();
+      g.drawImage(src, 0, 0, 640, 360);
+      still = Math.max(still, Math.abs(mid(110, 0) - got[i].red));
+    }
+    return { n: got.length, max: Math.max(...off), wrong: off.filter((v) => v > 4).length, still };
+  });
+  // Num computador muito ocupado, o vídeo pode passar do corte antes do relógio por um quadro.
+  check('prévia tocando: o que segue o vídeo fica em cima dele, também nos cortes, igual à prévia parada', follow.n > 20 && follow.wrong <= 1 && follow.still < 4, JSON.stringify(follow));
+  await ev((was) => {
+    window.__diretor.renderCache.setAuto(was);
+    window.__diretor.session.dirty = false;
+  }, autoWas);
 }
 
 // ---- Luz da cena e Desfoque: a camada pega a luz e a cor do que está atrás, igual plana, no 3D e no vídeo exportado ----
@@ -12863,6 +12973,233 @@ dropIfOk(pedacos, pedOk);
   }, antesTr);
 }
 
+// ---------- Curvar imagem, borda arredondada, contador em passos e o trecho digitado na tela Exportar ----------
+{
+  const keepJc = await ev(() => ({ project: window.__diretor.session.project, path: window.__diretor.session.filePath, dirty: window.__diretor.session.dirty, page: window.__diretor.pages.get(), marks: window.__diretor.marks.get() }));
+  const nota = join(out, 'nota.png');
+  execFileSync(FFMPEG, ['-y', '-loglevel', 'error', '-f', 'lavfi', '-i', 'color=c=0x20c080:s=600x300', '-frames:v', '1', nota]);
+  const typeIn = async (sel, v) => {
+    await page.fill(sel, String(v));
+    await page.press(sel, 'Enter');
+    await page.waitForTimeout(60);
+  };
+  const clipJc = (id) => ev((id) => window.__diretor.session.project.clips.find((c) => c.id === id), id);
+  const pick = (id, name, t) =>
+    ev(({ id, name, t }) => {
+      window.__diretor.pages.set(name);
+      window.__diretor.session.setSelection({ clipIds: [id] });
+      window.__diretor.playback.seek(t);
+    }, { id, name, t });
+  /** Quantos pontos claros tem o quadro da prévia numa coluna do meio (a altura da imagem ali). */
+  const tall = async (x) => {
+    await settled();
+    return ev((x) => {
+      const cv = document.querySelector('[data-testid=preview-canvas]');
+      const c = Object.assign(document.createElement('canvas'), { width: 1280, height: 720 }).getContext('2d');
+      c.drawImage(cv, 0, 0, 1280, 720);
+      const d = c.getImageData(x, 0, 1, 720).data;
+      let n = 0;
+      for (let i = 0; i < d.length; i += 4) if (d[i + 1] > 60) n++;
+      return n;
+    }, x);
+  };
+  await ev((path) => {
+    const d = window.__diretor;
+    const p = structuredClone(d.session.project);
+    p.clips = [];
+    p.media = [];
+    p.luts = [];
+    p.settings = { width: 1280, height: 720, fps: 30 };
+    d.marks.set({ in: null, out: null });
+    d.session.load(p, null);
+    d.session.dispatch([
+      { op: 'addMedia', media: { id: 'jc_m', path, name: 'nota.png', duration: 0, width: 600, height: 300, hasAudio: false, still: true } },
+      { op: 'addClip', clip: { kind: 'image', id: 'jc_n', mediaId: 'jc_m', start: 0, duration: 2 } },
+      { op: 'addClip', clip: { kind: 'shape', id: 'jc_s', start: 2, duration: 2, threeD: true, shape: { type: 'rect', width: 500, height: 300, radius: 0, color: '#d8302c' }, solid: { depth: 200, bevel: 0, material: 'fosco' } } },
+      { op: 'addClip', clip: { kind: 'title', id: 'jc_t', text: 'R$ #', start: 4, duration: 2, counter: {} } },
+      { op: 'setKeyframe', clipId: 'jc_t', prop: 'count', t: 0, v: 0, ease: 'linear' },
+      { op: 'setKeyframe', clipId: 'jc_t', prop: 'count', t: 1, v: 1950, ease: 'linear' },
+    ]);
+  }, nota);
+  await pick('jc_n', 'editar', 1);
+  const plain = await tall(640 - 285);
+  await page.click('[data-testid=curl-toggle]');
+  await typeIn('[data-testid=prop-curl-value]', 80);
+  const curled = await clipJc('jc_n');
+  const [side, middle] = [await tall(640 - 250), await tall(640)];
+  check('curvar imagem: um clique liga o 3D e a curva, e as pontas vêm para a câmera', curled.threeD && curled.props.curl?.value === 80 && plain > 200 && side > middle + 10, JSON.stringify({ plain, side, middle, curl: curled.props.curl }));
+  await page.click('[data-testid=prop-curl-kf]');
+  check('curvar imagem: o ◆ marca o ponto da curva', (await clipJc('jc_n')).props.curl.keyframes.length === 1);
+  await page.click('[data-testid=curl-toggle]');
+  check('curvar imagem: desligar deixa a imagem reta', !(await clipJc('jc_n')).props.curl.keyframes.length && (await clipJc('jc_n')).props.curl.value === 0);
+
+  await pick('jc_s', 'motion', 3);
+  await page.click('[data-testid=solid-round]');
+  await typeIn('[data-testid=solid-bevel]', 130);
+  const solidJc = (await clipJc('jc_s')).solid;
+  check('volume com a borda arredondada: a caixinha libera um raio grande', solidJc.round === true && solidJc.bevel === 130, JSON.stringify(solidJc));
+
+  await pick('jc_t', 'editar', 4.5);
+  await typeIn('[data-testid=counter-step]', 100);
+  check('contador: "Andar de" guarda o passo', (await clipJc('jc_t')).counter.step === 100, JSON.stringify((await clipJc('jc_t')).counter));
+
+  await ev(() => window.__diretor.pages.set('exportar'));
+  await page.click('[data-testid=export-range]');
+  await typeIn('[data-testid=export-range-from]', '1');
+  await typeIn('[data-testid=export-range-to]', '0:04,5');
+  const sumJc = await ev(() => document.querySelector('[data-testid=export-summary]')?.textContent ?? '');
+  // O começo depois do fim não entra.
+  await typeIn('[data-testid=export-range-from]', '5');
+  const fromJc = await page.inputValue('[data-testid=export-range-from]');
+  check('exportar um trecho digitando o começo e o fim, sem mexer nas marcas', /0:03/.test(sumJc) && fromJc === '0:01.00' && (await ev(() => window.__diretor.marks.get().in)) === null, `${sumJc} | ${fromJc}`);
+  await page.click('[data-testid=export-range]');
+  await ev(({ project, path, dirty, page, marks }) => {
+    window.__diretor.pages.set(page);
+    window.__diretor.marks.set(marks);
+    const s = window.__diretor.session;
+    s.dirty = false;
+    s.load(project, path);
+    s.dirty = dirty || !!path;
+  }, keepJc);
+}
+
+// ---------- Prender numa borda reta (riscando na prévia) e Eco numa frase ----------
+{
+  const keepBo = await ev(() => ({ project: window.__diretor.session.project, path: window.__diretor.session.filePath, dirty: window.__diretor.session.dirty, page: window.__diretor.pages.get() }));
+  const bordaMp4 = join(out, 'borda.mp4');
+  // Uma placa escura e lisa anda 60 px/s para a direita e 30 px/s para baixo, na frente de um fundo com manchas parado.
+  execFileSync(FFMPEG, ['-y', '-loglevel', 'error', '-f', 'lavfi', '-i', "nullsrc=s=640x360:r=30:d=2,format=gray,geq=lum='140+30*sin(X*0.09)*cos(Y*0.11)+20*sin(X*0.03+Y*0.05)'", '-f', 'lavfi', '-i', 'color=c=0x202020:s=200x100:r=30:d=2', '-f', 'lavfi', '-i', 'sine=440:d=2:r=48000',
+    '-filter_complex', "[0:v][1:v]overlay=x='150+60*t':y='90+30*t':eval=frame,format=yuv420p[v]", '-map', '[v]', '-map', '2:a', '-c:v', 'libx264', '-crf', '16', '-c:a', 'aac', bordaMp4]); // prettier-ignore
+  await ev(() => {
+    const s = window.__diretor.session;
+    s.dirty = false;
+    s.load({ ...s.project, clips: [], settings: { ...s.project.settings, width: 640, height: 360 } }, null);
+    window.__diretor.pages.set('editar');
+  });
+  const boMedia = await ev(async (path) => {
+    await window.__diretor.importPaths([path], { timeline: 'never' });
+    return window.__diretor.session.project.media.find((m) => m.path.endsWith('borda.mp4'))?.id;
+  }, bordaMp4);
+  await ev((mediaId) => {
+    const s = window.__diretor.session;
+    s.dispatch([
+      { op: 'addClip', clip: { kind: 'video', id: 'bo_v', mediaId, start: 0, duration: 2, in: 0 } },
+      { op: 'addClip', clip: { kind: 'title', id: 'bo_t', text: 'AQUI', start: 0, duration: 2, style: { fontSize: 30 } } },
+      { op: 'setProperty', clipId: 'bo_t', prop: 'x', value: 0 },
+      { op: 'setProperty', clipId: 'bo_t', prop: 'y', value: 65 },
+    ]);
+    s.setSelection({ clipIds: ['bo_t'] });
+    window.__diretor.playback.seek(1);
+  }, boMedia);
+  await settled();
+  await page.click('[data-testid=stick-scene-edge]').catch(() => undefined);
+  await page.waitForSelector('[data-testid=scene-pick]', { timeout: 3000 }).catch(() => undefined);
+  const boCanvas = await page.locator('[data-testid=preview-canvas]').boundingBox();
+  if (boCanvas) {
+    // A borda de baixo da placa em 1 s vai de (210, 220) a (410, 220): riscada 3 px fora dela.
+    const at = (x, y) => [boCanvas.x + (boCanvas.width * x) / 640, boCanvas.y + (boCanvas.height * y) / 360];
+    await page.mouse.move(...at(214, 223));
+    await page.mouse.down();
+    await page.mouse.move(...at(300, 221), { steps: 4 });
+    await page.mouse.move(...at(406, 218), { steps: 4 });
+    await page.mouse.up();
+  }
+  await untilMs(() => ev(() => !!window.__diretor.session.view.clips.find((x) => x.id === 'bo_t')?.pin), 30_000);
+  const bo = await ev(() => {
+    const pin = window.__diretor.session.view.clips.find((x) => x.id === 'bo_t')?.pin;
+    return { at: [0.2, 1, 1.8].map((t) => { const q = window.__diretor.placeOnScreen('bo_t', t); return [q.x, q.y, q.rotZ]; }), turn: pin?.turn, size: pin?.size, label: window.__diretor.session.past.at(-1)?.label, error: document.querySelector('[data-testid=stick-scene-error]')?.textContent ?? null };
+  });
+  const boErr = Math.max(...[0.2, 1, 1.8].map((t, i) => Math.hypot(bo.at[i][0] - 60 * (t - 1), bo.at[i][1] - 65 - 30 * (t - 1))));
+  check('Prender numa borda: riscar a beirada na prévia prende o título, que anda com ela à mesma distância e sem girar à toa', boErr < 1.5 && Math.max(...bo.at.map((q) => Math.abs(q[2]))) < 0.6 && bo.turn === 100 && bo.size === 0 && bo.label === 'Prender numa borda', `erro ${boErr.toFixed(2)} px · ${JSON.stringify(bo)}`);
+
+  await ev(() => {
+    window.__diretor.session.setSelection({ clipIds: ['bo_v'] });
+    window.__diretor.playback.seek(0.5);
+  });
+  await settled();
+  await page.click('[data-testid=echo-toggle]').catch(() => undefined);
+  for (const [k, v] of [['echo-to', '1'], ['echo-gap', '0.4']]) {
+    await page.fill(`[data-testid=${k}]`, v).catch(() => undefined);
+    await page.press(`[data-testid=${k}]`, 'Enter').catch(() => undefined);
+    await page.waitForTimeout(60);
+  }
+  const ec = await ev(() => ({ echo: window.__diretor.session.view.clips.find((x) => x.id === 'bo_v').echo, tag: document.querySelectorAll('[data-testid=clip-echo-tag]').length, label: window.__diretor.session.past.at(-1)?.label }));
+  check('Eco numa frase: liga na agulha, o fim e o intervalo mudam pelo painel e a frase fica marcada no clipe', Math.abs(ec.echo?.from - 0.5) < 0.02 && ec.echo?.to === 1 && ec.echo?.gap === 0.4 && ec.echo?.times === 3 && ec.tag === 1, JSON.stringify(ec));
+  await page.click('[data-testid=echo-toggle]').catch(() => undefined);
+  check('Eco numa frase: desligar tira', (await ev(() => window.__diretor.session.view.clips.find((x) => x.id === 'bo_v').echo)) === undefined);
+  await ev(({ project, path, dirty, page }) => {
+    window.__diretor.pages.set(page);
+    const s = window.__diretor.session;
+    s.dirty = false;
+    s.load(project, path);
+    s.dirty = dirty || !!path;
+  }, keepBo);
+}
+
+// ---------- Volume de vários sons de uma vez ----------
+{
+  const keepVs = await ev(() => ({ project: window.__diretor.session.project, path: window.__diretor.session.filePath, dirty: window.__diretor.session.dirty, page: window.__diretor.pages.get() }));
+  const bipe = join(out, 'bipe.wav');
+  execFileSync(FFMPEG, ['-y', '-loglevel', 'error', '-f', 'lavfi', '-i', 'sine=660:d=1:r=48000', bipe]);
+  await ev(() => {
+    const s = window.__diretor.session;
+    s.dirty = false;
+    s.load({ ...s.project, clips: [] }, null);
+    window.__diretor.pages.set('editar');
+  });
+  const vsMedia = await ev(async (path) => {
+    await window.__diretor.importPaths([path], { timeline: 'never' });
+    return window.__diretor.session.project.media.find((m) => m.path.endsWith('bipe.wav'))?.id;
+  }, bipe);
+  await ev((mediaId) => {
+    const s = window.__diretor.session;
+    s.dispatch([
+      ...[0, 1, 2].map((i) => ({ op: 'addClip', clip: { kind: 'audio', track: 'sounds', id: `vs${i}`, mediaId, start: i * 1.2, duration: 1 } })),
+      { op: 'setProperty', clipId: 'vs1', prop: 'volume', value: -6 },
+    ]);
+    s.setSelection({ clipIds: [] });
+    window.__diretor.playback.seek(0);
+  }, vsMedia);
+  await settled();
+  const vsVol = () => ev(() => ['vs0', 'vs1', 'vs2'].map((id) => window.__diretor.session.project.clips.find((c) => c.id === id).props.volume?.value ?? 0));
+  const vsInk = () =>
+    ev(() => {
+      const cv = document.querySelector('[data-wave-clip="vs2"] canvas');
+      if (!cv) return -1;
+      const d = cv.getContext('2d').getImageData(0, 0, cv.width, cv.height).data;
+      let lit = 0;
+      for (let i = 3; i < d.length; i += 4) if (d[i] > 0) lit++;
+      return lit / (cv.width * cv.height);
+    });
+  // Clique no primeiro, Ctrl + clique no segundo e Shift + clique no terceiro, como na linha do tempo de verdade.
+  for (const [id, modifiers] of [['vs0', []], ['vs1', ['Control']], ['vs2', ['Shift']]]) await page.click(`.clip[data-clip="${id}"]`, { modifiers }).catch(() => undefined);
+  const vsBox = await page.waitForSelector('[data-testid=multi-sounds]', { timeout: 3000 }).then((e) => e.textContent()).catch(() => '');
+  await untilMs(async () => (await vsInk()) > 0.03, 5000);
+  const vsInk0 = await vsInk();
+  await page.locator('[data-testid=multi-volume-range]').fill('-20').catch(() => undefined);
+  await page.waitForTimeout(150);
+  const vsLive = [await vsInk(), await vsVol()];
+  await page.locator('[data-testid=multi-volume-range]').dispatchEvent('pointerup').catch(() => undefined);
+  await page.waitForTimeout(100);
+  const vsDown = await vsVol();
+  await ev(() => document.activeElement?.blur?.());
+  await page.keyboard.press('Control+z');
+  await page.waitForTimeout(100);
+  const vsUndo = await vsVol();
+  check(
+    'Volume de vários sons: com três escolhidos (clique, Ctrl e Shift), baixar um baixa os três o mesmo tanto, a onda dos outros encolhe já no arraste e um Ctrl+Z desfaz',
+    /3 sons escolhidos/.test(vsBox) && vsInk0 > 0.03 && vsLive[0] < vsInk0 * 0.6 && JSON.stringify([vsLive[1], vsDown, vsUndo]) === '[[0,-6,0],[-20,-26,-20],[0,-6,0]]',
+    JSON.stringify({ vsBox, vsInk0, vsLive, vsDown, vsUndo }),
+  );
+  await ev(({ project, path, dirty, page }) => {
+    window.__diretor.pages.set(page);
+    const s = window.__diretor.session;
+    s.dirty = false;
+    s.load(project, path);
+    s.dirty = dirty || !!path;
+  }, keepVs);
+}
+
 // ---------- Apagar do vídeo: achar os riscos que piscam, marcar um na prévia, ver como era e o MP4 sem eles ----------
 // Na abertura do vídeo do Bruno, duas linhas de luz atravessam a logo por 3 quadros cada. Isso foi tirado por fora, com
 // um programa: agora sai pela tela, com o pedaço refeito pelos quadros limpos de antes e depois.
@@ -13081,6 +13418,9 @@ dropIfOk(pedacos, pedOk);
   // Prévia parada: mexendo, o quadro sai em menos pixels (a prévia na tela é menor que o projeto); parou, sai inteiro.
   await ev(() => window.__diretor.playback.seek(3));
   await settled();
+  // A linha do tempo acabou de mudar de altura: se o palco ainda se ajusta, um desenho rápido chega depois do settled
+  // e o inteiro vem 220 ms atrás dele. Espera esse inteiro antes de começar a mexer.
+  await page.waitForFunction(() => window.__diretor.previewState.scale === 1 && document.querySelector('[data-testid=preview-canvas]').width === 1920, null, { timeout: 5000 }).catch(() => {});
   const exactBefore = await ev(() => ({ scale: window.__diretor.previewState.scale, w: document.querySelector('[data-testid=preview-canvas]').width }));
   await ev(() => void window.__diretor.session.dispatch([{ op: 'setProperty', clipId: 'nav-0', prop: 'x', value: 120 }]));
   await frames2();
@@ -14398,6 +14738,19 @@ dropIfOk(pedacos, pedOk);
   // Ao voltar para a lista, o que faltava é gravado (um projeto sem arquivo ganha o dele).
   await page.waitForFunction(() => !!window.__diretor.session.filePath && !window.__diretor.session.dirty && !window.__diretor.projects.get().saving, null, { timeout: 10_000 });
   keep.path = await ev(() => window.__diretor.session.filePath);
+  // Espaço usado: a janela nasce dentro da barra de arrastar. O clique do teste não passa pelo Windows,
+  // então confere também que ela não herdou o "arrastar" (que engole os cliques de verdade).
+  {
+    await page.getByTestId('cache-space').click();
+    await page.getByTestId('cache-total').waitFor();
+    const regions = await page.getByTestId('cache-dialog').evaluate((d) => [d, ...d.querySelectorAll('button, select')].map((el) => getComputedStyle(el).getPropertyValue('-webkit-app-region')));
+    await page.getByTestId('cache-all').click();
+    const asks = await page.getByTestId('cache-all-confirm').isVisible();
+    await page.getByTestId('cache-all-confirm').getByText('Cancelar').click();
+    await page.getByTestId('cache-close').click();
+    const closed = await page.getByTestId('cache-dialog').waitFor({ state: 'detached', timeout: 3000 }).then(() => true).catch(() => false);
+    check('Espaço usado: os botões da janela recebem cliques (não herdam o arrastar da barra)', regions.length >= 5 && regions.every((r) => r === 'no-drag') && asks && closed, JSON.stringify({ regions, asks, closed }));
+  }
   // A miniatura do projeto aberto (um quadro do vídeo) aparece no cartão dele.
   const thumbOk = await page
     .waitForFunction(() => {
@@ -15811,7 +16164,7 @@ await app.close();
   const appS = await _electron.launch({
     executablePath: installed ?? electronPath,
     args: [...(installed ? [] : ['dist/main/main.cjs']), ...(process.platform === 'linux' ? ['--no-sandbox'] : []), '--disable-gpu', '--enable-unsafe-swiftshader', ...(process.env.DIRETOR_TESTE_FOTOS ? ['--force-device-scale-factor=2'] : [])],
-    env: { ...appEnv, DIRETOR_BRIDGE_FILE: ponteS, DIRETOR_USER_DATA: join(pasta, 'perfil'), DIRETOR_PROJECTS_DIR: join(pasta, 'projetos'), DIRETOR_IA_LOG: logS, DIRETOR_IA_ESTILO_FALHA: join(pasta, 'ja-falhou'), DIRETOR_YTDLP: resolve('scripts', 'ytdlp-simulado.mjs'), DIRETOR_YTDLP_LOG: join(pasta, 'ytdlp.jsonl'), DIRETOR_TESTE_ARQUIVO: meu, DIRETOR_TESTE_CURTO: meu, DIRETOR_TESTE_VIDEO: 'http://127.0.0.1:9/v.mp4', TMPDIR: temp, TEMP: temp, TMP: temp },
+    env: { ...appEnv, DIRETOR_BRIDGE_FILE: ponteS, DIRETOR_USER_DATA: join(pasta, 'perfil'), DIRETOR_PROJECTS_DIR: join(pasta, 'projetos'), DIRETOR_IA_LOG: logS, DIRETOR_IA_ESTILO_FALHA: join(pasta, 'ja-falhou'), DIRETOR_SOUNDS_DIR: join(pasta, 'sons'), DIRETOR_YTDLP: resolve('scripts', 'ytdlp-simulado.mjs'), DIRETOR_YTDLP_LOG: join(pasta, 'ytdlp.jsonl'), DIRETOR_TESTE_ARQUIVO: meu, DIRETOR_TESTE_CURTO: meu, DIRETOR_TESTE_VIDEO: 'http://127.0.0.1:9/v.mp4', TMPDIR: temp, TEMP: temp, TMP: temp },
   });
   const pageS = await appS.firstWindow();
   await appS.evaluate(({ BrowserWindow }) => BrowserWindow.getAllWindows()[0].setContentSize(1536, 820));
@@ -15833,6 +16186,13 @@ await app.close();
   await T('new-project').getByTestId('format-9x16').click();
   await pageS.waitForFunction(() => window.__diretor.projects.isOpen());
   await pageS.evaluate((p) => window.__diretor.importPaths([p], { timeline: 'never' }), meu);
+  // As antigas regras de estilo do resumo do pedido nascem como estilos prontos, com as que vinham ligadas já marcadas para
+  // os vídeos novos. Aqui elas saem em seguida, para a lista começar vazia.
+  await pageS.evaluate(() => window.__diretor.styles.refresh());
+  const prontos = (await st()).entries.map((e) => `${e.name}${e.always ? ' ★' : ''} (${e.source.kind}: ${e.blocks.join('+')})`);
+  check('Estilos: Dinâmico, Showreel e Logo com máscara já vêm prontos, com os dois de sempre marcados para os vídeos novos', prontos.join('; ') === 'Dinâmico ★ (pronto: cortes); Showreel (pronto: design+cortes+estrutura); Logo com máscara ★ (pronto: animacoes)', prontos.join('; '));
+  for (const f of readdirSync(join(pasta, 'perfil', 'estilos'))) rmSync(join(pasta, 'perfil', 'estilos', f));
+  await pageS.evaluate(() => window.__diretor.styles.refresh());
   await T('media-styles').click();
   await T('styles-link').waitFor({ timeout: 10_000 });
   await foto('1-novo');
@@ -15960,9 +16320,112 @@ await app.close();
     lista.styles.length === 3 && /corte seco/i.test(umTexto.request) && !/espaço vazio/.test(umTexto.request) && um[1]?.mimeType === 'image/jpeg' && falta.state === 'needs_piece' && novo.state === 'ready' && novo.name === 'Pelo Claude' && sobras().length === 0,
     JSON.stringify({ n: lista.styles.length, falta, novo: novo.name ?? novo, sobras: sobras() }),
   );
+
+  // Meu estilo: a pessoa escreve o que gosta, sem vídeo; a IA arruma nas partes, e contar mais não repete o que já está.
+  await T('media-styles').click();
+  await T('styles-new').click();
+  await T('styles-mode-own').click();
+  await T('styles-own-text').fill('gosto de riser antes das viradas, som de câmera nas fotos, o vídeo deslizando para cima e para baixo com um pouco de blur, animações 3D e grid');
+  await foto('12-meu-estilo-novo');
+  const antesMeu = pedidos().length;
+  await T('styles-own-go').click();
+  await pageS.waitForFunction(() => window.__diretor.styles.get().current?.source.kind === 'meu' && !window.__diretor.styles.get().busy, null, { timeout: 60_000 });
+  const meuEstilo = (await st()).current;
+  const pediuMeu = pedidos().slice(antesMeu).find((p) => p.capa);
+  await T('styles-tell-text').fill('também gosto de legenda amarela, e de riser');
+  await T('styles-tell-go').click();
+  await pageS.waitForFunction(() => window.__diretor.styles.get().current?.colors.length === 1 && !window.__diretor.styles.get().telling, null, { timeout: 60_000 });
+  const contou = (await st()).current;
+  const partes = await pageS.locator('[data-testid^=styles-block-]').count();
+  await T('styles-always').check();
+  await pageS.waitForFunction(() => window.__diretor.styles.get().entries.find((e) => e.name === 'Meu estilo')?.always === true);
+  const sempre = await pageS.evaluate(() => window.__diretor.styles.preset().then(() => window.__diretor.styles.get().picks.map((p) => p.blocks.join('+'))));
+  await pageS.evaluate(() => window.__diretor.styles.clearPicks());
+  await foto('13-meu-estilo');
+  check(
+    'Meu estilo: o que a pessoa escreveu vira linhas nas partes certas, sem vídeo, contar mais não repete, e ele pode já vir marcado nos vídeos novos',
+    meuEstilo.name === 'Meu estilo' && meuEstilo.prints.length === 0 && meuEstilo.blocks.musica.points.length === 2 && meuEstilo.blocks.animacoes.points.length === 2 && meuEstilo.blocks.design.points[0].text === 'Usar grid no fundo' && /gosto de riser/.test(pediuMeu?.text ?? '') && !pediuMeu.images &&
+      contou.blocks.musica.points.length === 2 && contou.blocks.textos.points.length === 1 && contou.colors[0].hex === '#ffd400' && partes === 7 && sempre.join() === 'design+cor+textos+animacoes+musica',
+    JSON.stringify({ sempre, nome: meuEstilo.name, musica: contou.blocks.musica, textos: contou.blocks.textos, cores: contou.colors, partes, pediu: pediuMeu?.text?.slice(0, 80) }),
+  );
+  await T('styles-new').click();
+  await T('styles-mode-own').click();
+  await T('styles-own-name').fill('Vazio');
+  await T('styles-own-blank').click();
+  await pageS.waitForFunction(() => window.__diretor.styles.get().current?.name === 'Vazio');
+  const vazio = await pageS.evaluate(() => ({ partes: document.querySelectorAll('[data-testid^=styles-block-]').length, marcaveis: document.querySelectorAll('[data-testid^=styles-check-]:not(:disabled)').length }));
+  await T('styles-add-musica').click();
+  await pageS.locator('[data-testid=styles-block-musica] textarea, [data-testid=styles-block-musica] input[type=text]').last().fill('Usar whoosh nas passagens');
+  await pageS.keyboard.press('Enter');
+  await pageS.waitForFunction(() => window.__diretor.styles.get().current?.blocks.musica?.points.length === 1);
+  const escreveu = await pageS.evaluate(() => document.querySelector('[data-testid=styles-check-musica]').disabled === false);
+  check('Meu estilo em branco: as sete partes abertas para escrever, e a parte escrita já dá para usar', vazio.partes === 7 && vazio.marcaveis === 0 && escreveu, JSON.stringify({ vazio, escreveu }));
+  await pageS.keyboard.press('Escape');
+  if (await T('styles-dialog').count()) await T('styles-close').click();
+  await T('styles-dialog').waitFor({ state: 'detached', timeout: 5000 });
+  const nChat = doChat().length;
+  await T('ai-input').fill('muda o título usando só os sons do meu estilo');
+  await T('ai-input').press('Enter');
+  const soSons = (await chegou(nChat)).text;
+  check('Meu estilo no chat: "só os sons do meu estilo" manda só essa parte, e lembra a IA dos sons guardados', /Usar riser antes das viradas/.test(soSons) && /search_sounds/.test(soSons) && /gosto dele/.test(soSons) && !/grid no fundo/.test(soSons), soSons.slice(0, 300));
+
+  // Meus sons: guardar um som da Mídia com nome, para todos os projetos; a IA acha pelo nome e traz aquele arquivo.
+  const origem = join(pasta, 'sons de origem');
+  mkdirSync(origem);
+  const riser = join(origem, 'tension_riser-01.wav');
+  const impacto = join(origem, 'Deep Impact.wav');
+  execFileSync(FFMPEG, ['-y', '-loglevel', 'error', '-f', 'lavfi', '-i', 'sine=frequency=330:duration=2', riser]);
+  execFileSync(FFMPEG, ['-y', '-loglevel', 'error', '-f', 'lavfi', '-i', 'sine=frequency=90:duration=1', impacto]);
+  await pageS.evaluate((p) => window.__diretor.importPaths(p, { timeline: 'never' }), [riser, impacto]);
+  await pageS.locator('[data-media-id]', { hasText: 'tension_riser' }).click({ button: 'right' });
+  await T('media-menu-keep-sound').click();
+  const guardados = join(pasta, 'sons', 'Meus sons');
+  await untilMs(() => existsSync(guardados) && readdirSync(guardados).length === 1, 10_000);
+  await T('media-sounds').click();
+  await T('my-sound').waitFor({ timeout: 10_000 });
+  const nomeDoArquivo = await T('my-sound-name').textContent();
+  await T('my-sound-rename').click();
+  await T('my-sound-name-input').fill('Riser');
+  await T('my-sound-name-input').press('Enter');
+  await pageS.waitForFunction(() => /^Riser/.test(document.querySelector('[data-testid=my-sound-name]')?.textContent ?? ''));
+  const tipo = await T('my-sound-kind').textContent();
+  await T('my-sound-add').click();
+  const naFaixa = await untilMs(() => pageS.evaluate(() => window.__diretor.session.project.clips.some((c) => c.kind === 'audio' && c.trackId === 'trk_sounds' && c.name === 'Riser')), 10_000);
+  const impactoId = await pageS.evaluate(() => window.__diretor.session.project.media.find((m) => /Deep Impact/.test(m.name)).id);
+  const videoId = await pageS.evaluate(() => window.__diretor.session.project.media.find((m) => m.width > 0).id);
+  const j = async (name, args) => JSON.parse((await toolS(name, args))[0].text);
+  const meusAntes = await j('search_sounds', { mine: true });
+  const guardou = await j('save_sound', { mediaId: impactoId, name: 'Deep Impact' });
+  const deNovo = await j('save_sound', { mediaId: impactoId, name: 'Outro nome' });
+  const naoSom = await j('save_sound', { mediaId: videoId });
+  const trouxe = await j('add_sound', { soundId: guardou.soundId });
+  const sumiu = await j('add_sound', { soundId: 'meu:meu_naoexiste1' });
+  await pageS.waitForFunction(() => document.querySelectorAll('[data-testid=my-sound]').length === 2);
+  await foto('14-meus-sons');
+  check(
+    'Meus sons: guarda o som da Mídia com o nome do arquivo, troca o nome, e Pôr no vídeo vai para a faixa Sons',
+    /tension riser 01/.test(nomeDoArquivo ?? '') && tipo === 'Efeito' && naFaixa && existsSync(riser),
+    JSON.stringify({ nomeDoArquivo, tipo, naFaixa }),
+  );
+  check(
+    'Meus sons pelo Claude de fora: vê os guardados, guarda outro com nome (uma vez só), recusa vídeo e traz o arquivo guardado pelo nome',
+    meusAntes.mine.length === 1 && meusAntes.mine[0].name === 'Riser' && /^meu:meu_/.test(guardou.soundId) && guardou.name === 'Deep Impact' && deNovo.already === true && deNovo.name === 'Deep Impact' && naoSom.error === 'invalid_param' && trouxe.name === 'Deep Impact' && /"track":"sounds"/.test(trouxe.hint) && sumiu.error === 'import_failed' && readdirSync(guardados).length === 2,
+    JSON.stringify({ meusAntes, guardou, deNovo, naoSom, trouxe, sumiu, arquivos: readdirSync(guardados) }),
+  );
+  await appS.evaluate(({ shell }) => (shell.trashItem = async (f) => void (globalThis.__somLixo = f)));
+  await pageS.locator('[data-testid=my-sound]', { hasText: 'Deep Impact' }).getByTestId('my-sound-remove').click();
+  const pergunta = await T('my-sound-ask').textContent();
+  await T('my-sound-remove-ok').click();
+  await pageS.waitForFunction(() => document.querySelectorAll('[data-testid=my-sound]').length === 1);
+  const somLixo = await appS.evaluate(() => globalThis.__somLixo);
+  const restou = JSON.parse(readFileSync(join(pasta, 'perfil', 'meus-sons.json'), 'utf8'));
+  check('Meus sons: tirar pergunta antes, manda a cópia para a Lixeira e não mexe no arquivo de origem', /Deep Impact/.test(pergunta ?? '') && String(somLixo).startsWith(guardados) && restou.length === 1 && restou[0].name === 'Riser' && existsSync(impacto), JSON.stringify({ pergunta, somLixo, restou }));
+  await pageS.keyboard.press('Escape');
+  await T('sound-fx-gallery').waitFor({ state: 'detached', timeout: 5000 });
   await cliS.close();
 
   // Excluir: a confirmação mostra o nome e as imagens; Cancelar não muda nada.
+  await T('tab-media').click(); // o som posto na linha do tempo ficou escolhido, e o painel foi para as Propriedades
   await T('media-styles').click();
   const item = pageS.locator('[data-testid=styles-item]', { hasText: 'Mistura' });
   await item.getByTestId('styles-more').click();
@@ -15973,12 +16436,13 @@ await app.close();
   const titulo = await T('styles-delete').locator('.ph-confirm-title').textContent();
   await T('styles-delete-cancel').click();
   const ficou = (await st()).entries.length;
+  const todos = 6; // dois de vídeo, a mistura, o do Claude de fora e os dois escritos pela pessoa
   await item.click({ button: 'right' });
   await T('styles-menu-delete').click();
   await appS.evaluate(({ shell }) => (shell.trashItem = async (f) => void (globalThis.__lixeira = f)));
   await T('styles-delete-ok').click();
   const lixo = await untilMs(() => appS.evaluate(() => globalThis.__lixeira), 5000).then(() => appS.evaluate(() => globalThis.__lixeira));
-  check('Estilos: excluir pergunta com o nome e as imagens, Cancelar mantém, e o estilo vai para a Lixeira', /Mistura/.test(titulo ?? '') && ficou === 4 && String(lixo).endsWith(`${misto.id}.json`), JSON.stringify({ titulo, ficou, lixo }));
+  check('Estilos: excluir pergunta com o nome e as imagens, Cancelar mantém, e o estilo vai para a Lixeira', /Mistura/.test(titulo ?? '') && ficou === todos && String(lixo).endsWith(`${misto.id}.json`), JSON.stringify({ titulo, ficou, lixo }));
   await appS.evaluate(({ BrowserWindow }) => BrowserWindow.getAllWindows()[0].setContentSize(960, 700));
   await pageS.waitForTimeout(400);
   await foto('11-estreita');
@@ -15989,6 +16453,252 @@ await app.close();
   check('Estilos em janela pequena: cabe inteiro, abaixo dos botões da janela', cabe);
   await pageS.evaluate(() => window.__diretor.flushProjects());
   await appS.close();
+  writeFileSync(join(out, 'resultado.json'), JSON.stringify(results, null, 2));
+}
+
+// ---------- Filtro de Vídeos Curtos: avaliar o projeto, um vídeo da Mídia e um link, a nova tentativa, os números do post, trocar o arquivo de critérios e o Claude de fora ----------
+{
+  const pasta = join(out, 'filtro');
+  mkdirSync(pasta, { recursive: true });
+  // Vertical, 8 s, com som: um bloco branco sobe em 0,4 s, um detalhe amarelo aparece, e no meio o fundo muda de cor (um corte).
+  const cena = (cor, sai) =>
+    ['-f', 'lavfi', '-i', `color=${cor}:size=360x640:rate=30:duration=4`, '-f', 'lavfi', '-i', 'color=white:size=236x150:rate=30:duration=4', '-f', 'lavfi', '-i', 'color=0xffd628:size=90x40:rate=30:duration=4', '-filter_complex', `[0][1]overlay=x=62:y='if(lt(t,1),640,max(220,640-(t-1)*1050))'[a];[a][2]overlay=x=135:y=410:enable='gte(t,2.4)',format=yuv420p`, '-c:v', 'libx264', '-preset', 'ultrafast', '-y', '-loglevel', 'error', sai];
+  execFileSync(FFMPEG, cena('0x101a3a', join(pasta, 'a.mp4')));
+  execFileSync(FFMPEG, cena('0xff6a3d', join(pasta, 'b.mp4')));
+  writeFileSync(join(pasta, 'lista.txt'), "file 'a.mp4'\nfile 'b.mp4'\n");
+  const meu = join(pasta, 'meu reels.mp4');
+  execFileSync(FFMPEG, ['-y', '-loglevel', 'error', '-f', 'concat', '-i', join(pasta, 'lista.txt'), '-f', 'lavfi', '-i', 'sine=frequency=220:duration=8', '-c:v', 'copy', '-c:a', 'aac', '-shortest', meu]);
+  const ponteF = join(pasta, 'ponte.json');
+  const logF = join(pasta, 'ia.jsonl');
+  const temp = join(pasta, 'temp');
+  mkdirSync(temp);
+  const criterios = join(pasta, 'criterios-novos.json');
+  const perfil = join(pasta, 'perfil');
+  const appF = await _electron.launch({
+    executablePath: installed ?? electronPath,
+    args: [...(installed ? [] : ['dist/main/main.cjs']), ...(process.platform === 'linux' ? ['--no-sandbox'] : []), '--disable-gpu', '--enable-unsafe-swiftshader'],
+    env: { ...appEnv, DIRETOR_BRIDGE_FILE: ponteF, DIRETOR_USER_DATA: perfil, DIRETOR_PROJECTS_DIR: join(pasta, 'projetos'), DIRETOR_IA_LOG: logF, DIRETOR_YTDLP: resolve('scripts', 'ytdlp-simulado.mjs'), DIRETOR_YTDLP_LOG: join(pasta, 'ytdlp.jsonl'), DIRETOR_TESTE_ARQUIVO: meu, DIRETOR_TESTE_CURTO: meu, DIRETOR_TESTE_VIDEO: 'http://127.0.0.1:9/v.mp4', DIRETOR_TESTE_CRITERIOS: criterios, TMPDIR: temp, TEMP: temp, TMP: temp },
+  });
+  const pageF = await appF.firstWindow();
+  await appF.evaluate(({ BrowserWindow }) => BrowserWindow.getAllWindows()[0].setContentSize(1536, 820));
+  await pageF.waitForFunction(() => !!window.__diretor);
+  const T = (id) => pageF.getByTestId(id);
+  // A foto espera o aviso de baixo sumir, para ele não cobrir a tela.
+  const foto = async (n) => {
+    await pageF.locator('.toast').waitFor({ state: 'detached', timeout: 5000 }).catch(() => {});
+    await pageF.screenshot({ path: join(out, `filtro-${n}.png`) });
+  };
+  const sf = () => pageF.evaluate(() => window.__diretor.shortFilter.get());
+  const pronto = () => pageF.waitForFunction(() => !window.__diretor.shortFilter.get().busy, null, { timeout: 120_000 });
+  const pedidos = () => (existsSync(logF) ? readFileSync(logF, 'utf8').trim().split('\n').map((l) => JSON.parse(l)).filter((p) => /FATOS MEDIDOS PELO DIRETOR/.test(p.text)) : []);
+  const guardadas = () => readdirSync(join(perfil, 'filtro', 'avaliacoes')).filter((f) => f.endsWith('.json')).map((f) => JSON.parse(readFileSync(join(perfil, 'filtro', 'avaliacoes', f), 'utf8')));
+  const sobras = () => readdirSync(temp).filter((f) => f.startsWith('diretor-estilo-'));
+  const nota = (e, codigo) => e.criterios.find((c) => c.codigo === codigo);
+  /** A voz do Diretor: baixada (de mentira, como no resto do teste) ou não. */
+  const voz = (baixada) =>
+    appF.evaluate(({ ipcMain }, on) => {
+      ipcMain.removeHandler('voice:config');
+      ipcMain.handle('voice:config', () => ({ model: 'x', simulated: on ? process.env.DIRETOR_STT_SIMULADO : null, ready: false }));
+    }, baixada);
+
+  await T('projects-new').click();
+  await T('new-project').getByTestId('format-9x16').click();
+  await pageF.waitForFunction(() => window.__diretor.projects.isOpen());
+  await pageF.evaluate((p) => window.__diretor.importPaths([p], { timeline: 'always' }), meu);
+  await pageF.evaluate(() => window.__diretor.session.dispatch([{ op: 'addClip', clip: { kind: 'title', text: 'OLÁ', start: 0, duration: 2 } }]));
+  await pageF.evaluate(() => window.__diretor.saveNow());
+
+  // Pelo Exportar, sem a voz baixada: avisa ANTES de rodar que a avaliação sai parcial.
+  await voz(false);
+  await T('export-top').click();
+  await T('export-filter').click();
+  await T('filter-no-voice').waitFor({ timeout: 10_000 });
+  await foto('1-nova');
+  const aviso = await T('filter-no-voice').textContent();
+  const botao = await T('filter-go').textContent();
+  const oQue = await T('filter-what').textContent();
+  await T('filter-go').click();
+  await T('filter-busy').waitFor({ timeout: 10_000 });
+  await foto('2-avaliando');
+  await pronto();
+  await T('filter-detail').waitFor({ timeout: 10_000 });
+  await foto('3-avaliacao');
+  const doProjeto = (await sf()).current;
+  const pedido1 = pedidos().at(-1);
+  check(
+    'Filtro: sem a voz baixada, avisa antes de rodar quais critérios ficam sem nota e que a avaliação sai parcial',
+    /H6/.test(aviso ?? '') && /parcial/.test(aviso ?? '') && /Avaliar sem a fala/.test(botao ?? '') && /Projeto/.test(oQue ?? '') && nota(doProjeto, 'H6').nota === 'nao_observado' && doProjeto.avaliacao_parcial === true && (await T('filter-partial').count()) === 1,
+    JSON.stringify({ aviso, botao, h6: nota(doProjeto, 'H6') }),
+  );
+  check(
+    'Filtro no projeto aberto: o veredito é conta do Diretor (a IA disse "pronto"), com o texto e o tempo exato da linha do tempo',
+    doProjeto.veredito === 'ajustar' && (await T('filter-verdict').getAttribute('data-verdict')) === 'ajustar' && doProjeto.origem.tipo === 'projeto' && doProjeto.versao_filtro === '0.2' && doProjeto.fatos.medidos.textos.some((t) => t.texto === 'OLÁ' && t.de_s === 0 && t.ate_s === 2 && t.tipo === 'titulo') && Array.isArray(doProjeto.fatos.medidos.cobertos) && /\[0s a 2s\] titulo, 1 palavra: "OLÁ"/.test(pedido1.text) && /Critérios SEM NOTA[^]*- H6: falta Fala transcrita/.test(pedido1.text),
+    JSON.stringify({ veredito: doProjeto.veredito, textos: doProjeto.fatos.medidos.textos, cobertos: doProjeto.fatos.medidos.cobertos }),
+  );
+  const medidos = doProjeto.fatos.medidos;
+  check(
+    'Filtro: mede o corte do meio, as primeiras mudanças com um quadro antes e um depois, e manda no máximo 8 imagens à IA',
+    medidos.cortes.some((c) => Math.abs(c.s - 4) < 0.15) && medidos.cortes.length <= 2 && medidos.mudancas[0].s < 1.2 && medidos.mudancas.length >= 2 && medidos.mudancas.length <= 6 && medidos.mudancas.every((c) => c.quadros) && medidos.mudancas.some((c) => c.tipo === 'corte') && pedido1.images >= 3 && pedido1.images <= 8 && doProjeto.quadros.length >= 4 && sobras().length === 0,
+    JSON.stringify({ cortes: medidos.cortes, mudancas: medidos.mudancas, imagens: pedido1.images, sobras: sobras() }),
+  );
+  const linhas = await pageF.locator('[data-testid=filter-notes] tbody tr').evaluateAll((l) => l.map((r) => [r.dataset.code, r.dataset.note]));
+  check('Filtro: as notas que pesam vêm primeiro, e as de critério inicial saem marcadas', linhas[0][0] === 'G1' && linhas[0][1] === 'fraco' && linhas.length === 28 && /critério inicial/.test(await pageF.locator('[data-testid=filter-notes] tr[data-code=G1]').textContent()), JSON.stringify(linhas.slice(0, 3)));
+  await pageF.keyboard.press('Escape');
+  await T('filter-dialog').waitFor({ state: 'detached', timeout: 5000 });
+
+  // Botão direito no vídeo da Mídia, com a voz: a primeira resposta da IA é recusada, e há uma nova tentativa só.
+  await voz(true);
+  await pageF.evaluate(() => window.__diretor.pages.set('editar'));
+  await pageF.locator('[data-media-id]').first().click({ button: 'right' });
+  await T('media-menu-filter').click();
+  await T('filter-media').waitFor({ timeout: 10_000 });
+  const semAviso = (await T('filter-no-voice').count()) === 0;
+  await T('filter-public').fill('teste de recusa');
+  const antes = pedidos().length;
+  await T('filter-go').click();
+  await pronto();
+  await T('filter-detail').waitFor({ timeout: 10_000 });
+  const daMidia = (await sf()).current;
+  const feitos = pedidos().slice(antes);
+  check(
+    'Filtro: segundo fora do vídeo e nota sem motivo são recusados; com uma nova tentativa só, o que falha de novo vira "não observado"',
+    feitos.length === 2 && /ATENÇÃO: uma primeira resposta[^]*H3 \(com um segundo fora do vídeo, que dura 8s\)[^]*R1 \(sem o motivo\)/.test(feitos[1].text) && nota(daMidia, 'H3').nota === 'faltou' && nota(daMidia, 'H3').segundo === 1.2 && nota(daMidia, 'R1').nota === 'nao_observado' && daMidia.limites.some((l) => /R1: a IA deixou sem o motivo, nas duas tentativas/.test(l)) && daMidia.veredito === 'refazer',
+    JSON.stringify({ pedidos: feitos.length, h3: nota(daMidia, 'H3'), r1: nota(daMidia, 'R1'), veredito: daMidia.veredito }),
+  );
+  check(
+    'Filtro num vídeo pronto da Mídia: ouve a fala, lê o texto pelos quadros (com o aviso de tempo aproximado) e não apaga o vídeo da pessoa',
+    semAviso && daMidia.origem.tipo === 'midia' && daMidia.avaliacao_parcial === false && nota(daMidia, 'H6').nota === 'passou' && daMidia.fatos.audio_analisado === true && daMidia.fatos.medidos.textos === null && daMidia.fatos.textos_lidos[0]?.texto === 'OLÁ' && daMidia.limites.some((l) => /lido pela IA nos quadros/.test(l)) && daMidia.video.publico_informado === 'teste de recusa' && existsSync(meu),
+    JSON.stringify({ parcial: daMidia.avaliacao_parcial, h6: nota(daMidia, 'H6'), limites: daMidia.limites }),
+  );
+  await foto('4-refazer');
+  await T('filter-limits').scrollIntoViewIfNeeded();
+  await foto('4b-notas');
+
+  // Pelo link: baixa, avalia e apaga o vídeo baixado.
+  await T('filter-new').click();
+  await T('filter-source-link').click();
+  await T('filter-public').fill('');
+  await T('filter-link').fill('isto não é um link');
+  await T('filter-go').click();
+  await T('filter-error').waitFor({ timeout: 5000 });
+  const recusa = (await sf()).error.message;
+  await T('filter-link').fill('https://exemplo.com/curto');
+  await T('filter-go').click();
+  await pronto();
+  await T('filter-detail').waitFor({ timeout: 10_000 });
+  const doLink = (await sf()).current;
+  check(
+    'Filtro pelo link: recusa o que não é link, avalia o vídeo publicado e apaga o que baixou',
+    /link/.test(recusa) && doLink.origem.tipo === 'link' && doLink.origem.url === 'https://exemplo.com/curto' && doLink.titulo === 'Abertura com letras grandes' && doLink.veredito === 'ajustar' && /Supus/.test(doLink.suposicoes) && sobras().length === 0 && guardadas().length === 3,
+    JSON.stringify({ recusa, origem: doLink.origem, veredito: doLink.veredito, sobras: sobras(), n: guardadas().length }),
+  );
+
+  // Depois de postar: os números reais ficam na avaliação, com a idade do post e a versão do filtro.
+  await T('filter-numbers').scrollIntoViewIfNeeded();
+  await T('filter-number-views').fill('2.000');
+  await T('filter-number-contas_alcancadas').fill('1600');
+  await T('filter-number-taxa_de_pulos').fill('38,5');
+  await T('filter-number-envios').fill('40');
+  await T('filter-number-curtidas').fill('muitas');
+  const ruim = await T('filter-number-bad').textContent();
+  const travado = await T('filter-post-save').isDisabled();
+  await T('filter-number-curtidas').fill('150');
+  const contas = Object.fromEntries(await pageF.locator('[data-testid=filter-indicators] tr').evaluateAll((l) => l.map((r) => [r.dataset.indicator, r.children[1].textContent])));
+  const idade = await T('filter-post-age').inputValue();
+  const manual = await T('filter-number-mediana_views_perfil').isEnabled();
+  await T('filter-number-mediana_views_perfil').scrollIntoViewIfNeeded();
+  await foto('5-numeros');
+  await T('filter-post-save').click();
+  await pageF.waitForFunction(() => !!window.__diretor.shortFilter.get().current?.resultado_real);
+  const comNumeros = guardadas().find((e) => e.id === doLink.id);
+  check(
+    'Filtro: os números do post ficam na avaliação com a idade em dias e a versão do filtro; as contas vêm do arquivo; a mediana fica manual com menos de 5 posts',
+    /Curtidas/.test(ruim ?? '') && travado && idade === '7' && manual && contas.envios_por_100_contas === '2,5' && contas.curtidas_por_100_views === '7,5' && contas.taxa_de_pulos === '38,5 %' && contas.queda_3s_a_8s === 'falta número' && comNumeros.resultado_real.idade_dias === 7 && comNumeros.resultado_real.numeros.views === 2000 && comNumeros.resultado_real.numeros.taxa_de_pulos === 38.5 && comNumeros.resultado_real.mediana_de_posts === null && comNumeros.versao_filtro === '0.2' && (await sf()).entries.find((e) => e.id === doLink.id).resultado.idade_dias === 7,
+    JSON.stringify({ ruim, travado, idade, manual, contas, guardado: comNumeros.resultado_real }),
+  );
+
+  // Trocar o arquivo de critérios: o errado não entra; o certo vale para as próximas avaliações, sem mexer nas antigas.
+  await T('filter-new').click();
+  writeFileSync(criterios, '{"formato_do_arquivo": 1, "versao": "0.3", "criterios": []}');
+  await T('filter-spec-pick').click();
+  await pageF.locator('.toast.error').waitFor({ timeout: 5000 });
+  const erroArquivo = await pageF.locator('.toast.error').textContent();
+  const continua = (await T('filter-version').textContent()) === '0.2';
+  const novo = JSON.parse(readFileSync(resolve('src', 'core', 'shortFilter', 'filtro-videos-curtos.json'), 'utf8'));
+  novo.versao = '0.3';
+  novo.blocos.push({ id: 'som', nome: 'Som', estado: 'inicial', decisivo: false, tem_tempo: false, funcao: 'Ajudar o ritmo', precisa_ter: 'Cortes junto da batida' });
+  novo.criterios.push({ codigo: 'S1', bloco: 'som', tipo: 'reforco', criterio: 'O corte cai na batida', como_checar: 'Os cortes ficam junto dos sons fortes', como_obter: ['medir'], segundo_obrigatorio: true, fatos: { obrigatorios: ['batida'], apoio: [] } });
+  writeFileSync(criterios, '\uFEFF' + JSON.stringify(novo));
+  await T('filter-spec-pick').click();
+  await pageF.waitForFunction(() => document.querySelector('[data-testid=filter-version]')?.textContent === '0.3', null, { timeout: 5000 });
+  const trocou = await T('filter-spec').textContent();
+  await foto('6-criterios-trocados');
+  await T('filter-source-midia').click();
+  await T('filter-go').click();
+  await pronto();
+  await T('filter-detail').waitFor({ timeout: 10_000 });
+  const naNova = (await sf()).current;
+  await T('filter-new').click();
+  await T('filter-spec-reset').click();
+  await pageF.waitForFunction(() => document.querySelector('[data-testid=filter-version]')?.textContent === '0.2', null, { timeout: 5000 });
+  const versoes = (await sf()).entries.map((e) => e.versao_filtro);
+  check(
+    'Filtro: trocar o arquivo de critérios basta (o errado é recusado dizendo o motivo; o novo traz bloco e critério novos), e cada avaliação guarda a versão com que foi feita',
+    /não foi trocado/.test(erroArquivo ?? '') && continua && /arquivo que você trocou/.test(trocou ?? '') && /29 critérios/.test(trocou ?? '') && naNova.versao_filtro === '0.3' && nota(naNova, 'S1').bloco_nome === 'Som' && nota(naNova, 'S1').nota === 'nao_observado' && nota(naNova, 'S1').nota_da_ia === 'sem_base' && naNova.limites.some((l) => /S1: Não dá para julgar a batida/.test(l)) && versoes.join() === '0.3,0.2,0.2,0.2' && existsSync(join(perfil, 'filtro', 'criterios.json')) === false,
+    JSON.stringify({ erroArquivo, continua, trocou, s1: nota(naNova, 'S1'), versoes }),
+  );
+  await pageF.keyboard.press('Escape');
+  await T('filter-dialog').waitFor({ state: 'detached', timeout: 5000 });
+
+  // O Claude de fora: sem a voz, é avisado antes; com partial, avalia; e lê as avaliações guardadas.
+  await voz(false);
+  const cliF = new Client({ name: 'e2e-filtro', version: '1' });
+  await cliF.connect(new StdioClientTransport({ command: process.execPath, args: [resolve('dist/mcp/server.cjs')], env: { ...process.env, DIRETOR_BRIDGE_FILE: ponteF } }));
+  const toolF = async (name, args = {}) => JSON.parse((await cliF.callTool({ name, arguments: args })).content[0].text);
+  const semVoz = await toolF('check_short_video', { media: 'meu reels.mp4' });
+  let feita = await toolF('check_short_video', { media: 'meu reels.mp4', partial: true, objetivo: 'Conseguir clientes' });
+  for (let i = 0; i < 6 && feita.state === 'pending'; i++) feita = await toolF('check_short_video', { media: 'meu reels.mp4', partial: true, objetivo: 'Conseguir clientes' });
+  // A mesma chamada, já pronta, devolve a mesma avaliação; com again, roda outra.
+  const mesma = await toolF('check_short_video', { media: 'meu reels.mp4', partial: true, objetivo: 'Conseguir clientes' });
+  let outra = await toolF('check_short_video', { media: 'meu reels.mp4', partial: true, objetivo: 'Conseguir clientes', again: true });
+  for (let i = 0; i < 6 && outra.state === 'pending'; i++) outra = await toolF('check_short_video', { media: 'meu reels.mp4', partial: true, objetivo: 'Conseguir clientes', again: true });
+  const listaF = await toolF('get_short_checks');
+  const umaF = await toolF('get_short_checks', { id: feita.id });
+  const doisJuntos = await toolF('check_short_video', { media: 'meu reels.mp4', url: 'https://exemplo.com/curto' });
+  check(
+    'Filtro pelo Claude de fora: avisa da voz antes de rodar, avalia com partial, repete só com again, e lê a lista e uma avaliação inteira, sem nota única',
+    semVoz.state === 'voice_missing' && semVoz.semNota.join() === 'H6' && feita.state === 'ready' && feita.veredito === 'ajustar' && feita.avaliacao_parcial === true && feita.video.objetivo_informado === 'Conseguir clientes' && mesma.id === feita.id && outra.state === 'ready' && outra.id !== feita.id && listaF.avaliacoes.length === 6 && listaF.versao_do_filtro_em_uso === '0.2' && umaF.criterios.length === 28 && umaF.correcoes.length === 1 && !('nota' in umaF) && doisJuntos.error === 'invalid_param',
+    JSON.stringify({ semVoz: semVoz.state, feita: feita.state ?? feita, mesma: mesma.id === feita.id, outra: outra.state ?? outra, n: listaF.avaliacoes?.length, dois: doisJuntos.error }),
+  );
+  await cliF.close();
+  await voz(true);
+
+  // Excluir: pergunta antes; Cancelar não muda nada; vai para a Lixeira.
+  await T('export-top').click();
+  await T('export-filter').click();
+  await T('filter-source-projeto').waitFor({ timeout: 10_000 });
+  await pageF.locator('[data-testid=filter-item]').first().locator('.st-open').click();
+  await T('filter-detail').waitFor({ timeout: 10_000 });
+  await T('filter-remove').click();
+  await T('filter-delete').waitFor({ timeout: 5000 });
+  const tituloF = await T('filter-delete').locator('.ph-confirm-title').textContent();
+  await T('filter-delete-cancel').click();
+  const ficaram = (await sf()).entries.length;
+  await T('filter-remove').click();
+  await appF.evaluate(({ shell }) => (shell.trashItem = async (f) => void (globalThis.__lixeira = f)));
+  await T('filter-delete-ok').click();
+  const lixoF = await untilMs(() => appF.evaluate(() => globalThis.__lixeira), 5000).then(() => appF.evaluate(() => globalThis.__lixeira));
+  check('Filtro: excluir pergunta com o nome, Cancelar mantém, e a avaliação vai para a Lixeira', /meu reels/.test(tituloF ?? '') && ficaram === 6 && String(lixoF).endsWith(`${outra.id}.json`), JSON.stringify({ tituloF, ficaram, lixoF }));
+  await appF.evaluate(({ BrowserWindow }) => BrowserWindow.getAllWindows()[0].setContentSize(960, 700));
+  await pageF.waitForTimeout(400);
+  await foto('7-estreita');
+  const cabeF = await pageF.evaluate(() => {
+    const r = document.querySelector('.st-card').getBoundingClientRect();
+    return r.top >= 52 && r.bottom <= innerHeight && r.right <= innerWidth && [...document.querySelectorAll('.st-card .scroll')].every((e) => e.scrollWidth - e.clientWidth <= 1);
+  });
+  check('Filtro em janela pequena: cabe inteiro, abaixo dos botões da janela', cabeF);
+  await pageF.evaluate(() => window.__diretor.flushProjects());
+  await appF.close();
   writeFileSync(join(out, 'resultado.json'), JSON.stringify(results, null, 2));
 }
 
@@ -16154,6 +16864,75 @@ await app.close();
   await foto('linha-do-tempo');
   await pageM.evaluate(() => window.__diretor.flushProjects());
   await appM.close();
+  writeFileSync(join(out, 'resultado.json'), JSON.stringify(results, null, 2));
+}
+
+// ---------- Linhas finas em vídeo em pé: nascem com 3 px, também pela IA, e o aviso com o botão Engrossar ----------
+{
+  const pasta = join(out, 'linhas');
+  mkdirSync(pasta, { recursive: true });
+  const ponte = join(out, 'linhas-ponte.json');
+  const appL = await _electron.launch({
+    executablePath: installed ?? electronPath,
+    args: [...(installed ? [] : ['dist/main/main.cjs']), ...(process.platform === 'linux' ? ['--no-sandbox'] : []), '--disable-gpu', '--enable-unsafe-swiftshader'],
+    env: { ...appEnv, DIRETOR_BRIDGE_FILE: ponte, DIRETOR_USER_DATA: join(out, 'linhas-perfil'), DIRETOR_PROJECTS_DIR: join(pasta, 'projetos') },
+  });
+  const pageL = await appL.firstWindow();
+  await appL.evaluate(({ BrowserWindow }) => BrowserWindow.getAllWindows()[0].setContentSize(1536, 820));
+  await pageL.waitForFunction(() => !!window.__diretor);
+  await pageL.evaluate(() => window.__diretor.createNew({ width: 1080, height: 1920 }, 30));
+  const T = (id) => pageL.getByTestId(id);
+  const espessura = () => pageL.evaluate(() => window.__diretor.session.view.clips.find((c) => c.id === 'grade')?.shape.pattern.width);
+  const aviso = (id) => T(id).textContent({ timeout: 5000 }).catch(() => '');
+  // Pela ponte (o caminho da IA): o grid do João Cury, com 1,5 px e zoom lento.
+  const { port, token } = JSON.parse(readFileSync(ponte, 'utf8'));
+  const res = await fetch(`http://127.0.0.1:${port}/rpc`, {
+    method: 'POST',
+    headers: { 'content-type': 'application/json', authorization: `Bearer ${token}` },
+    body: JSON.stringify({
+      method: 'propose_edit',
+      params: {
+        requestId: 'linhas-1',
+        baseRevision: await pageL.evaluate(() => window.__diretor.session.project.revision),
+        title: 'Grid',
+        steps: [
+          {
+            label: 'Grid',
+            ops: [
+              { op: 'addClip', clip: { kind: 'shape', id: 'grade', start: 0, duration: 4, shape: { type: 'rect', width: 1080, height: 1920, color: '#0b1020', pattern: { type: 'grid', color: '#8fc0ff80', size: 90, width: 1.5 } } } },
+              { op: 'setKeyframe', clipId: 'grade', prop: 'scale', t: 0, v: 1 },
+              { op: 'setKeyframe', clipId: 'grade', prop: 'scale', t: 4, v: 1.2 },
+            ],
+          },
+        ],
+      },
+    }),
+  });
+  const pedido = (await res.json()).result;
+  check('linha fina: a que a IA cria em vídeo em pé nasce com 3 px, e a resposta conta', (await espessura()) === 3 && (pedido?.warnings ?? []).some((w) => /3 px/.test(w)), JSON.stringify({ e: await espessura(), pedido }));
+  // A pessoa afina à mão: vale, com o aviso mais forte (tem zoom), e o botão engrossa.
+  await pageL.evaluate(() => {
+    const s = window.__diretor.session;
+    s.dispatch([{ op: 'updateClip', clipId: 'grade', set: { shape: { pattern: { width: 1.5 } } } }]);
+    s.setSelection({ clipIds: ['grade'] });
+  });
+  const forte = await aviso('thin-line-warn');
+  await T('thin-line-warn').scrollIntoViewIfNeeded().catch(() => undefined);
+  await pageL.screenshot({ path: join(out, 'linhas-1-propriedades.png') });
+  await T('thin-line-fix').click();
+  await T('thin-line-warn').waitFor({ state: 'detached', timeout: 5000 }).catch(() => undefined);
+  check('linha fina nas Propriedades: o aviso é mais forte com zoom, e Engrossar resolve', /em movimento: deve serrilhar/.test(forte) && (await espessura()) === 3 && !(await T('thin-line-warn').count()), JSON.stringify({ forte, e: await espessura() }));
+  await pageL.keyboard.press('Control+z');
+  await pageL.evaluate(() => window.__diretor.exportQueue.setPrefs({ platform: 'reels' }));
+  await pageL.keyboard.press('Shift+Digit6');
+  const naTela = await aviso('export-thin-lines');
+  await pageL.screenshot({ path: join(out, 'linhas-2-exportar.png') });
+  const fina = await espessura();
+  await T('export-thin-fix').click();
+  await T('export-thin-lines').waitFor({ state: 'detached', timeout: 5000 }).catch(() => undefined);
+  check('linha fina na tela Exportar: avisa antes de exportar e Engrossar resolve', fina === 1.5 && /devem serrilhar no Instagram/.test(naTela) && (await espessura()) === 3 && !(await T('export-thin-lines').count()), JSON.stringify({ fina, naTela, e: await espessura() }));
+  await pageL.evaluate(() => window.__diretor.flushProjects());
+  await appL.close();
   writeFileSync(join(out, 'resultado.json'), JSON.stringify(results, null, 2));
 }
 
@@ -16482,6 +17261,86 @@ await app.close();
   await ops([{ op: 'removeClip', clipId: voice0.id }, { op: 'removeClip', clipId: 'voz_t' }], 'limpa');
   await pageR.evaluate(() => window.__diretor.flushProjects());
   await appR.close();
+  writeFileSync(join(out, 'resultado.json'), JSON.stringify(results, null, 2));
+}
+
+// ---------- Grupo junto na ordem, cor de algumas letras, cor de destaque com keyframe e peso 500 ----------
+{
+  const appG = await _electron.launch({
+    executablePath: installed ?? electronPath,
+    args: [...(installed ? [] : ['dist/main/main.cjs']), ...(process.platform === 'linux' ? ['--no-sandbox'] : []), '--disable-gpu', '--enable-unsafe-swiftshader'],
+    env: { ...appEnv, DIRETOR_BRIDGE_FILE: join(out, 'grupos-ponte.json'), DIRETOR_USER_DATA: join(out, 'grupos-perfil'), DIRETOR_PROJECTS_DIR: join(out, 'grupos-projetos') },
+  });
+  const pageG = await appG.firstWindow();
+  await appG.evaluate(({ BrowserWindow }) => BrowserWindow.getAllWindows()[0].setContentSize(1536, 820));
+  await pageG.waitForFunction(() => !!window.__diretor);
+  await pageG.evaluate(() => window.__diretor.createNew({ id: '16x9', label: 'x', hint: '', width: 1280, height: 720 }, 30));
+  await pageG.waitForFunction(() => window.__diretor.projects.isOpen() && !window.__diretor.projects.isHome());
+  const T = (id) => pageG.getByTestId(id);
+  const ops = (list) => pageG.evaluate((list) => window.__diretor.session.dispatch(list, 'teste').ok, list);
+  const clipG = (id) => pageG.evaluate((id) => window.__diretor.session.project.clips.find((c) => c.id === id), id);
+  const select = (id) => pageG.evaluate((id) => window.__diretor.session.setSelection({ clipIds: [id] }), id);
+  /** Quantos pontos do quadro têm cada cor (vermelho, verde, azul, com folga). */
+  const count = async (time, colors) => {
+    await pageG.evaluate((time) => window.__diretor.playback.set({ time, playing: false }), time);
+    await pageG.waitForTimeout(500);
+    return pageG.evaluate((colors) => {
+      const c = document.querySelector('[data-testid=preview-canvas]');
+      const t = document.createElement('canvas');
+      t.width = c.width;
+      t.height = c.height;
+      const g = t.getContext('2d');
+      g.drawImage(c, 0, 0);
+      const d = g.getImageData(0, 0, c.width, c.height).data;
+      return colors.map(([r, gr, b]) => {
+        let n = 0;
+        for (let i = 0; i < d.length; i += 4) if (Math.abs(d[i] - r) < 30 && Math.abs(d[i + 1] - gr) < 30 && Math.abs(d[i + 2] - b) < 30) n++;
+        return n;
+      });
+    }, colors);
+  };
+  const card = (id, color) => ({ op: 'addClip', clip: { kind: 'shape', id, start: 0, duration: 4, shape: { type: 'rect', width: 600, height: 300, color } } });
+  const text = (id, words, color, start = 0) => ({ op: 'addClip', clip: { kind: 'title', id, text: words, start, duration: 4, style: { fontSize: 120, fontWeight: 600, color, shadow: false } } });
+  // Dois cartões com texto, um em cima do outro: o texto do cartão de trás fica atrás do cartão da frente.
+  await ops([card('g_a', '#d02020'), card('g_b', '#2040d0'), text('g_ta', 'ATRÁS', '#00ff00'), text('g_tb', 'FRENTE', '#ffff00'), { op: 'group', clipIds: ['g_a', 'g_ta'], id: 'g_1' }, { op: 'group', clipIds: ['g_b', 'g_tb'], id: 'g_2' }]);
+  const green = [0, 255, 0];
+  const yellow = [255, 255, 0];
+  const [behind, front] = await count(1, [green, yellow]);
+  await select('g_1');
+  await T('group-together').click();
+  await select('g_2');
+  await T('group-together').click();
+  const [loose] = await count(1, [green]);
+  check('grupos um em cima do outro: o texto do de trás não passa na frente, e "Juntas na ordem" desliga isso', behind === 0 && front > 200 && loose > 100 && !(await clipG('g_1')).group.together, JSON.stringify({ behind, front, loose }));
+  await pageG.screenshot({ path: join(out, 'grupos-1.png') });
+  // Só algumas letras de uma palavra, pela tela: escolhe a palavra e as letras do parêntese.
+  await ops([text('g_l', 'Map(IA) pronto', '#ffffff', 5)]);
+  await pageG.evaluate(() => window.__diretor.playback.set({ time: 6, playing: false }));
+  await select('g_l');
+  await T('title-word-0').click();
+  for (const i of [3, 4, 5, 6]) await T(`title-letter-${i}`).click();
+  await T('title-letters').scrollIntoViewIfNeeded();
+  await pageG.screenshot({ path: join(out, 'grupos-2-letras.png') });
+  const chosen = await pageG.locator('[data-testid^="title-letter-"].on').count();
+  await ops([{ op: 'updateClip', clipId: 'g_l', set: { words: [{ i: 0, letters: [{ from: 3, to: 6, color: '#00ff00' }] }] } }]);
+  const [part, white] = await count(6, [green, [255, 255, 255]]);
+  check('cor de algumas letras: só o pedaço escolhido da palavra muda de cor', chosen === 4 && part > 200 && white > part, JSON.stringify({ chosen, part, white }));
+  // Cor de destaque mudando com ◆.
+  await ops([text('g_d', 'tema escuro', '#ffffff', 10), { op: 'updateClip', clipId: 'g_d', set: { emphasis: [1], style: { accent: '#ff0000' } } }, { op: 'setKeyframe', clipId: 'g_d', prop: 'accentColor', t: 0.5, v: '#ff0000' }, { op: 'setKeyframe', clipId: 'g_d', prop: 'accentColor', t: 2, v: '#00ff00' }]);
+  await select('g_d');
+  const red = [255, 0, 0];
+  const [r1, g1] = await count(10.2, [red, green]);
+  const [r2, g2] = await count(12.5, [red, green]);
+  check('cor de destaque com ◆: a palavra em destaque muda de cor no tempo, e a linha aparece nas Propriedades', r1 > 200 && g1 === 0 && r2 === 0 && g2 > 200 && (await T('look-accentColor').count()) === 1, JSON.stringify({ r1, g1, r2, g2 }));
+  // O peso 500 é uma espessura própria: entre a 400 e a 600.
+  const ink = [];
+  for (const [i, w] of [400, 500, 600].entries()) {
+    await ops([{ op: 'addClip', clip: { kind: 'title', id: `g_w${w}`, text: 'Montserrat', start: 15 + i * 2, duration: 2, style: { fontFamily: 'Montserrat', fontSize: 140, fontWeight: w, color: '#ffffff', shadow: false } } }]);
+    ink.push((await count(16 + i * 2, [[255, 255, 255]]))[0]);
+  }
+  check('peso 500 da Montserrat: mais grosso que o 400 e mais fino que o 600', ink[0] < ink[1] && ink[1] < ink[2], JSON.stringify(ink));
+  await pageG.evaluate(() => window.__diretor.flushProjects());
+  await appG.close();
   writeFileSync(join(out, 'resultado.json'), JSON.stringify(results, null, 2));
 }
 

@@ -9,7 +9,8 @@ import { CAPTION_TEMPLATES, captionWords, EMOJI_CHOICES, emphasisOf } from '../c
 import { FONTS, fontDef, fontWeight, userFontList } from '../core/fonts';
 import { renderFrame } from '../core/render';
 import { addUserFonts, fontsVersion, onFontsLoaded } from './fonts';
-import { setWords, textWords } from '../core/words';
+import { graphemes } from '../core/typing';
+import { colorRuns, letterColor, setLetters, setWords, textWords, type WordStyle } from '../core/words';
 import { ColorField, run, showToast, toHex } from './ui';
 
 /** Muda quando as fontes terminam de carregar (para a interface redesenhar os nomes e as prévias). */
@@ -299,47 +300,95 @@ export function WordChips({ clip: c }: { clip: CaptionClip }) {
 export function WordStyles({ clip: c }: { clip: TitleClip }) {
   const words = textWords(c.style.caps ? c.text.toLocaleUpperCase('pt-BR') : c.text);
   const [picked, setPicked] = useState<number[]>([]);
+  // As letras escolhidas valem para uma palavra só: trocar de palavra solta as letras.
+  const [chars, setChars] = useState<number[]>([]);
   const at = picked.filter((i) => i < words.length);
   const cur = c.words?.find((w) => w.i === at[0]);
-  if (words.length < 2) return null;
-  const save = (patch: { color?: string; weight?: number } | null, label: string) => {
-    const next = setWords(c.words, at, patch);
-    run([{ op: 'updateClip', clipId: c.id, set: { words: next.length ? next : null } }], label);
+  const letters = at.length === 1 ? graphemes(words[at[0]]) : [];
+  const some = chars.filter((k) => k < letters.length);
+  const em = c.emphasis ?? [];
+  const marked = at.length > 0 && at.every((i) => em.includes(i));
+  if (!words.length || (words.length < 2 && graphemes(words[0]).length < 2)) return null;
+  const pick = (next: number[]) => {
+    setPicked(next);
+    setChars([]);
   };
+  const put = (next: WordStyle[], label: string, more: Record<string, unknown> = {}) => run([{ op: 'updateClip', clipId: c.id, set: { words: next.length ? next : null, ...more } }], label);
+  const save = (patch: { color?: string; weight?: number }, label: string) => put(setWords(c.words, at, patch), label);
+  const paint = (color: string) => (some.length ? put(setLetters(c.words, at[0], some, color), some.length > 1 ? 'Cor das letras' : 'Cor da letra') : save({ color }, 'Cor da palavra'));
+  // Destaque: a palavra usa a Cor de destaque do título (a que se anima), no lugar da cor só dela.
+  const mark = () => {
+    const next = marked ? em.filter((i) => !at.includes(i)) : [...new Set([...em, ...at])].sort((a, b) => a - b);
+    const own = marked ? (c.words ?? []) : setWords(c.words, at, { color: undefined });
+    put(own, marked ? 'Tirar o destaque' : 'Palavra em destaque', { emphasis: next, ...(!marked && !c.style.accent ? { style: { accent: '#ffd400' } } : {}) });
+  };
+  const reset = () =>
+    some.length
+      ? put(setLetters(c.words, at[0], some, null), 'Letra igual à palavra')
+      : put((c.words ?? []).filter((w) => !at.includes(w.i)), 'Palavra igual às outras', em.some((i) => at.includes(i)) ? { emphasis: em.filter((i) => !at.includes(i)) } : {});
+  const touched = some.length ? some.some((k) => cur?.letters?.some((l) => k >= l.from && k <= l.to)) : at.some((i) => em.includes(i) || c.words?.some((w) => w.i === i));
+  const base = marked ? c.style.accent || '#ffd400' : c.style.color;
   return (
     <>
       <div className="field">
-        <label title="Clique numa palavra (ou em várias) para dar a ela uma cor e um peso só dela.">Palavras</label>
+        <label title="Clique numa palavra (ou em várias) para dar a ela uma cor e um peso só dela. Com uma palavra escolhida, dá para pintar só algumas letras.">Palavras</label>
         <div className="word-chips" data-testid="title-words">
           {words.map((w, i) => {
             const own = c.words?.find((x) => x.i === i);
+            const color = own?.color ?? (em.includes(i) ? c.style.accent || '#ffd400' : undefined);
             return (
               <button
                 key={i}
                 className={`chip-btn ${at.includes(i) ? 'on' : ''}`}
-                style={own ? { color: own.color, fontWeight: own.weight } : undefined}
-                onClick={() => setPicked(at.includes(i) ? at.filter((x) => x !== i) : [...at, i])}
+                style={own || color ? { color, fontWeight: own?.weight } : undefined}
+                onClick={() => pick(at.includes(i) ? at.filter((x) => x !== i) : [...at, i])}
                 data-testid={`title-word-${i}`}
               >
-                {w}
+                {colorRuns(w, own).map((r, n) => (r.color && r.color !== own?.color ? <span key={n} style={{ color: r.color }}>{r.text}</span> : r.text))}
               </button>
             );
           })}
         </div>
       </div>
+      {letters.length > 1 && (
+        <div className="field">
+          <label title="Escolha as letras (ou a vírgula, os parênteses) que vão ter outra cor. Sem nenhuma, a cor é da palavra inteira.">Só estas letras</label>
+          <div className="word-chips letter-chips" data-testid="title-letters">
+            {letters.map((ch, k) => (
+              <button
+                key={k}
+                className={`chip-btn ${some.includes(k) ? 'on' : ''}`}
+                style={letterColor(cur, k) ? { color: letterColor(cur, k) } : undefined}
+                aria-pressed={some.includes(k)}
+                onClick={() => setChars(some.includes(k) ? some.filter((x) => x !== k) : [...some, k])}
+                data-testid={`title-letter-${k}`}
+              >
+                {ch}
+              </button>
+            ))}
+          </div>
+        </div>
+      )}
       {at.length > 0 && (
         <div className="field">
-          <label>{at.length === 1 ? 'Esta palavra' : 'Estas palavras'}</label>
-          <div className="row" data-testid="title-word-style">
-            <ColorField value={toHex(cur?.color ?? c.style.color)} title="Cor da palavra" onCommit={(v) => save({ color: v }, 'Cor da palavra')} />
-            <select className="input" title="Peso da palavra" value={fontWeight(c.style.fontFamily, cur?.weight ?? c.style.fontWeight)} onChange={(e) => save({ weight: Number(e.target.value) }, 'Peso da palavra')} data-testid="title-word-weight">
-              {weightsFor(c.style.fontFamily).map((w) => (
-                <option key={w} value={w}>
-                  {w}
-                </option>
-              ))}
-            </select>
-            <button className="btn small icon" disabled={!at.some((i) => c.words?.some((w) => w.i === i))} title="A palavra volta a ser igual ao resto do texto" aria-label="Igual ao resto do texto" onClick={() => save(null, 'Palavra igual às outras')} data-testid="title-word-reset">
+          <label>{some.length ? (some.length === 1 ? 'Esta letra' : 'Estas letras') : at.length === 1 ? 'Esta palavra' : 'Estas palavras'}</label>
+          <div className="row wrap" data-testid="title-word-style">
+            <ColorField value={toHex((some.length ? letterColor(cur, some[0]) : cur?.color) ?? base)} title={some.length ? 'Cor das letras' : 'Cor da palavra'} onCommit={paint} />
+            {!some.length && (
+              <>
+                <select className="input" title="Peso da palavra" value={fontWeight(c.style.fontFamily, cur?.weight ?? c.style.fontWeight)} onChange={(e) => save({ weight: Number(e.target.value) }, 'Peso da palavra')} data-testid="title-word-weight">
+                  {weightsFor(c.style.fontFamily).map((w) => (
+                    <option key={w} value={w}>
+                      {w}
+                    </option>
+                  ))}
+                </select>
+                <button className={`btn small ${marked ? 'on' : ''}`} aria-pressed={marked} title="Usa a Cor de destaque do título, que pode mudar com o tempo (◆)" onClick={mark} data-testid="title-word-accent">
+                  Destaque
+                </button>
+              </>
+            )}
+            <button className="btn small icon" disabled={!touched} title={some.length ? 'As letras voltam à cor da palavra' : 'A palavra volta a ser igual ao resto do texto'} aria-label="Voltar ao normal" onClick={reset} data-testid="title-word-reset">
               ↺
             </button>
           </div>

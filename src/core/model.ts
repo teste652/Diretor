@@ -16,6 +16,7 @@ import { flattenPath } from './svgPath';
 import { canHaveLayerBlur, canHaveSceneLight, normalizeLayerBlur, normalizeSceneLight, type SceneLight } from './sceneLight';
 import { DEFAULT_VOICE, normalizeVoice, type VoiceSettings } from './audio/voice';
 import { type ClipSoundFx, normalizeSoundFx, soundFxName } from './audio/soundFx';
+import { normalizeEcho, type PhraseEcho } from './audio/echo';
 import { normalizeTone, type SoundTone } from './audio/tone';
 import { normalizeBeats, normalizeForce } from './beats';
 import { evalProp, isShapeProp, isSparseFor, PROPS, readPts, sortedKeyframes } from './properties';
@@ -26,7 +27,7 @@ import { type EraseItem, normalizeErase } from './erase';
 import { type CutoutTune, normalizeTune } from './cutoutTune';
 import { canHavePerson, type ClipMask, type ClipMatte, dropBrokenShapes, isMaskKind, isPersonMatte, matteSources, normalizeMask, normalizeMatte, personEdgeToFinalPx } from './mask';
 import { type ColorKey, normalizeColorKey } from './colorKey';
-import { canonicalFamily, DEFAULT_FONT } from './fonts';
+import { canonicalFamily, DEFAULT_FONT, weightBefore500 } from './fonts';
 import { type NeonStyle, normalizeNeon } from './neon';
 import { normalizeSpeed, syncSpeed } from './speed';
 import { closeSavedSeams } from './videoSeams';
@@ -231,6 +232,8 @@ interface MediaClipBase extends ClipBase {
   soundFx?: ClipSoundFx;
   /** Equalizador e tom do pedaço (src/core/audio/tone.ts). Sem o campo, normal. */
   tone?: SoundTone;
+  /** Eco numa frase: um trecho da fala se repete por baixo do que vem depois (src/core/audio/echo.ts). */
+  echo?: PhraseEcho;
 }
 
 /** Ponto de uma curva de cor: [entrada, saída], de 0 a 1. */
@@ -270,6 +273,11 @@ export interface Solid3D {
    * do contorno dele. Sem isto, as letras viram uma peça de uma cor só, com chanfro.
    */
   drawn?: boolean;
+  /**
+   * Só na forma e no título sem `drawn`: a borda do volume é uma curva lisa (como a lataria de um carro), em vez do
+   * chanfro, e `bevel` é o raio dela, que pode ir até o meio da peça (aí ela vira uma almofada).
+   */
+  round?: boolean;
 }
 
 /** Campos da tela Motion 3D numa camada que aparece na imagem (vídeo, título, imagem e forma). */
@@ -418,10 +426,12 @@ export interface TitleClip extends ClipBase, Layer3DFields {
   morph?: MorphSpec;
 }
 
-/** Contador do título: casas depois da vírgula (0 a 3). */
+/** Contador do título: casas depois da vírgula (0 a 3) e de quanto em quanto o número anda (sem `step`: sem pular). */
 export interface TitleCounter {
   decimals: number;
+  step?: number;
 }
+export const COUNTER_STEP_MAX = 1e9;
 export const COUNTER_DECIMALS_MAX = 3;
 export type TextAnchor = 'left' | 'right';
 /** Que borda da forma fica parada quando ela muda de tamanho ou gira. */
@@ -452,9 +462,25 @@ export function formatCount(v: number, decimals = 0): string {
   return sign + String(int).replace(/\B(?=(\d{3})+(?!\d))/g, '.') + (d ? `,${String(frac).padStart(d, '0')}` : '');
 }
 
+/**
+ * O número do contador no instante `local`. Com `step` (de 100 em 100), ele para nos múltiplos; os valores dos pontos de
+ * animação saem exatos (de 0 a 9.750 de 100 em 100 acaba em 9.750), e o arredondamento nunca passa deles.
+ */
+export function counterValue(c: TitleClip, local: number): number {
+  const v = evalProp(c.props.count, local, 0);
+  const step = c.counter?.step;
+  if (!step) return v;
+  const ends = (c.props.count?.keyframes ?? []).map((k) => k.v);
+  if (ends.some((e) => Math.abs(e - v) < 1e-6)) return v;
+  const near = Math.round(v / step) * step;
+  const [lo, hi] = [Math.min(...ends), Math.max(...ends)];
+  // (Com Mola, o número passa do fim de propósito e volta: aí ele não fica preso.)
+  return ends.length && v > lo && v < hi ? Math.min(hi, Math.max(lo, near)) : near;
+}
+
 /** O texto do contador no instante `local` (segundos do clipe): o `#` vira o número. */
 export function counterText(c: TitleClip, local: number): string {
-  const n = formatCount(evalProp(c.props.count, local, 0), c.counter?.decimals ?? 0);
+  const n = formatCount(counterValue(c, local), c.counter?.decimals ?? 0);
   return c.text.includes('#') ? c.text.replaceAll('#', n) : c.text.trim() ? `${n} ${c.text}` : n;
 }
 
@@ -680,6 +706,12 @@ export interface GroupSpec {
    */
   clipBy?: string;
   /**
+   * As camadas do grupo ficam seguidas na ordem de desenho, a partir do lugar da que está mais embaixo: o texto de um
+   * cartão não passa por cima do cartão da frente (src/core/stack.ts, `gather`). Os grupos novos (Ctrl+G) nascem assim;
+   * sem ele (os de antes), cada camada fica na ordem da faixa dela.
+   */
+  together?: true;
+  /**
    * Projeto de antes do grupo valer como uma peça só: máscara, molde, sombra, desfoque, mistura, efeito e luz que
    * estavam guardados no grupo e nunca apareceram. Ficam aqui, desligados, para o vídeo abrir igual; o painel do grupo
    * oferece ligar.
@@ -712,7 +744,7 @@ export const GROUP_LOOK_LABEL: Record<GroupLookKey, string> = { mask: 'máscara'
 function normalizeGroup(raw: any): GroupSpec {
   const unused: Record<string, unknown> = {};
   if (raw.unused && typeof raw.unused === 'object') for (const k of GROUP_LOOK_KEYS) if (raw.unused[k] !== undefined && raw.unused[k] !== null) unused[k] = raw.unused[k];
-  return { x: num(raw.x, 0), y: num(raw.y, 0), ...(typeof raw.clipBy === 'string' && raw.clipBy ? { clipBy: raw.clipBy } : {}), ...(Object.keys(unused).length ? { unused } : {}), ...(raw.map && readMapInfo(raw.map) ? { map: readMapInfo(raw.map)! } : {}), ...(raw.chat && readChatInfo(raw.chat) ? { chat: readChatInfo(raw.chat)! } : {}), ...(readGroupSound(raw.sound) ? { sound: readGroupSound(raw.sound)! } : {}) };
+  return { x: num(raw.x, 0), y: num(raw.y, 0), ...(typeof raw.clipBy === 'string' && raw.clipBy ? { clipBy: raw.clipBy } : {}), ...(raw.together === true ? { together: true as const } : {}), ...(Object.keys(unused).length ? { unused } : {}), ...(raw.map && readMapInfo(raw.map) ? { map: readMapInfo(raw.map)! } : {}), ...(raw.chat && readChatInfo(raw.chat) ? { chat: readChatInfo(raw.chat)! } : {}), ...(readGroupSound(raw.sound) ? { sound: readGroupSound(raw.sound)! } : {}) };
 }
 
 /**
@@ -916,6 +948,11 @@ export interface Project {
    * vídeo continuar igual.
    */
   groupPiece?: true;
+  /**
+   * As fontes Inter, Montserrat e Poppins já com o peso 500. Sem ele (projeto de antes), um 500 guardado aparecia no peso
+   * mais perto que existia: ao abrir, ele passa a dizer esse peso, e o texto continua igual.
+   */
+  weight500?: true;
   media: MediaItem[];
   /** Ordem de desenho: do fundo (índice 0) para a frente. */
   tracks: Track[];
@@ -1015,6 +1052,7 @@ export function createProject(name = 'Sem título', format?: { width: number; he
     ...(fps ? { fpsChosen: true } : {}),
     edgePx: 'final',
     groupPiece: true,
+    weight500: true,
     media: [],
     tracks: [
       { id: 'trk_video', kind: 'video', name: 'Vídeo', hidden: false, locked: false, gainDb: 0, muted: false },
@@ -1300,6 +1338,7 @@ export function parseProject(json: unknown): Project {
     ...(p.fpsChosen === true && (settings.fps === 30 || settings.fps === 60) ? { fpsChosen: true } : {}),
     edgePx: 'final',
     groupPiece: true,
+    weight500: true,
     media,
     tracks,
     clips,
@@ -1333,9 +1372,20 @@ export function parseProject(json: unknown): Project {
   for (const c of project.clips) if (c.kind === 'video' && c.props.speed) syncSpeed(c, project.media.find((m) => m.id === c.mediaId)?.duration);
   if (p.edgePx !== 'final') for (const c of project.clips) personEdgeToFinalPx(c);
   if (p.groupPiece !== true) stashGroupLook(project);
+  if (p.weight500 !== true) keepOldWeights(project);
   return project;
 }
 
+
+/** Projeto de antes do peso 500: cada texto guarda o peso que ele de fato mostrava. */
+function keepOldWeights(p: Project): void {
+  for (const c of p.clips) {
+    if (c.kind !== 'title' && c.kind !== 'caption') continue;
+    c.style.fontWeight = weightBefore500(c.style.fontFamily, c.style.fontWeight);
+    if (c.kind === 'title') for (const w of c.words ?? []) if (w.weight !== undefined) w.weight = weightBefore500(c.style.fontFamily, w.weight);
+  }
+  for (const l of p.cover?.layers ?? []) if (l.kind === 'text') l.weight = weightBefore500(l.font, l.weight);
+}
 
 /** As etapas da IA gravadas no projeto: só as que ainda têm algum clipe do projeto. */
 function normalizeAiSteps(raw: unknown, clipIds: Set<string>): AiStepRecord[] {
@@ -1476,6 +1526,7 @@ export function normalizeClip(c: any, tracks: Track[], media: MediaItem[], bad: 
     const speed = c.freeze === true && kind === 'video' ? 1 : normalizeSpeed(c.speed ?? 1);
     const soundFx = normalizeSoundFx(c.soundFx, duration);
     const tone = normalizeTone(c.tone);
+    const echo = normalizeEcho(c.echo, duration);
     const mc = {
       ...base,
       mediaId: c.mediaId as string,
@@ -1486,6 +1537,7 @@ export function normalizeClip(c: any, tracks: Track[], media: MediaItem[], bad: 
       ...(speed !== 1 ? { speed } : {}),
       ...(soundFx ? { soundFx } : {}),
       ...(tone ? { tone } : {}),
+      ...(echo ? { echo } : {}),
     };
     if (kind === 'audio') return { ...mc, kind } satisfies AudioClip;
     const color = normalizeColor(c.color);
@@ -1617,28 +1669,32 @@ export function dropBrokenMattes(p: Project): number {
   return n;
 }
 
-/** O contador de um título (casas de 0 a 3); sem ele, null. */
+/** O contador de um título (casas de 0 a 3 e o passo); sem ele, null. */
 export function normalizeCounter(raw: unknown): TitleCounter | null {
   if (!raw || typeof raw !== 'object') return null;
   const d = (raw as Record<string, unknown>).decimals;
-  return { decimals: Math.min(COUNTER_DECIMALS_MAX, Math.max(0, Math.round(num(d, 0)))) };
+  const step = num((raw as Record<string, unknown>).step, 0);
+  return { decimals: Math.min(COUNTER_DECIMALS_MAX, Math.max(0, Math.round(num(d, 0)))), ...(step > 0 ? { step: Math.min(COUNTER_STEP_MAX, step) } : {}) };
 }
 
 export const DEFAULT_SOLID: Solid3D = { depth: 40, bevel: 6, material: 'brilho' };
 export const SOLID_DEPTH_MAX = 1000;
 export const SOLID_BEVEL_MAX = 60;
+/** O raio da borda arredondada (`round`). */
+export const SOLID_ROUND_MAX = 1000;
 
 export function normalizeSolid(raw: unknown): Solid3D | null {
   if (!raw || typeof raw !== 'object') return null;
   const r = raw as Record<string, unknown>;
   return {
     depth: Math.min(SOLID_DEPTH_MAX, Math.max(0, num(r.depth, DEFAULT_SOLID.depth))),
-    bevel: Math.min(SOLID_BEVEL_MAX, Math.max(0, num(r.bevel, DEFAULT_SOLID.bevel))),
+    bevel: Math.min(r.round === true ? SOLID_ROUND_MAX : SOLID_BEVEL_MAX, Math.max(0, num(r.bevel, DEFAULT_SOLID.bevel))),
     material: MATERIALS_3D.includes(r.material as Material3D) ? (r.material as Material3D) : DEFAULT_SOLID.material,
     // Cor da lateral só quando escolhida ("" volta para a automática).
     ...(str(r.side, '').trim() ? { side: str(r.side, '').trim() } : {}),
     ...(str(r.sideBack, '').trim() ? { sideBack: str(r.sideBack, '').trim() } : {}),
     ...(r.drawn === true ? { drawn: true } : {}),
+    ...(r.round === true ? { round: true } : {}),
   };
 }
 

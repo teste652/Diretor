@@ -13,7 +13,7 @@ import { DUCK_ATTACK, DUCK_HOLD, DUCK_RELEASE, voiceClips } from './audio/plan';
 
 /** A suavização na chave: a curva própria entra com os números (as outras ficam como eram, sem invalidar o cache). */
 const easeKey = (kf: Keyframe): string => (kf.ease === 'custom' && kf.curve ? `custom:${kf.curve.map(r6).join(',')}` : kf.ease) + (kf.even ? '+even' : '');
-import { type TransitionSpan, transitionSpans, visualExtent } from './transitions';
+import { comparePlaces, drawPlaces, type TransitionSpan, transitionSpans, visualExtent } from './transitions';
 import { shapeMoves } from './backgrounds';
 import { needsBackdrop } from './textFx';
 import { hasMorphs, morphStart } from './morph';
@@ -31,7 +31,7 @@ const SHINE_COST = 2;
 const isShine = (spec: EffectSpec | undefined): boolean => !!spec && !!shineOf(spec);
 
 /** Muda quando o jeito de renderizar muda: os arquivos antigos deixam de valer. */
-export const RENDER_CACHE_VERSION = 3;
+export const RENDER_CACHE_VERSION = 4;
 
 /** Pedaço máximo (s) para julgar um trecho longo sem mudar de clipe (um tropeço não marca o vídeo inteiro). */
 export const PIECE_SECONDS = 4;
@@ -473,7 +473,10 @@ export function rangeSignature(p: Project, a: number, b: number): string {
     ];
   }
   const { width, height, fps } = p.settings;
-  const head = JSON.stringify({ v: RENDER_CACHE_VERSION, w: width, h: height, fps: r6(fps), len: r6(b - a), hv: hiddenVideo });
+  // Os grupos de camadas seguidas mudam a ordem de desenho: a chave leva a ordem do que aparece no trecho.
+  const places = drawPlaces(p);
+  const tg = places && shown.some((c) => (places.get(c.id)?.length ?? 1) > 1) ? shown.map((_, i) => i).sort((x, y) => comparePlaces(places.get(shown[x].id) ?? [], places.get(shown[y].id) ?? []) || x - y) : null;
+  const head = JSON.stringify({ v: RENDER_CACHE_VERSION, w: width, h: height, fps: r6(fps), len: r6(b - a), hv: hiddenVideo, ...(staleFrameSize(width, height) ? { qs: 1 } : {}), ...(tg ? { tg } : {}) });
   return `${head.slice(0, -1)},"clips":[${clips.join(',')}]${dk ? `,"dk":${JSON.stringify(dk)}` : ''}}`;
 }
 
@@ -507,7 +510,7 @@ function clipSignature(p: Project, ix: ProjectIndex, c: Clip, a: number): { k: s
     d: r6(c.duration),
     props,
     // 2: um trecho preparado com o 3D parado (antes de 24/dez/2026) ficou com as letras chapadas, e precisa ser refeito.
-    ...('threeD' in c && c.threeD ? { d3: 2 } : {}),
+    ...('threeD' in c && c.threeD ? { d3: 3 } : {}),
     ...(par.length ? { par } : {}),
     // A máscara: a forma e o inverter (os números dela já estão nas props).
     ...('mask' in c && c.mask ? { mk: c.mask } : {}),
@@ -598,6 +601,7 @@ function clipSignature(p: Project, ix: ProjectIndex, c: Clip, a: number): { k: s
     // O efeito de som muda o som do trecho.
     if (c.soundFx) Object.assign(col, { sfx: c.soundFx });
     if (c.tone) Object.assign(col, { eq: c.tone });
+    if (c.echo) Object.assign(col, { ec: c.echo });
     return { ...base, in: r6(c.in), m: m ? [fileKey(m.path), r6(m.duration), m.width, m.height, m.hasAudio] : null, fd: [r6(c.fadeIn), r6(c.fadeOut)], mute: c.muted, ...col };
   }
   // O contador (o número está nas props) e a âncora mudam o desenho do título.
@@ -667,6 +671,16 @@ export function renderSize(width: number, height: number): { width: number; heig
   const even = (n: number) => Math.max(2, Math.round((n * k) / 2) * 2);
   return { width: even(width), height: even(height) };
 }
+
+/**
+ * Trecho preparado em tamanho com os dois lados múltiplos de 16 (4:3, 1:1, 4:5): até a 0.1.604, o Quick Sync podia pôr
+ * quadros antigos no meio dele (ver `copy` em buildFfmpegArgs). A chave desses muda, para serem refeitos; os outros
+ * tamanhos (16:9 e 9:16) nunca tiveram o defeito e continuam valendo.
+ */
+const staleFrameSize = (width: number, height: number): boolean => {
+  const r = renderSize(width, height);
+  return r.width % 16 === 0 && r.height % 16 === 0;
+};
 
 /** Taxa de bits do vídeo renderizado: leve para tocar, sem artefato visível na prévia. */
 export const RENDER_BITRATE = 4_000_000;

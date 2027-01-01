@@ -21,7 +21,10 @@ import { soundFxGallery } from './soundFx';
 import { openScreenRecorder } from './ScreenRecorder';
 import { addSoundOf } from './sounds';
 import { putSoundItems } from './SoundLane';
+import { loadMySounds, saveMySound } from './sounds';
+import { soundNameFromFile } from '../core/mySounds';
 import { styles, useStyles } from './stylesStudio';
+import { shortFilter } from './shortFilterStudio';
 import './media-workflow.css';
 
 /** A imagem (PNG, JPG...) como item da Mídia, com o tamanho dela; null (com aviso) se não abrir. */
@@ -249,15 +252,18 @@ function MediaMenu({ media, x, y, onClose }: { media: MediaItem; x: number; y: n
     <ContextMenu
       x={x}
       y={y}
-      height={media.still ? 150 : media.width > 0 ? 190 : 260}
+      height={media.still ? 150 : media.width > 0 ? 222 : 290}
       label={`Opções de ${media.name}`}
       testId="media-menu"
       onClose={onClose}
       items={[
         ...(missingFiles.has(media.path) ? [{ label: 'Localizar arquivo…', title: 'Mostre onde ele está agora. Cortes, animações e efeitos continuam.', act: () => void locateMedia(media), testId: 'media-menu-locate' }] : []),
         ...(media.still || media.width > 0 ? [] : [...putSoundItems(media, addMusic), 'line' as const]),
+        ...(mediaKind(media) === 'audio'
+          ? [{ label: 'Guardar nos meus sons', title: 'Guarda uma cópia em Sons e músicas › Meus sons, para usar em todos os projetos e pedir no chat (“põe o meu riser”).', act: () => void saveMySound({ path: media.path, name: soundNameFromFile(media.name), ...(media.credit ? { credit: media.credit } : {}) }), testId: 'media-menu-keep-sound' }]
+          : []),
         ...(mediaKind(media) === 'video'
-          ? [{ label: 'Adicionar como estilo', title: 'Analisa o design, as cores, os textos, as animações e os cortes deste vídeo e guarda em Estilos, para usar nos seus.', act: () => addAsStyle(media), testId: 'media-menu-style' }, 'line' as const]
+          ? [{ label: 'Adicionar como estilo', title: 'Analisa o design, as cores, os textos, as animações e os cortes deste vídeo e guarda em Estilos, para usar nos seus.', act: () => addAsStyle(media), testId: 'media-menu-style' }, { label: 'Avaliar como vídeo curto', title: 'Filtro de Vídeos Curtos: dá nota a cada critério com o segundo que justifica, um veredito e até três correções.', act: () => shortFilter.show('nova', media.id), testId: 'media-menu-filter' }, 'line' as const]
           : []),
         {
           label: 'Recarregar arquivo',
@@ -288,10 +294,10 @@ function StylesButton() {
   );
 }
 
-/** A galeria de sons abre no botão da linha do tempo: na tela Mídia, vai antes para o Editar. */
+/** A galeria de sons abre no botão da linha do tempo: na tela Mídia, vai antes para o Editar. Quem já guardou sons cai neles. */
 function openSounds() {
   if (pages.get() === 'midia') pages.set('editar');
-  requestAnimationFrame(() => soundFxGallery.openAt('prontos'));
+  void loadMySounds().then((mine) => requestAnimationFrame(() => soundFxGallery.openAt(mine.length ? 'meus' : 'prontos')));
 }
 
 /** Depois do +: a agulha no começo do clipe novo, no Editar, com a linha do tempo rolada até a faixa dele. */
@@ -411,8 +417,7 @@ export function MediaList() {
     <>
       <button
         ref={top}
-        className="btn"
-        style={{ width: '100%', height: 40 }}
+        className="btn media-sounds media-first"
         title="O arquivo entra aqui na Mídia. O + dele põe na linha do tempo."
         onClick={async () => importPaths((await window.diretor?.openMediaDialog()) ?? [], { timeline: 'never' })}
         data-testid="media-import"
