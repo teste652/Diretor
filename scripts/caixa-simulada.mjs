@@ -9,6 +9,7 @@ import { pathToFileURL } from 'node:url';
 /** O R2 na memória, com o pedaço da API que a caixa usa. */
 export function memoryBucket() {
   const files = new Map();
+  const uploads = new Map();
   const bytes = async (v) => (v == null ? new Uint8Array() : new Uint8Array(await new Response(v).arrayBuffer()));
   return {
     files,
@@ -20,6 +21,27 @@ export function memoryBucket() {
       return { size: f.length, body: new Response(part).body, text: async () => new TextDecoder().decode(part) };
     },
     put: async (k, v) => void files.set(k, await bytes(v)),
+    createMultipartUpload: async (key) => {
+      const uploadId = `envio${uploads.size + 1}`;
+      uploads.set(uploadId, { key, parts: new Map() });
+      return { uploadId };
+    },
+    resumeMultipartUpload: (key, id) => {
+      const up = uploads.get(id);
+      if (up?.key !== key) throw new Error('NoSuchUpload');
+      return {
+        uploadPart: async (n, v) => (up.parts.set(n, await bytes(v)), { partNumber: n, etag: `e${n}` }),
+        complete: async (parts) => {
+          // Como no R2: as partes, fora a última, têm no mínimo 5 MB e o mesmo tamanho.
+          const all = parts.map((p) => up.parts.get(p.partNumber));
+          if (all.some((x) => !x) || all.slice(0, -1).some((x) => x.length < 5 << 20 || x.length !== all[0].length)) throw new Error('EntityTooSmall');
+          files.set(key, new Uint8Array(Buffer.concat(all)));
+          uploads.delete(id);
+        },
+        abort: async () => void uploads.delete(id),
+      };
+    },
+    uploads,
     delete: async (k) => void [k].flat().forEach((x) => files.delete(x)),
     list: async ({ prefix = '', limit = 1000 }) => {
       const keys = [...files.keys()].filter((k) => k.startsWith(prefix)).sort();

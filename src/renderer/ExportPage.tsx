@@ -52,6 +52,7 @@ import { effect } from './effectPass';
 import { compareWith } from './CompareVideos';
 import { scene3d } from './scene3dPass';
 import { imageGetter } from './images';
+import type { ExportOutput } from './exporter';
 import { exportQueue, type QueueItem, remainingSeconds, useExportQueue } from './exportQueue';
 import { shortFilter } from './shortFilterStudio';
 import { previewPool, previewSettled } from './Preview';
@@ -160,7 +161,7 @@ async function addToQueue(opts: {
   const tag = content === 'audio' ? undefined : content === 'video' ? `${format} sem som` : format;
   const free = await api.exportFreePath(folder, base, exportQueue.takenPaths(), tag, ext);
   if ('error' in free) return { error: free.error };
-  const qsv = content !== 'audio' && s.quickSync && (await getQsv());
+  const output = await outputFor(p, s);
   const frames = frameCount(p, fmt.fps);
   const duration = exportDuration(p);
   const item = exportQueue.add({
@@ -168,17 +169,7 @@ async function addToQueue(opts: {
     outPath: free.path,
     project: structuredClone(p),
     ...(opts.look ? { look: structuredClone(opts.look) } : {}),
-    output: {
-      ...fmt,
-      videoBitrate: videoBitrate(fmt.width, fmt.height, fmt.fps, q),
-      audioBitrate: content === 'audio' ? MP3_BITRATE[q] : AUDIO_BITRATE[q],
-      quickSync: qsv,
-      volume: sound ? s.volume : 'original',
-      content,
-      audioFormat: s.audioFormat,
-      ...(s.draft && content !== 'audio' ? { draft: true } : {}),
-      place: framePlace(p, s, fmt),
-    },
+    output,
     estimate:
       content === 'audio'
         ? { seconds: estimateAudioSeconds(duration, measure), bytes: estimateAudioBytes(duration, s.audioFormat, q) }
@@ -195,6 +186,23 @@ async function addToQueue(opts: {
 const FORMATS = ['vertical', 'youtube', 'youtube4k', 'custom'] as const;
 const PLATFORMS = ['tiktok', 'reels', 'shorts'] as const;
 const QUALITIES = ['alta', 'media', 'leve'] as const;
+
+/** O vídeo que sai com estes ajustes: tamanho, qualidade, som e codificador. */
+export async function outputFor(p: Project, s: ExportSettings): Promise<ExportOutput> {
+  const fmt = outputFormat(p, s);
+  const audio = s.content === 'audio';
+  return {
+    ...fmt,
+    videoBitrate: videoBitrate(fmt.width, fmt.height, fmt.fps, s.quality),
+    audioBitrate: audio ? MP3_BITRATE[s.quality] : AUDIO_BITRATE[s.quality],
+    quickSync: !audio && s.quickSync && (await getQsv()),
+    volume: s.content !== 'video' && hasAudio(p) ? s.volume : 'original',
+    content: s.content,
+    audioFormat: s.audioFormat,
+    ...(s.draft && !audio ? { draft: true } : {}),
+    place: framePlace(p, s, fmt),
+  };
+}
 
 /**
  * Pedido da IA no chat (ferramenta export_video): entra na mesma fila, com os ajustes

@@ -35,6 +35,8 @@ const LONG = new Set([
   'check_short_video',
   // Olhar o vídeo em muitos instantes para achar a capa, e desenhar a escolhida no tamanho cheio.
   'suggest_covers', 'create_cover',
+  // Salvar um projeto grande antes de mandar para o celular.
+  'send_to_phone',
   // Abrir outro projeto: espera a pessoa responder na tela.
   'open_project',
 ]);

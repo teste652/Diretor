@@ -2,18 +2,21 @@
 // espera ela terminar, gera o vídeo leve e manda para a caixa. A fila e o envio moram em src/main/phone.ts.
 import { useSyncExternalStore } from 'react';
 import { volumeMode } from '../core/export';
+import { presetFor } from '../core/exportSettings';
 import { projectDuration, parseProject, type Project } from '../core/model';
 import { isHiccup, isLimit, lightVideo, phoneLabel, phoneMessage, phoneShown, phoneTagName, readAnswers } from '../core/phoneAsk';
 import type { PhoneInfo, PhoneTask } from '../main/phone';
-import type { PhoneAnswer } from '../shared/phone';
+import { PHONE_SIDE, type PhoneAnswer } from '../shared/phone';
 import { activity } from './activity';
 import { autonomy } from './autonomy';
 import { bridgeStats } from './bridgeClient';
 import { chat } from './chat';
 import { draftRunning } from './draftRender';
-import { isExporting } from './exporter';
+import { type ExportOutput, isExporting } from './exporter';
+import { outputFor } from './ExportPage';
 import { exportQueue } from './exportQueue';
 import { flush, openSaved, projects, refresh, samePath } from './projects';
+import { coverAt, coverIdeas, type MadeCover } from './phoneCover';
 import { playback, session } from './store';
 import { voice } from './voice';
 
@@ -34,7 +37,7 @@ function set(patch: Partial<PhoneView>): void {
 }
 
 /** Parado há este tanto, o Diretor pode trocar de projeto (ou, no mesmo projeto, começar). */
-export const phoneTimes = { otherProject: 120_000, sameProject: 20_000, outside: 3 * 60_000, retryLimit: 20 * 60_000, retryHiccup: 60_000, giveUp: 60 * 60_000 };
+export const phoneTimes = { otherProject: 120_000, sameProject: 20_000, cover: 4_000, outside: 3 * 60_000, retryLimit: 20 * 60_000, retryHiccup: 60_000, giveUp: 60 * 60_000 };
 
 /** Parado no meio: pela pessoa, porque o projeto na tela mudou, ou porque o pedido saiu da fila. */
 class Stopped extends Error {
@@ -67,6 +70,16 @@ async function blocked(t: PhoneTask): Promise<string | null> {
   if (voice.get().phase !== 'idle') return 'Espera a gravação da sua voz';
   if ((await api().updateBusy().catch(() => null)) === 'Gravando a tela') return 'Espera a gravação da tela';
   if (forced === t.job.id) return null;
+  // A capa leva segundos e não mexe no projeto aberto: basta a pessoa não estar no meio de um movimento.
+  if (t.job.kind === 'cover' || t.job.kind === 'covers') return activity.idleFor(phoneTimes.cover) ? null : 'Começa quando você parar de mexer no Diretor';
+  if (!free(t)) return outsideOrIdle(t);
+  return activity.idleFor(phoneTimes.sameProject) ? null : 'Começa quando você parar de mexer no Diretor';
+}
+
+/** Os que não mexem no projeto: andam mesmo com o "Editar sozinho" desligado. */
+const free = (t: PhoneTask): boolean => t.job.kind === 'video' || PHONE_SIDE.includes(t.job.kind);
+
+function outsideOrIdle(t: PhoneTask): string | null {
   if (Date.now() - bridgeStats.lastDesktopWorkAt < phoneTimes.outside) return 'O Claude de fora está trabalhando aqui';
   const same = projects.isOpen() && samePath(pathOf(t), session.filePath);
   if (!activity.idleFor(same || !projects.isOpen() ? phoneTimes.sameProject : phoneTimes.otherProject)) return 'Começa quando você parar de mexer no Diretor';
@@ -79,7 +92,9 @@ const pathOf = (t: PhoneTask): string => projects.get().items.find((i) => i.id =
 async function tick(): Promise<void> {
   if (busy || !view.info?.connected) return;
   const now = Date.now();
-  const task = (forced && view.info.tasks.find((t) => t.job.id === forced)) || (view.info.alone ? view.info.tasks.find((t) => !t.job.retryAt || t.job.retryAt <= now) : undefined);
+  const ready = view.info.tasks.filter((t) => (!t.job.retryAt || t.job.retryAt <= now) && (view.info!.alone || free(t)));
+  // A capa e o vídeo para baixar passam na frente de uma edição que ainda espera.
+  const task = (forced && view.info.tasks.find((t) => t.job.id === forced)) || ready.find((t) => PHONE_SIDE.includes(t.job.kind)) || ready[0];
   if (!task) {
     if (view.waiting) set({ waiting: null });
     return;
@@ -92,6 +107,7 @@ async function tick(): Promise<void> {
     forced = null;
     stopAsked = false;
     set({ current: task, stopping: false });
+    if (PHONE_SIDE.includes(task.job.kind)) return await runSide(task);
     autonomy.working = true;
     session.applyDirect = true;
     await run(task);
@@ -176,7 +192,8 @@ async function run(t: PhoneTask): Promise<void> {
     }
     if (!(await ok(api().phoneHasVideo(project, version)))) {
       await step({ step: 'rendering', percent: 0 });
-      await render(await stored(version), (percent) => void step({ step: 'rendering', percent }));
+      const copy = await stored(version);
+      await render(copy, await lightOutput(copy), (percent) => void step({ step: 'rendering', percent }));
       await step({ step: 'sending' });
       await ok(api().phoneSend(project, version));
     }
@@ -193,6 +210,47 @@ async function run(t: PhoneTask): Promise<void> {
       const why = e instanceof Stopped ? 'O pedido foi parado no notebook.' : e instanceof Error ? e.message : String(e);
       await step({ step: 'failed', note: undo ? `${why} Nada mudou no projeto.` : why });
     }
+  }
+}
+
+/** Capas e o vídeo em alta qualidade: saem de uma cópia do projeto, e o que está aberto no Diretor não muda. */
+async function runSide(t: PhoneTask): Promise<void> {
+  const { id, project: where, kind } = t.job;
+  const r = t.request;
+  const step = (patch: Parameters<ReturnType<typeof api>['phoneStep']>[1]) => api().phoneStep(id, patch);
+  const ctrl = new AbortController();
+  // Parar na tela, ou o pedido tirado da fila: o que estiver andando para.
+  const watch = setInterval(() => (stopAsked || !view.info?.tasks.some((x) => x.job.id === id)) && ctrl.abort(), 300);
+  try {
+    await step({ step: 'rendering', percent: 0 });
+    // A versão que a pessoa estava vendo; se a cópia dela já saiu, o projeto de agora.
+    const old = r.version ? await ok(api().phoneVersion(where, r.version)) : null;
+    const project = parseProject(old ?? (await ok(api().phoneVersion(where, 0))));
+    if (kind === 'final') {
+      const output = await outputFor(project, { ...exportQueue.prefs(), preset: presetFor(project), width: 0, height: 0, content: 'both', draft: false });
+      await render(project, output, (percent) => void step({ step: 'rendering', percent }));
+      await step({ step: 'sending' });
+      await ok(api().phoneFinal(id, old ? r.version! : 0));
+      await step({ step: 'done' });
+      return;
+    }
+    let made: MadeCover[];
+    let note: string | undefined;
+    if (kind === 'cover') made = [await coverAt(project, id, Math.min(r.time ?? 0, Math.max(0, projectDuration(project) - 1 / project.settings.fps)), !!r.captions)];
+    else
+      ({ made, note } = await coverIdeas(project, id, r.general ?? '', ctrl.signal, {
+        part: (n) => void step({ step: 'rendering', percent: Math.round(n * 100) }),
+        asking: () => void step({ step: 'editing' }),
+      }));
+    ctrl.signal.throwIfAborted();
+    await step({ step: 'sending' });
+    await ok(api().phoneCovers(where, made));
+    await step({ step: 'done', ...(note ? { note } : {}) });
+  } catch (e) {
+    const stopped = ctrl.signal.aborted || e instanceof Stopped;
+    await step({ step: 'failed', note: stopped ? 'O pedido foi parado no notebook.' : e instanceof Error ? e.message : String(e) });
+  } finally {
+    clearInterval(watch);
   }
 }
 
@@ -246,18 +304,21 @@ async function edit(t: PhoneTask, version: number, here: () => void): Promise<{ 
   return answers.length ? { answers } : { note: said.at(-1)?.slice(0, 1200) };
 }
 
-/** O vídeo leve desta cópia do projeto. */
-async function render(p: Project, onPercent: (n: number) => void): Promise<void> {
-  const duration = projectDuration(p);
-  if (!p.clips.length || duration <= 0) throw new Error('O projeto está vazio: não há vídeo para gerar.');
-  const light = lightVideo(p.settings, duration);
+async function lightOutput(p: Project): Promise<ExportOutput> {
+  const light = lightVideo(p.settings, projectDuration(p));
   if (!light) throw new Error('O vídeo é longo demais para o celular (passa de 40 minutos).');
-  const qsv = exportQueue.prefs().quickSync && (await api().exportEncoders().then((r) => r.qsv, () => false));
+  const quickSync = exportQueue.prefs().quickSync && (await api().exportEncoders().then((r) => r.qsv, () => false));
+  return { ...light, quickSync, volume: volumeMode(exportQueue.prefs().volume) ?? 'redes', content: 'both', draft: true };
+}
+
+/** O vídeo desta cópia do projeto, para o celular. */
+async function render(p: Project, output: ExportOutput, onPercent: (n: number) => void): Promise<void> {
+  if (!p.clips.length || projectDuration(p) <= 0) throw new Error('O projeto está vazio: não há vídeo para gerar.');
   const it = exportQueue.add({
     label: `${p.name} · para o celular`,
     outPath: await api().phoneTemp(),
     project: p,
-    output: { ...light, quickSync: qsv, volume: volumeMode(exportQueue.prefs().volume) ?? 'redes', content: 'both', draft: true },
+    output,
     estimate: { seconds: 0, bytes: 0 },
     by: null,
     quiet: true,
@@ -268,7 +329,7 @@ async function render(p: Project, onPercent: (n: number) => void): Promise<void>
       await wait(300);
       const now = exportQueue.items().find((x) => x.id === it.id);
       if (!now || now.state === 'cancelled') throw new Stopped('person');
-      if (now.state === 'failed') throw new Error(`O vídeo leve não saiu: ${now.result?.error ?? 'erro desconhecido'}`);
+      if (now.state === 'failed') throw new Error(`O vídeo não saiu: ${now.result?.error ?? 'erro desconhecido'}`);
       if (now.state === 'done') return;
       if (stopAsked) throw new Stopped('person');
       const percent = now.phase === 'frames' ? Math.floor((now.frame / Math.max(1, now.total)) * 100) : 0;
@@ -288,6 +349,7 @@ export const phoneStudio = {
     return () => listeners.delete(fn);
   },
   get: (): PhoneView => view,
+  free,
   take(info: PhoneInfo | null | undefined): void {
     if (!info || 'error' in info) return;
     autonomy.alone = info.connected && info.alone;

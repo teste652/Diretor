@@ -120,14 +120,17 @@ export class PhoneVersions {
     return extra.map((v) => v.n);
   }
 
+  /** Quanto os vídeos leves de todos os projetos ocupam na caixa. */
+  total = (): number => this.projects().reduce((t, id) => t + this.index(id).items.reduce((a, v) => a + (v.video ? (v.bytes ?? 0) : 0), 0), 0);
+
   /** Os vídeos mais antigos que precisam sair para a soma de todos os projetos caber em `max` (o que acabou de chegar fica). */
-  trim(max: number, keep: { id: string; n: number }): { id: string; n: number }[] {
+  trim(max: number, keep?: { id: string; n: number }): { id: string; n: number }[] {
     const all = this.projects().flatMap((id) => this.index(id).items.filter((v) => v.video).map((v) => ({ id, n: v.n, at: v.at, bytes: v.bytes ?? 0 })));
     let total = all.reduce((t, v) => t + v.bytes, 0);
     const out: { id: string; n: number }[] = [];
     for (const v of all.sort((a, b) => a.at - b.at)) {
       if (total <= max) break;
-      if (v.id === keep.id && v.n === keep.n) continue;
+      if (v.id === keep?.id && v.n === keep.n) continue;
       const x = this.index(v.id);
       delete x.items.find((i) => i.n === v.n)!.video;
       this.save(v.id, x);
