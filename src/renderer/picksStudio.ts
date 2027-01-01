@@ -2,6 +2,7 @@
 // melhores. Roda sozinho quando a tela pede, sem IA. Fica fora da tela para não refazer a conta ao trocar de aba.
 import { sizeOf } from '../core/cover';
 import { AI_FRAMES, choosePicks, coverTimes, type FrameLook, lookAt, momentBonus, PICKS, spokenIds, titlesAt, without } from '../core/coverPicks';
+import { projectDuration } from '../core/model';
 import { type CoverTile, phrase, studio } from './coverStudio';
 import { drawCover } from './coverDraw';
 import { print } from './draftRender';
@@ -37,10 +38,13 @@ interface PicksState {
   tiles: PickTile[];
   /** As capas com a frase da IA. */
   phrases: PickTile[];
+  /** O vídeo em miniaturas, do começo ao fim, para a tira que a pessoa arrasta. */
+  strip: string[];
   error?: string;
 }
 
-const EMPTY: PicksState = { status: 'idle', part: 0, frames: [], tiles: [], phrases: [] };
+const STRIP = 9;
+const EMPTY: PicksState = { status: 'idle', part: 0, frames: [], tiles: [], phrases: [], strip: [] };
 let state = EMPTY;
 /** De que vídeo são as capas guardadas. */
 let key = '';
@@ -66,6 +70,21 @@ function tileOf(f: PickFrame, t: CoverTile, n: string, why?: string): PickTile {
   g.scale(c.width / w, c.height / h);
   drawCover(g, undefined, phrase(t), sizeOf(true), { image: f.canvas, ar: f.canvas.height / f.canvas.width });
   return { ...t, id: n, url: c.toDataURL('image/jpeg', 0.88), ...(why ? { why } : {}) };
+}
+
+/** O quadro olhado mais perto de cada pedaço da tira. */
+function stripOf(seen: readonly PickFrame[], duration: number): string[] {
+  const c = document.createElement('canvas');
+  c.width = 81;
+  c.height = 88;
+  const g = c.getContext('2d')!;
+  return Array.from({ length: seen.length ? STRIP : 0 }, (_, i) => {
+    const t = ((i + 0.5) / STRIP) * duration;
+    const { canvas: f } = seen.reduce((a, b) => (Math.abs(b.t - t) < Math.abs(a.t - t) ? b : a));
+    const h = (f.width * c.height) / c.width;
+    g.drawImage(f, 0, (f.height - h) / 2, f.width, h, 0, 0, c.width, c.height);
+    return c.toDataURL('image/jpeg', 0.8);
+  });
 }
 
 async function look(mine: string, signal: AbortSignal): Promise<void> {
@@ -98,9 +117,10 @@ async function look(mine: string, signal: AbortSignal): Promise<void> {
   }
   signal.throwIfAborted();
   const frames = choosePicks(seen, AI_FRAMES);
+  const strip = stripOf(seen, projectDuration(project));
   key = mine;
-  if (!frames.length) return set({ ...EMPTY, status: 'error', error: failed || 'Não achei nenhum quadro que sirva de capa: o vídeo está vazio ou quase todo preto.' });
-  set({ status: 'ready', part: 1, frames, tiles: frames.slice(0, PICKS).map((f, n) => tileOf(f, { at: f.t, hide: spoken }, `quadro${n + 1}`)), phrases: [], error: undefined });
+  if (!frames.length) return set({ ...EMPTY, strip, status: 'error', error: failed || 'Não achei nenhum quadro que sirva de capa: o vídeo está vazio ou quase todo preto.' });
+  set({ status: 'ready', part: 1, strip, frames, tiles: frames.slice(0, PICKS).map((f, n) => tileOf(f, { at: f.t, hide: spoken }, `quadro${n + 1}`)), phrases: [], error: undefined });
 }
 
 /** A folha numerada que a IA vê. */
