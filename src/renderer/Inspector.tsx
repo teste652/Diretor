@@ -1619,7 +1619,7 @@ function ShapeExtras({ clip: c, time: t, set }: { clip: Extract<Clip, { kind: 's
           onChange={(e) => {
             const type = e.target.value as PatternType | '';
             if (!type) set({ shape: { pattern: null } }, 'Tirar quadriculado');
-            else if (type === 'paper') set({ shape: { pattern: { type, color: '#3b2410', size: Math.max(2, Math.round(2 * u)), width: 18 } } }, 'Textura de papel');
+            else if (type === 'paper') set({ shape: { pattern: { type, color: '#3b2410', size: Math.max(2, Math.round(2 * u)), width: 5 } } }, 'Textura de papel');
             else if (pt && pt.type !== 'paper') set({ shape: { pattern: { type } } }, `Quadriculado: ${PATTERN_LABEL[type]}`);
             else set({ shape: { pattern: { type, color: '#ffffff40', size: Math.round(80 * u), width: bornWidth(session.view, type, Math.max(1, Math.round(2 * u * 10) / 10), Math.round(80 * u)) } } }, `Quadriculado: ${PATTERN_LABEL[type]}`);
           }}

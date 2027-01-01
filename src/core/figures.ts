@@ -233,7 +233,7 @@ function paperOps(p: Project, s: AddFigureSpec): Op[] {
   const id = s.id ?? newId('shp');
   const level = frontLevelAt(p, at, at + round(s.duration ?? figureDuration(p, at)));
   const u = Math.min(width, height) / 1080;
-  return [{ op: 'addClip', clip: { kind: 'shape', id, name: freshName(p, s.name?.trim() || 'Textura de papel'), start: at, duration: round(s.duration ?? figureDuration(p, at)), shape: { type: 'rect', width, height, radius: 0, color: '#00000000', pattern: { type: 'paper', color: '#3b2410', size: Math.max(2, px(2 * u)), width: 18 } }, ...(level ? { level } : {}) } }];
+  return [{ op: 'addClip', clip: { kind: 'shape', id, name: freshName(p, s.name?.trim() || 'Textura de papel'), start: at, duration: round(s.duration ?? figureDuration(p, at)), shape: { type: 'rect', width, height, radius: 0, color: '#00000000', pattern: { type: 'paper', color: '#3b2410', size: Math.max(2, px(2 * u)), width: 5 } }, ...(level ? { level } : {}) } }];
 }
 const tipOf = (q: FigurePart, k: number, side: number): [number, number] => [px((q.tip![0] - q.at![0]) * k * side), px((q.tip![1] - q.at![1]) * k)];
 const size = (v: number) => Math.max(1, Math.min(8000, px(v)));
