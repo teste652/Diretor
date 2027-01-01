@@ -122,11 +122,11 @@ const MOVES: Record<MoveId, { can: (r: Rig) => boolean; write: (r: Rig, c: Ctx, 
         for (let t = a; t < b - 0.16; ) {
           const beat = (0.36 + c.rnd() * 0.3) / c.speed;
           const strong = t === a || c.rnd() < 0.35;
-          const tilt = lean * (2 + c.rnd() * 4) * c.force;
+          const tilt = lean * (1.2 + c.rnd() * 1.6) * c.force;
           if (c.rnd() < 0.6) lean = -lean;
           const end = Math.min(b, t + beat);
           head.push([t + (end - t) * 0.45, tilt], [end, tilt * 0.45]);
-          nod.push([t + (end - t) * 0.4, (strong ? 15 : 8) * r.k * c.force], [end, c.rnd() * 1.5 * r.k]);
+          nod.push([t + (end - t) * 0.4, (strong ? 3.5 : 2) * r.k * c.force], [end, c.rnd() * 0.5 * r.k]);
           t = end;
         }
         // A mão: abre o gesto no começo da frase e marca as ideias com poses seguras.
