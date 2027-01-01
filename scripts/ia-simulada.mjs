@@ -115,10 +115,11 @@ if (codex ? !argv.some((a) => a.startsWith('mcp_servers.')) : !valueOf('--mcp-co
   // Filtro de Vídeos Curtos: uma nota para cada critério das instruções (menos os que o Diretor marcou como sem nota).
   // Público "teste de recusa": a primeira resposta traz um segundo fora do vídeo (H3) e uma nota sem motivo (R1); na
   // nova tentativa o H3 vem certo e o R1 continua sem motivo. Também devolve um veredito, que o Diretor tem de ignorar.
-  if (/FATOS MEDIDOS PELO DIRETOR/.test(ask)) {
+  // Um roteiro escrito chega pelo mesmo caminho, sem fatos medidos: a lista de "sem nota" vem agrupada (vários códigos por linha).
+  if (/FATOS MEDIDOS PELO DIRETOR|ISTO É UM ROTEIRO ESCRITO/.test(ask)) {
     // As regras vêm nas instruções; com um arquivo de critérios grande demais para a linha de comando, no começo do pedido.
     const regras = `${argv.join('\n')}\n${ask}`;
-    const semNota = new Set([...(ask.split('Critérios SEM NOTA')[1]?.split('\n\n')[0] ?? '').matchAll(/^- ([A-Z]\d+):/gm)].map((m) => m[1]));
+    const semNota = new Set([...(ask.split('Critérios SEM NOTA')[1]?.split('\n\n')[0] ?? '').matchAll(/^- ((?:[A-Z]\d+(?:, )?)+):/gm)].flatMap((m) => m[1].split(', ')));
     // Arquivo com a primeira prova calculada: a IA não dá nota para os critérios que o Diretor calcula, e aponta as candidatas.
     const calculados = new Set((/menos ((?:[A-Z]\d+(?: e )?)+), que o Diretor calcula/.exec(regras)?.[1] ?? '').split(' e ').filter(Boolean));
     const provaCalculada = /"candidatas":\[/.test(regras);

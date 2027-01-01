@@ -4,6 +4,12 @@ Este arquivo registra mudanças para quem usa o Diretor e para continuar o traba
 
 ## Ainda não publicado
 
+- **Filtro de Vídeos Curtos, roteiro escrito:** em **Avaliar um vídeo curto** há uma quarta origem, **Um roteiro escrito**. O vídeo passa pelo filtro antes de gravar: uma linha por frase, com as partes separadas por `|` (fala | o que aparece na tela | texto na tela | segundos).
+  - Quais critérios o texto deixa avaliar vem do **arquivo de critérios** (chave `roteiro_escrito`, a partir da 0.3.3). Com os critérios embutidos (0.3.2) a tela avisa que faltam as regras.
+  - **Sem a descrição do que aparece, o critério da imagem fica "não observado", nunca "faltou".** O que depende do vídeo pronto (som, ritmo, montagem) também fica sem nota, com o que faltou para avaliar.
+  - O tempo é estimado pela fala (palavras por segundo do arquivo). Linha sem fala precisa da duração; sem ela, os critérios de tempo ficam sem nota.
+  - O veredito de um roteiro é sempre **parcial**, e o **público e o objetivo são obrigatórios**.
+  - Para a IA: `check_short_script`.
 - **Diretor no celular, desligar:** se um envio para a nuvem ainda estava a caminho na hora de desligar, ele chegava depois da limpeza e deixava um arquivo lá (e a Cloudflare não apaga um depósito com arquivo dentro). Agora o Diretor para de mandar e espera o envio acabar antes de apagar tudo.
 - **Filtro de Vídeos Curtos, pergunta ao criador:** quando o arquivo de critérios traz um critério essencial que só o criador responde (a fala clara e natural), a IA não dá nota a ele e a tela da avaliação pergunta: **Ouviu o vídeo inteiro? A fala soa natural?**
   - Sem resposta, o veredito vale e aparece **falta ouvir** ao lado dele (não conta como avaliação parcial). **Não** vale "faltou" e mostra **Não poste antes de corrigir a fala**; **Sim** vale "passou". Num vídeo em que ninguém fala, o critério não se aplica.

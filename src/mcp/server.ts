@@ -629,6 +629,31 @@ export function createServer(call: typeof callEditor = callEditor): McpServer {
   );
 
   server.tool(
+    'check_short_script',
+    'Filtro de Vídeos Curtos, antes de gravar: avalia o ROTEIRO ESCRITO de um vídeo curto, frase por frase. Cada critério que o texto deixa avaliar recebe nota com o segundo estimado e o motivo; o que depende da imagem, do som ou da montagem fica "não observado" (nunca "faltou"), com o que faltou para avaliar. Passe em cada linha a fala, o que aparece na tela e o texto na tela: sem a descrição do que aparece, os critérios da imagem (hook visual, primeira prova mostrada) ficam sem nota. O tempo é estimado pela fala (palavras por segundo do arquivo de critérios); linha sem fala precisa de segundos. O veredito de um roteiro é sempre parcial: aponta falha de estrutura antes de gravar e não substitui check_short_video no vídeo pronto. Leva de 1 a 3 minutos: enquanto não acaba devolve state "pending"; chame de novo com os mesmos dados.',
+    {
+      linhas: z
+        .array(
+          z.object({
+            fala: z.string().max(600).optional().describe('O que é dito nesta linha, palavra por palavra. Vazio se ninguém fala.'),
+            o_que_aparece: z.string().max(600).optional().describe('O que aparece na tela enquanto isso (a imagem, não o texto).'),
+            texto_na_tela: z.string().max(300).optional().describe('O texto escrito na tela, se houver.'),
+            segundos: z.number().positive().max(120).optional().describe('Quanto dura a linha. Sem isto, o tempo vem da fala. Obrigatório em linha sem fala, senão o tempo do roteiro não é estimado.'),
+          }),
+        )
+        .min(1)
+        .max(80)
+        .describe('O roteiro, na ordem, uma linha por frase.'),
+      publico: z.string().max(300).describe('Para quem é o vídeo, em uma frase. Obrigatório: pergunte ao usuário, não suponha.'),
+      objetivo: z.string().max(120).describe('O objetivo: conseguir clientes, crescer audiência, vender um produto... Obrigatório: pergunte ao usuário.'),
+      titulo: z.string().max(120).optional().describe('Um nome para achar a avaliação depois.'),
+      formato: z.string().max(40).optional().describe('O formato pretendido, pelo id do arquivo de critérios (sem isto, a IA identifica).'),
+      again: z.boolean().optional().describe('true: avaliar outra vez um roteiro cuja avaliação acabou de ficar pronta (sem isto, por 2 minutos volta a mesma).'),
+    },
+    async (args, extra) => text(await call('check_short_script', args, extra.signal)),
+  );
+
+  server.tool(
     'get_speech',
     'A fala de um vídeo com tempo, ouvida pela voz do próprio Diretor (no computador do usuário; nada sai dele). Sem media: a linha do tempo do projeto aberto, em segundos da linha do tempo. media: um vídeo ou áudio da Mídia, em segundos do arquivo. Devolve "frases" completas (até o ponto final), cada uma com os seus "trechos" curtos (vírgula, pausa de 0,25s ou teto de 4s). Use os trechos para dizer em que segundo cada coisa é falada. Para cortar ou mudar um pedaço de lugar, use só as divisas entre frases completas; corte no fim de um trecho que não fecha a frase é só proposta, com aviso ao usuário. O tempo de cada palavra é acertado pelo som: onde há pausa, o fim é onde o som acaba e o começo onde ele começa. "ouvir_corte": não há pausa entre as palavras ali; a divisa foi encostada no ponto mais baixo do som, mas avise o usuário de que esse corte precisa ser ouvido. palavras:true traz o tempo palavra por palavra (peça só do trecho que interessa, com de_s e ate_s). Até 10 minutos por chamada: vídeo mais longo, leia por partes. Leva cerca de um sexto da duração: com state "pending", chame de novo com os mesmos dados. A transcrição pode errar palavras e, quando há música, trazer a letra cantada.',
     {

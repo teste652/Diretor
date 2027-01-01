@@ -167,6 +167,21 @@ export interface FilterSpec {
   escondidos: { codigo: string; criterio: string }[];
   /** null nos arquivos até a 0.3.3: a IA dá a nota de todos os critérios. */
   primeira_prova_calculada: ComputedProof | null;
+  /** Como avaliar o vídeo ainda escrito. null nos arquivos até a 0.3.2: com eles o Diretor não avalia roteiro. */
+  roteiro_escrito: ScriptRules | null;
+}
+/** As regras do arquivo para avaliar um roteiro escrito: do que cada grupo de critérios precisa para ter nota. */
+export interface ScriptRules {
+  para_que: string;
+  grupos: { id: string; codigos: string[]; precisa_de: string[] }[];
+  regras: string[];
+  /** Para estimar o tempo de cada frase pela quantidade de palavras. */
+  palavras_por_segundo: number;
+  /**
+   * Exceções lidas das regras, na frase 'O <código> dá "<nota>" só pelo texto...': sem a imagem descrita, o critério pode
+   * receber essa nota (e só ela) pelo que está escrito. Nas demais, sem a imagem, fica "não observado".
+   */
+  so_pelo_texto: { codigo: string; nota: string }[];
 }
 
 /** Os fatos que este Diretor sabe medir ou juntar. Um fato de outro nome, no arquivo, conta como indisponível. */
@@ -327,6 +342,22 @@ export function parseFilterSpec(raw: unknown): { spec: FilterSpec; warnings: str
   const weighs = new Set(regras.flatMap((x) => (x.se_algum ?? []).map((c) => c.tipo)));
   const asked = (c: FilterCriterion) => askedOnly(c) && weighs.has(c.tipo);
   if (criterios.some(asked)) for (const id of ANSWER_NOTES) if (!noteIds.has(id)) errors.push(`Para perguntar ao criador (${criterios.filter(asked).map((c) => c.codigo).join(', ')}), "notas" precisa ter a nota "${id}".`);
+  const re = isObj(r.roteiro_escrito) ? r.roteiro_escrito : null;
+  let roteiroEscrito: ScriptRules | null = null;
+  if (re) {
+    const grupos = list(re.grupos).map((g) => ({ id: str(obj(g).id, 40), codigos: strings(obj(g).codigos, 12), precisa_de: strings(obj(g).precisa_de, 40) }));
+    for (const g of grupos) for (const code of g.codigos) if (!criterios.some((c) => c.codigo === code)) errors.push(`roteiro_escrito: o critério "${code}" do grupo "${g.id}" não está em "criterios".`);
+    const pps = num(obj(re.tempo_estimado).palavras_por_segundo);
+    if (pps !== null && !(pps > 0 && pps < 20)) errors.push('roteiro_escrito: "palavras_por_segundo" tem de ser um número entre 0 e 20.');
+    const regrasDoRoteiro = strings(re.regras, 600);
+    const plain = (t: string) => t.toLowerCase().normalize('NFD').replace(/[\u0300-\u036f]/g, '');
+    const soPeloTexto = regrasDoRoteiro.flatMap((t) => {
+      const m = /\bO ([A-Z]\d{1,2}) dá ["“”']([^"“”']{2,40})["“”'] só pelo texto/.exec(t);
+      const note = m ? notas.find((n) => !n.so_o_diretor && !n.grava_como && (plain(n.id) === plain(m[2]) || plain(n.nome) === plain(m[2]))) : undefined;
+      return m && note && criterios.some((c) => c.codigo === m[1]) ? [{ codigo: m[1], nota: note.id }] : [];
+    });
+    roteiroEscrito = { para_que: line(re.para_que, 400), grupos, regras: regrasDoRoteiro, palavras_por_segundo: pps ?? 3, so_pelo_texto: soPeloTexto };
+  }
   const pp = isObj(r.primeira_prova_calculada) ? r.primeira_prova_calculada : null;
   let prova: ComputedProof | null = null;
   if (pp) {
@@ -403,6 +434,7 @@ export function parseFilterSpec(raw: unknown): { spec: FilterSpec; warnings: str
       perguntados: criterios.filter(asked),
       escondidos: criterios.filter((c) => askedOnly(c) && !asked(c)).map((c) => ({ codigo: c.codigo, criterio: c.criterio })),
       primeira_prova_calculada: prova,
+      roteiro_escrito: roteiroEscrito,
     },
   };
 }
@@ -434,7 +466,7 @@ const unseenNote = (spec: FilterSpec): FilterNote => spec.notas.find((n) => n.so
 const factSetting = (spec: FilterSpec, id: FactId): FilterFact | undefined => byId(spec.fatos, id);
 
 // ---------- o que foi medido no vídeo ----------
-export type SourceKind = 'projeto' | 'midia' | 'link';
+export type SourceKind = 'projeto' | 'midia' | 'link' | 'roteiro';
 export type ChangeKind = 'corte' | 'preto' | 'flash' | 'dissolver' | 'movimento' | 'texto';
 export interface MeasuredChange {
   s: number;
@@ -469,7 +501,31 @@ export interface MeasuredFacts {
   publico: string;
   objetivo: string;
   formato_pretendido: string;
+  /** Só na avaliação de um roteiro escrito: as linhas dele, com o tempo estimado de cada uma. */
+  roteiro?: ScriptLineTimed[];
 }
+/** Uma linha do roteiro escrito: a fala, o que aparece na tela e o texto na tela. */
+export interface ScriptLineTimed {
+  de_s: number;
+  ate_s: number;
+  fala: string;
+  o_que_aparece: string;
+  texto_na_tela: string;
+}
+
+/** Do que um roteiro escrito precisa para um critério ter nota ("precisa_de" dos grupos do arquivo), com o nome para os motivos. */
+export const SCRIPT_NEEDS: Record<string, string> = {
+  fala: 'a fala',
+  o_que_aparece: 'a descrição do que aparece na tela',
+  texto_na_tela: 'o texto na tela',
+  tempo_estimado: 'o tempo estimado',
+  video: 'o vídeo pronto',
+  resposta_do_criador: 'a resposta do criador',
+  grupo: 'a regra do arquivo para roteiro',
+};
+
+/** O que vale para toda avaliação de roteiro escrito. */
+export const SCRIPT_NOTICE = 'Avaliação de um roteiro escrito: os segundos são estimados, o que depende da imagem, do som e da montagem fica sem nota, e o veredito é sempre parcial. Não substitui a avaliação do vídeo pronto.';
 
 /** Quais fatos estão na mão. Para o que falta, o motivo em poucas palavras. */
 export function factsAvailable(m: MeasuredFacts, known: readonly string[] = KNOWN_FACTS): Record<string, true | string> {
@@ -502,6 +558,8 @@ export interface PreJudged {
   limited: { codigo: string; faltam: string[] }[];
   /** O motivo de cada fato que falta. */
   why: Record<string, string>;
+  /** Roteiro escrito: critérios sem nota que, pela regra do arquivo, podem receber uma nota (e só ela) pelo que está escrito. */
+  textOnly?: Record<string, string>;
 }
 
 /** O código, e não a IA, decide o que não dá para observar. */
@@ -678,6 +736,8 @@ export interface SheetNote {
  * quebra de linha das instruções ocupa mais de um (a folga cobre isso e o resto da linha).
  */
 export const INSTRUCTIONS_MAX = 24_000;
+/** Num roteiro escrito, passar de um limite de tempo por menos que isto (s) dá "fraco": a estimativa não é exata. */
+export const SCRIPT_SLACK_S = 1;
 
 /**
  * Um arquivo de critérios maior que o teto não cabe na linha de comando: as regras vão então no começo da mensagem, e a
@@ -691,7 +751,7 @@ export function filterRequest(instructions: string, text: string, max = INSTRUCT
   };
 }
 
-const ORIGINS: Record<SourceKind, string> = { projeto: 'o projeto aberto no Diretor, antes de exportar', midia: 'um arquivo de vídeo pronto', link: 'um vídeo publicado' };
+const ORIGINS: Record<SourceKind, string> = { projeto: 'o projeto aberto no Diretor, antes de exportar', midia: 'um arquivo de vídeo pronto', link: 'um vídeo publicado', roteiro: 'um roteiro escrito, antes de gravar' };
 const shape = (w: number, h: number) => (h > w * 1.2 ? 'em pé' : w > h * 1.2 ? 'deitado' : 'quadrado');
 
 /** O vídeo para a IA: os fatos medidos, em frases. */
@@ -852,7 +912,7 @@ export function parseAnswer(spec: FilterSpec, answer: string, m: MeasuredFacts, 
   const unseen = unseenNote(spec);
   const noteOf = (id: string) => byId(spec.notas, id);
   const typeOf = (id: string) => byId(spec.tipos, id);
-  const factName = (id: string) => byId(spec.fatos, id)?.descricao ?? id;
+  const factName = (id: string) => (m.origem === 'roteiro' ? SCRIPT_NEEDS[id] : undefined) ?? byId(spec.fatos, id)?.descricao ?? id;
   const outside = `fora do vídeo, que dura ${secText(m.duracao_s)}`;
   /** null: não veio. 'fora': veio e não cabe no vídeo. */
   const inVideo = (v: unknown): number | null | 'fora' => {
@@ -883,7 +943,8 @@ export function parseAnswer(spec: FilterSpec, answer: string, m: MeasuredFacts, 
   const f = obj(r.fatos);
 
   // A primeira prova calculada: a IA aponta as candidatas, o tipo e o segundo; o Diretor confere e calcula as notas.
-  const calc = spec.primeira_prova_calculada;
+  // Se nenhum dos critérios calculados pode ter nota (num roteiro sem a imagem descrita e sem tempo), a primeira prova não é cobrada.
+  const calc = computedCodes(spec).every((code) => pre.unseen.some((u) => u.codigo === code)) ? null : spec.primeira_prova_calculada;
   let proof: FirstProof | undefined;
   /** Por que a primeira prova não serve para calcular ('' = serve). */
   let proofWhy = '';
@@ -927,6 +988,16 @@ export function parseAnswer(spec: FilterSpec, answer: string, m: MeasuredFacts, 
     const base = { codigo: c.codigo, bloco: c.bloco, bloco_nome: block.nome, tipo: c.tipo, tipo_nome: typeOf(c.tipo)?.nome ?? c.tipo, criterio: c.criterio, criterio_inicial: block.estado === 'inicial' };
     const blind = pre.unseen.find((u) => u.codigo === c.codigo);
     if (blind) {
+      // A exceção do arquivo para roteiro: sem a imagem descrita, só vale a nota que a regra permite dar pelo texto.
+      const only = pre.textOnly?.[c.codigo];
+      const heard = only ? said.get(c.codigo.toUpperCase()) : undefined;
+      const given = heard ? noteOf(str(heard.nota, 40).toLowerCase().replace(/[\s-]+/g, '_').replace(/ã/g, 'a')) : undefined;
+      const reason = heard ? line(heard.motivo, 500) : '';
+      if (only && given?.id === only && reason) {
+        const when = second(heard!.segundo);
+        criterios.push({ ...base, nota: given.id, nota_nome: given.nome, segundo: given.sem_segundo || when === 'fora' ? null : when, motivo: reason, faltam: blind.faltam });
+        continue;
+      }
       criterios.push({ ...base, nota: unseen.id, nota_nome: unseen.nome, segundo: null, motivo: `Falta: ${blind.faltam.map((f) => `${factName(f)} (${pre.why[f]})`).join('; ')}.`, faltam: blind.faltam });
       continue;
     }
@@ -996,7 +1067,8 @@ export function parseAnswer(spec: FilterSpec, answer: string, m: MeasuredFacts, 
     if (near && Math.abs(near.s - first) <= NEAR_CHANGE) first = near.s;
     else {
       approx = true;
-      limites.push(`A primeira prova (${secText(first)}) foi apontada pela IA fora das mudanças medidas, pelos quadros ou pela fala: o segundo é aproximado.`);
+      // Num roteiro não há mudança medida: todo segundo é estimado, e isso já vai dito uma vez nos limites.
+      if (m.origem !== 'roteiro') limites.push(`A primeira prova (${secText(first)}) foi apontada pela IA fora das mudanças medidas, pelos quadros ou pela fala: o segundo é aproximado.`);
     }
   }
   if (calc && proof) {
@@ -1004,7 +1076,13 @@ export function parseAnswer(spec: FilterSpec, answer: string, m: MeasuredFacts, 
     if (first !== null && proof.tipo && proof.hook_tipo) {
       if (calc.tempo) {
         const limit = calc.tempo.limite_s[proof.hook_tipo];
-        computed.set(calc.tempo.codigo, { nota: first <= limit + 1e-9 ? calc.tempo.dentro : calc.tempo.acima, segundo: first, motivo: `A primeira prova entra aos ${secText(first)}. O hook é ${proof.hook_tipo === 'so_visual' ? 'só visual' : 'com frase'}: o limite é ${secText(limit)}. Nota calculada pelo Diretor.` });
+        // Num roteiro o tempo é estimado: passar do limite por menos de 1 s dá "fraco", não "faltou" (regra do arquivo).
+        const nearly = m.origem === 'roteiro' && first > limit + 1e-9 && first - limit < SCRIPT_SLACK_S && !!noteOf('fraco');
+        computed.set(calc.tempo.codigo, {
+          nota: first <= limit + 1e-9 ? calc.tempo.dentro : nearly ? 'fraco' : calc.tempo.acima,
+          segundo: first,
+          motivo: `A primeira prova entra aos ${secText(first)}. O hook é ${proof.hook_tipo === 'so_visual' ? 'só visual' : 'com frase'}: o limite é ${secText(limit)}.${nearly ? ' Passa do limite por menos de 1s e o tempo é estimado.' : ''} Nota calculada pelo Diretor.`,
+        });
       }
       if (calc.tipo) {
         const shown = proof.candidatas.find((c) => c.sim && Math.abs(c.segundo - (proof.troca?.para_s ?? first!)) <= NEAR_CHANGE)?.o_que_aparece;
@@ -1216,10 +1294,20 @@ export function buildEvaluation(spec: FilterSpec, o: { id: string; at: number; t
   const m = o.facts;
   // O que só o criador responde: com a fala ouvida e ninguém falando, o critério da fala não se aplica; no resto, vira
   // pergunta e fica fora das contas até a resposta.
+  // Num roteiro escrito ainda não há o que ouvir: nada é perguntado, e o veredito é sempre parcial (regra do arquivo).
+  const script = m.origem === 'roteiro';
+  const asked = script ? [] : spec.perguntados;
   const silent = (c: FilterCriterion) => c.fatos.obrigatorios.includes('fala') && m.fala !== null && m.fala.length === 0;
-  const rated = [...o.reading.criterios, ...spec.perguntados.filter(silent).map((c) => askedNote(spec, c, 'nao_se_aplica', 'Ninguém fala no vídeo.'))];
-  const perguntas: CreatorQuestion[] = spec.perguntados.filter((c) => !silent(c)).map((c) => ({ codigo: c.codigo, criterio: c.criterio, como_checar: c.como_checar, pergunta: questionOf(c), resposta: null }));
-  const v = closeVerdict(spec, rated);
+  // O que só o criador responde depois de ouvir fica, num roteiro, como "não observado": só existe no vídeo pronto.
+  const later = (c: FilterCriterion): RatedCriterion => {
+    const n = askedNote(spec, c, 'passou', 'Só dá para responder com o vídeo pronto: quem responde é o criador, depois de ouvir.');
+    delete n.respondida_pelo_criador;
+    return { ...n, nota: unseenNote(spec).id, nota_nome: unseenNote(spec).nome };
+  };
+  const rated = [...o.reading.criterios, ...(script ? spec.perguntados.map(later) : asked.filter(silent).map((c) => askedNote(spec, c, 'nao_se_aplica', 'Ninguém fala no vídeo.')))];
+  const perguntas: CreatorQuestion[] = asked.filter((c) => !silent(c)).map((c) => ({ codigo: c.codigo, criterio: c.criterio, como_checar: c.como_checar, pergunta: questionOf(c), resposta: null }));
+  const closed = closeVerdict(spec, rated);
+  const v = script ? { ...closed, parcial: true } : closed;
   return {
     v: 1,
     id: o.id,
@@ -1256,7 +1344,7 @@ function parseFacts(v: unknown): MeasuredFacts {
   const x = obj(v);
   const kind = (t: unknown): ChangeKind => (['corte', 'preto', 'flash', 'dissolver', 'movimento', 'texto'] as const).find((k) => k === t) ?? 'corte';
   return {
-    origem: x.origem === 'projeto' || x.origem === 'link' ? x.origem : 'midia',
+    origem: x.origem === 'projeto' || x.origem === 'link' || x.origem === 'roteiro' ? x.origem : 'midia',
     duracao_s: num(x.duracao_s) ?? 0,
     largura: num(x.largura) ?? 1080,
     altura: num(x.altura) ?? 1920,
@@ -1277,6 +1365,7 @@ function parseFacts(v: unknown): MeasuredFacts {
     publico: line(x.publico, 300),
     objetivo: line(x.objetivo, 120),
     formato_pretendido: str(x.formato_pretendido, 40),
+    ...(Array.isArray(x.roteiro) ? { roteiro: x.roteiro.map((l) => ({ de_s: num(obj(l).de_s) ?? 0, ate_s: num(obj(l).ate_s) ?? 0, fala: line(obj(l).fala, 600), o_que_aparece: line(obj(l).o_que_aparece, 600), texto_na_tela: line(obj(l).texto_na_tela, 300) })) } : {}),
   };
 }
 
@@ -1335,7 +1424,7 @@ export function parseEvaluation(v: unknown): Evaluation | null {
     em: num(s.em) ?? 0,
     titulo: line(s.titulo, 120) || 'Vídeo',
     versao_filtro: line(s.versao_filtro, 20),
-    origem: { tipo: origem.tipo === 'projeto' || origem.tipo === 'link' ? origem.tipo : 'midia', titulo: line(origem.titulo, 300), ...(/^https?:\/\//i.test(url) ? { url } : {}) },
+    origem: { tipo: origem.tipo === 'projeto' || origem.tipo === 'link' || origem.tipo === 'roteiro' ? origem.tipo : 'midia', titulo: line(origem.titulo, 300), ...(/^https?:\/\//i.test(url) ? { url } : {}) },
     video: { duracao_s: num(video.duracao_s) ?? 0, largura: num(video.largura) ?? 1080, altura: num(video.altura) ?? 1920, formato: str(video.formato, 40), formato_nome: line(video.formato_nome, 80), formato_confianca: conf === 'alta' || conf === 'media' ? conf : 'baixa', publico_informado: line(video.publico_informado, 300) || null, objetivo_informado: line(video.objetivo_informado, 120) || null, formato_pretendido: str(video.formato_pretendido, 40) || null },
     fatos: { fim_da_frase_do_hook_s: num(fatos.fim_da_frase_do_hook_s), primeira_mudanca_s: num(fatos.primeira_mudanca_s), primeira_mudanca_aproximada: fatos.primeira_mudanca_aproximada === true, ...(parseProof(fatos.primeira_prova) ? { primeira_prova: parseProof(fatos.primeira_prova)! } : {}), texto_inicial: line(fatos.texto_inicial, 300), audio_analisado: fatos.audio_analisado === true, textos_lidos: list(fatos.textos_lidos).map((t) => ({ de_s: num(obj(t).de_s) ?? 0, ate_s: num(obj(t).ate_s) ?? 0, texto: line(obj(t).texto, 300) })), medidos: parseFacts(fatos.medidos) },
     blocos: list(s.blocos).flatMap((b) => (str(obj(b).bloco, 40) ? [{ bloco: str(obj(b).bloco, 40), nome: line(obj(b).nome, 60), inicio_s: num(obj(b).inicio_s) ?? 0, fim_s: num(obj(b).fim_s) ?? 0 }] : [])),
@@ -1385,7 +1474,7 @@ export function verdictWhy(e: Pick<Evaluation, 'criterios' | 'ordem_das_notas'>)
 export const secondText = (s: Second): string => (s === null ? 'vídeo inteiro' : Array.isArray(s) ? `${secText(s[0])} a ${secText(s[1])}` : secText(s));
 /** O segundo de uma nota, como se mostra: vazio nas notas que não têm segundo; "vídeo inteiro" nas que valem para ele todo. */
 export const criterionSecond = (e: Pick<Evaluation, 'notas_sem_segundo'>, c: Pick<RatedCriterion, 'nota' | 'segundo'>): string => (c.segundo === null && e.notas_sem_segundo.includes(c.nota) ? '' : secondText(c.segundo));
-export const SOURCE_WORDS: Record<SourceKind, string> = { projeto: 'Projeto', midia: 'Vídeo da Mídia', link: 'Link' };
+export const SOURCE_WORDS: Record<SourceKind, string> = { projeto: 'Projeto', midia: 'Vídeo da Mídia', link: 'Link', roteiro: 'Roteiro escrito' };
 
 /** O relatório para o criador (seção 8.1 do estudo), em texto simples para copiar. */
 /** Hook só visual ou com frase, por extenso. */
@@ -1404,9 +1493,10 @@ export function proofLines(e: Pick<Evaluation, 'fatos'>): string[] {
 export function reportText(e: Evaluation): string {
   const out = [
     `FILTRO DE VÍDEOS CURTOS, versão ${e.versao_filtro}`,
-    `${e.titulo} (${secText(e.video.duracao_s)})`,
+    e.origem.tipo === 'roteiro' ? `${e.titulo} (roteiro escrito, cerca de ${secText(e.video.duracao_s)})` : `${e.titulo} (${secText(e.video.duracao_s)})`,
     '',
     `VEREDITO: ${e.veredito_nome}${e.avaliacao_parcial ? ' (avaliação parcial)' : ''}${waitingAnswer(e) ? ` (${WAITING_WORDS})` : ''}`,
+    ...(e.origem.tipo === 'roteiro' ? [SCRIPT_NOTICE] : []),
     ...(answeredNo(e) ? [`${SPEECH_STOP}.`] : []),
     ...(verdictWhy(e).pesou ? [`Pesou no veredito: ${verdictWhy(e).pesou}.`] : []),
     ...(verdictWhy(e).sugestoes ? [`Sugestões, sem mudar o veredito: ${verdictWhy(e).sugestoes}.`] : []),
@@ -1445,8 +1535,11 @@ export function warningLines(list: SpeechWarning[]): string[] {
 
 /** O mesmo resultado em JSON, no formato do estudo (seção 8.2), sem as imagens. */
 export function evaluationJson(e: Evaluation): Record<string, unknown> {
+  const script = e.origem.tipo === 'roteiro';
   return {
     versao_filtro: e.versao_filtro,
+    // Um roteiro escrito: os segundos são estimados pela fala, e as linhas vão junto para achar cada nota.
+    ...(script ? { origem: 'roteiro', aviso_do_roteiro: SCRIPT_NOTICE, roteiro: e.fatos.medidos.roteiro ?? [] } : {}),
     video: { duracao_s: e.video.duracao_s, formato: e.video.formato || null, formato_confianca: e.video.formato_confianca, publico_informado: e.video.publico_informado, objetivo_informado: e.video.objetivo_informado },
     fatos: { fim_da_frase_do_hook_s: e.fatos.fim_da_frase_do_hook_s, primeira_mudanca_s: e.fatos.primeira_mudanca_s, primeira_mudanca_aproximada: e.fatos.primeira_mudanca_aproximada, ...(e.fatos.primeira_prova ? { primeira_prova: e.fatos.primeira_prova } : {}), texto_inicial: e.fatos.texto_inicial, audio_analisado: e.fatos.audio_analisado, mudancas_medidas_s: e.fatos.medidos.mudancas.map((c) => c.s), cortes: e.fatos.medidos.cortes.length },
     blocos: e.blocos.map((b) => ({ bloco: b.bloco, inicio_s: b.inicio_s, fim_s: b.fim_s })),

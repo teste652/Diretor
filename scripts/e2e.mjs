@@ -16768,7 +16768,7 @@ await app.close();
   };
   const sf = () => pageF.evaluate(() => window.__diretor.shortFilter.get());
   const pronto = () => pageF.waitForFunction(() => !window.__diretor.shortFilter.get().busy, null, { timeout: 120_000 });
-  const pedidos = () => (existsSync(logF) ? readFileSync(logF, 'utf8').trim().split('\n').map((l) => JSON.parse(l)).filter((p) => /FATOS MEDIDOS PELO DIRETOR/.test(p.text)) : []);
+  const pedidos = () => (existsSync(logF) ? readFileSync(logF, 'utf8').trim().split('\n').map((l) => JSON.parse(l)).filter((p) => /FATOS MEDIDOS PELO DIRETOR|ISTO É UM ROTEIRO ESCRITO/.test(p.text)) : []);
   const guardadas = () => readdirSync(join(perfil, 'filtro', 'avaliacoes')).filter((f) => f.endsWith('.json')).map((f) => JSON.parse(readFileSync(join(perfil, 'filtro', 'avaliacoes', f), 'utf8')));
   const sobras = () => readdirSync(temp).filter((f) => f.startsWith('diretor-estilo-'));
   const nota = (e, codigo) => e.criterios.find((c) => c.codigo === codigo);
@@ -16953,6 +16953,12 @@ await app.close();
   Object.assign(novo.criterios.find((c) => c.codigo === 'V2'), { tipo: 'essencial', criterio: 'A fala é clara e soa natural', como_checar: 'Toda frase termina, nenhum corte come palavra, nenhuma pausa parece travamento e a música não cobre a voz. Quem responde é o criador, depois de ouvir o vídeo inteiro' });
   // A primeira prova calculada (chave da 0.3.4): a IA aponta as candidatas e o Diretor calcula o P1 e o P2.
   if (!novo.primeira_prova_calculada) novo.primeira_prova_calculada = JSON.parse(readFileSync(resolve('src', 'core', 'shortFilter', 'filtro-videos-curtos-0.3.4.json'), 'utf8')).primeira_prova_calculada;
+  // As regras para roteiro escrito (chave da 0.3.3): sem elas, a origem "Um roteiro escrito" só avisa que faltam.
+  const semRegrasDeRoteiro = !novo.roteiro_escrito;
+  await T('filter-source-roteiro').click();
+  const avisoSemRegras = semRegrasDeRoteiro ? ((await T('filter-script-old').textContent()) ?? '') : '';
+  const botaoSemRegras = await T('filter-go').isDisabled();
+  if (!novo.roteiro_escrito) novo.roteiro_escrito = JSON.parse(readFileSync(resolve('src', 'core', 'shortFilter', 'filtro-videos-curtos-0.3.4.json'), 'utf8')).roteiro_escrito;
   writeFileSync(criterios, '\uFEFF' + JSON.stringify(novo));
   await T('filter-spec-pick').click();
   await pageF.waitForFunction((v) => document.querySelector('[data-testid=filter-version]')?.textContent === v, proxima, { timeout: 5000 });
@@ -17049,13 +17055,68 @@ await app.close();
       JSON.stringify({ v2: nota(comNao, 'V2'), vereditoAntes, comNao: comNao.veredito, comSim: comSim.veredito, parar, pesou }),
     );
   }
+  // O roteiro escrito: o vídeo passa pelo filtro antes de gravar. Primeiro só com a fala, depois com a imagem descrita.
+  {
+    await T('filter-new').click();
+    await T('filter-source-roteiro').click();
+    await T('filter-public').fill('');
+    await T('filter-goal').selectOption('');
+    await T('filter-script').fill('fala | o que aparece | texto na tela\nQuanto vale um por cento de uma empresa?\nMuito mais do que você imagina.\nUm por cento de cem milhões é um milhão de reais.\nSalve para lembrar na hora de negociar.');
+    const lido = (await T('filter-script-read').textContent()) ?? '';
+    const faltaPublico = (await T('filter-script-missing').textContent()) ?? '';
+    const travado = await T('filter-go').isDisabled();
+    await T('filter-public').fill('donos de pequenos negócios');
+    await T('filter-goal').selectOption({ index: 1 });
+    await T('filter-script-title').fill('equity, só a fala');
+    const pedidosAntes = pedidos().length;
+    await foto('6e-roteiro-escrito');
+    await T('filter-go').click();
+    await pronto();
+    await T('filter-detail').waitFor({ timeout: 10_000 });
+    const soFala = (await sf()).current;
+    const pedidoRoteiro = pedidos().slice(pedidosAntes).map((x) => x.text).join('\n');
+    const anexosRoteiro = pedidos().slice(pedidosAntes).reduce((n, x) => n + (x.images ?? 0), 0);
+    const parcialNaTela = (await T('filter-partial').count()) > 0;
+    await foto('6f-roteiro-so-a-fala');
+    const daImagem = ['H1', 'H5', 'H6', 'H7', 'R2', 'P2', 'P3', 'P4', 'E2', 'V3'];
+    check(
+      'Filtro, roteiro escrito só com a fala: público e objetivo são obrigatórios; os critérios da imagem ficam "não observado" (nunca "faltou"), nada é medido e o veredito é parcial',
+      /4 linhas/.test(lido) && /sem a descrição do que aparece/.test(lido) && /diga para quem é o vídeo/.test(faltaPublico) && travado && (!semRegrasDeRoteiro || (/não trazem as regras para avaliar roteiro escrito/.test(avisoSemRegras) && botaoSemRegras)) &&
+        soFala?.origem.tipo === 'roteiro' && soFala.titulo === 'equity, só a fala' && soFala.avaliacao_parcial === true && parcialNaTela && soFala.video.publico_informado === 'donos de pequenos negócios' && !!soFala.video.objetivo_informado &&
+        daImagem.every((c) => nota(soFala, c)?.nota === 'nao_observado') && /a descrição do que aparece na tela/.test(nota(soFala, 'P2').motivo) && !soFala.criterios.some((c) => c.nota === 'faltou') && nota(soFala, 'H2')?.nota === 'passou' && nota(soFala, 'V1')?.nota === 'nao_observado' && !soFala.perguntas &&
+        soFala.fatos.medidos.roteiro?.length === 4 && soFala.quadros.length === 0 && /ISTO É UM ROTEIRO ESCRITO, NÃO UM VÍDEO/.test(pedidoRoteiro) && /o que aparece: \(não descrito\)/.test(pedidoRoteiro) && !/FATOS MEDIDOS PELO DIRETOR/.test(pedidoRoteiro) && anexosRoteiro === 0,
+      JSON.stringify({ lido, faltaPublico, travado, avisoSemRegras, origem: soFala?.origem, parcial: soFala?.avaliacao_parcial, p2: nota(soFala, 'P2'), faltou: soFala?.criterios.filter((c) => c.nota === 'faltou').map((c) => c.codigo), semNota: soFala?.criterios.filter((c) => c.nota === 'nao_observado').map((c) => c.codigo).join(), anexosRoteiro }),
+    );
+    await T('filter-new').click();
+    await T('filter-source-roteiro').click();
+    await T('filter-script-title').fill('equity, com a imagem');
+    await T('filter-script').fill(
+      [
+        'Quanto vale um por cento de uma empresa? | Um celular imprimindo dinheiro | 1% = ?',
+        'Muito mais do que você imagina. | O contador sobe de mil para um milhão | R$ 1.000.000',
+        'Um por cento de cem milhões é um milhão de reais. | A conta aparece na tela, número por número | 1% de 100 milhões',
+        'Salve para lembrar na hora de negociar. | A pessoa aponta para o botão de salvar | Salve',
+      ].join('\n'),
+    );
+    await T('filter-go').click();
+    await pronto();
+    await T('filter-detail').waitFor({ timeout: 10_000 });
+    const comImagem = (await sf()).current;
+    await foto('6g-roteiro-com-a-imagem');
+    check(
+      'Filtro, roteiro escrito com a imagem descrita: os critérios da imagem recebem nota, o Diretor calcula o P1 e o P2 pelo tempo estimado e só o que depende do vídeo pronto fica sem nota',
+      comImagem?.origem.tipo === 'roteiro' && comImagem.avaliacao_parcial === true && nota(comImagem, 'P2')?.calculada === true && nota(comImagem, 'P1')?.calculada === true && nota(comImagem, 'P3')?.nota === 'passou' && nota(comImagem, 'H5')?.nota === 'passou' &&
+        comImagem.criterios.filter((c) => c.nota === 'nao_observado').map((c) => c.codigo).sort().join() === ['P6', 'P7', 'P8', 'R4', 'S1', 'V1', 'V2'].sort().join() && /arquivo para roteiro/.test(nota(comImagem, 'S1').motivo) && /vídeo pronto/.test(nota(comImagem, 'V2').motivo) && !comImagem.limites.some((l) => /fora das mudanças medidas/.test(l)),
+      JSON.stringify({ p1: nota(comImagem, 'P1'), p2: nota(comImagem, 'P2'), s1: nota(comImagem, 'S1'), v2: nota(comImagem, 'V2'), semNota: comImagem?.criterios.filter((c) => c.nota === 'nao_observado').map((c) => c.codigo).join(), limites: comImagem?.limites }),
+    );
+  }
   await T('filter-new').click();
   await T('filter-spec-reset').click();
   await pageF.waitForFunction((v) => document.querySelector('[data-testid=filter-version]')?.textContent === v, embutido.versao, { timeout: 5000 });
   const versoes = (await sf()).entries.map((e) => e.versao_filtro);
   check(
     'Filtro: trocar o arquivo de critérios basta (o errado é recusado dizendo o motivo; o novo traz bloco e critério novos), e cada avaliação guarda a versão com que foi feita',
-    /não foi trocado/.test(erroArquivo ?? '') && continua && /arquivo que você trocou/.test(trocou ?? '') && new RegExp(`${nCriterios + 1} critérios`).test(trocou ?? '') && JSON.stringify(mudancas) === JSON.stringify(embutido.mudancas ?? []) && new RegExp(`"regras_de_julgamento", item ${novo.regras_de_julgamento.length}, passa do tamanho que o Diretor lê \\(600 caracteres\\) e foi cortado`).test(avisoCorte ?? '') && naNova.versao_filtro === proxima && naNova.video.publico_informado === 'quem edita vídeo curto' && nota(naNova, 'S1').bloco_nome === 'Som' && nota(naNova, 'S1').nota === 'nao_observado' && nota(naNova, 'S1').nota_da_ia === 'sem_base' && naNova.limites.some((l) => /S1: Não dá para julgar a batida/.test(l)) && versoes.join() === [proxima, proxima, embutido.versao, embutido.versao, embutido.versao].join() && existsSync(join(perfil, 'filtro', 'criterios.json')) === false,
+    /não foi trocado/.test(erroArquivo ?? '') && continua && /arquivo que você trocou/.test(trocou ?? '') && new RegExp(`${nCriterios + 1} critérios`).test(trocou ?? '') && JSON.stringify(mudancas) === JSON.stringify(embutido.mudancas ?? []) && new RegExp(`"regras_de_julgamento", item ${novo.regras_de_julgamento.length}, passa do tamanho que o Diretor lê \\(600 caracteres\\) e foi cortado`).test(avisoCorte ?? '') && naNova.versao_filtro === proxima && naNova.video.publico_informado === 'quem edita vídeo curto' && nota(naNova, 'S1').bloco_nome === 'Som' && nota(naNova, 'S1').nota === 'nao_observado' && nota(naNova, 'S1').nota_da_ia === 'sem_base' && naNova.limites.some((l) => /S1: Não dá para julgar a batida/.test(l)) && versoes.join() === [proxima, proxima, proxima, proxima, embutido.versao, embutido.versao, embutido.versao].join() && existsSync(join(perfil, 'filtro', 'criterios.json')) === false,
     JSON.stringify({ erroArquivo, continua, trocou, avisoCorte, s1: nota(naNova, 'S1'), versoes }),
   );
   await pageF.keyboard.press('Escape');
@@ -17073,12 +17134,35 @@ await app.close();
   const mesma = await toolF('check_short_video', { media: 'meu reels.mp4', partial: true, objetivo: 'Conseguir clientes' });
   let outra = await toolF('check_short_video', { media: 'meu reels.mp4', partial: true, objetivo: 'Conseguir clientes', again: true });
   for (let i = 0; i < 6 && outra.state === 'pending'; i++) outra = await toolF('check_short_video', { media: 'meu reels.mp4', partial: true, objetivo: 'Conseguir clientes', again: true });
+  // O roteiro escrito pelo Claude de fora: público e objetivo são obrigatórios; com os critérios embutidos (sem as regras
+  // para roteiro) ele é avisado; com o arquivo que traz as regras, avalia.
+  const linhasF = [
+    { fala: 'Quanto vale um por cento de uma empresa?', o_que_aparece: 'Um celular imprimindo dinheiro', texto_na_tela: '1% = ?' },
+    { fala: 'Muito mais do que você imagina.', o_que_aparece: 'O contador sobe de mil para um milhão', texto_na_tela: 'R$ 1.000.000' },
+    { o_que_aparece: 'A conta aparece na tela, número por número', texto_na_tela: '1% de 100 milhões', segundos: 3 },
+    { fala: 'Salve para lembrar na hora de negociar.', o_que_aparece: 'A pessoa aponta para o botão de salvar' },
+  ];
+  const roteiroF = { linhas: linhasF, publico: 'donos de pequenos negócios', objetivo: 'Conseguir clientes', titulo: 'equity pelo Claude de fora' };
+  const semPublicoF = await toolF('check_short_script', { ...roteiroF, publico: ' ' });
+  const semRegrasF = await toolF('check_short_script', roteiroF);
+  // O arquivo trocado, posto direto onde o Diretor o guarda: cada chamada lê os critérios em uso de novo.
+  const emUso = join(perfil, 'filtro', 'criterios.json');
+  writeFileSync(emUso, JSON.stringify(novo));
+  let feitoRoteiro = await toolF('check_short_script', roteiroF);
+  for (let i = 0; i < 6 && feitoRoteiro.state === 'pending'; i++) feitoRoteiro = await toolF('check_short_script', roteiroF);
+  rmSync(emUso);
+  check(
+    'Filtro, roteiro pelo Claude de fora (check_short_script): sem público não roda, sem as regras no arquivo avisa, e com elas avalia o roteiro com o tempo estimado, sempre parcial',
+    semPublicoF.error === 'missing_audience' && semRegrasF.error === 'no_script_rules' && new RegExp(`versão ${embutido.versao.replaceAll('.', '\\.')}`).test(semRegrasF.message) && feitoRoteiro.state === 'ready' && feitoRoteiro.origem === 'roteiro' && /sempre parcial/.test(feitoRoteiro.aviso_do_roteiro) && feitoRoteiro.roteiro?.length === 4 && feitoRoteiro.roteiro[2].de_s > 0 && feitoRoteiro.avaliacao_parcial === true &&
+      feitoRoteiro.versao_filtro === proxima && feitoRoteiro.video?.publico_informado === 'donos de pequenos negócios' && Math.abs(feitoRoteiro.video.duracao_s - 10) < 0.05 && feitoRoteiro.criterios.find((c) => c.codigo === 'P1')?.nota === 'passou' && !feitoRoteiro.criterios.some((c) => c.nota === 'faltou'),
+    JSON.stringify({ semPublico: semPublicoF.error, semRegras: semRegrasF, roteiro: feitoRoteiro.state ?? feitoRoteiro, origem: feitoRoteiro.origem, duracao: feitoRoteiro.video?.duracao_s, parcial: feitoRoteiro.avaliacao_parcial }),
+  );
   const listaF = await toolF('get_short_checks');
   const umaF = await toolF('get_short_checks', { id: feita.id });
   const doisJuntos = await toolF('check_short_video', { media: 'meu reels.mp4', url: 'https://exemplo.com/curto' });
   check(
     'Filtro pelo Claude de fora: avisa da voz antes de rodar, avalia com partial, repete só com again, e lê a lista e uma avaliação inteira, sem nota única',
-    semVoz.state === 'voice_missing' && semVoz.semNota.join() === semFala.join() && feita.state === 'ready' && feita.veredito === 'ajustar' && feita.avaliacao_parcial === true && feita.video.objetivo_informado === 'Conseguir clientes' && mesma.id === feita.id && outra.state === 'ready' && outra.id !== feita.id && listaF.avaliacoes.length === 7 && listaF.versao_do_filtro_em_uso === embutido.versao && umaF.criterios.length === nCriterios && umaF.correcoes.length === 1 && !('nota' in umaF) && doisJuntos.error === 'invalid_param',
+    semVoz.state === 'voice_missing' && semVoz.semNota.join() === semFala.join() && feita.state === 'ready' && feita.veredito === 'ajustar' && feita.avaliacao_parcial === true && feita.video.objetivo_informado === 'Conseguir clientes' && mesma.id === feita.id && outra.state === 'ready' && outra.id !== feita.id && listaF.avaliacoes.length === 10 && listaF.versao_do_filtro_em_uso === embutido.versao && umaF.criterios.length === nCriterios && umaF.correcoes.length === 1 && !('nota' in umaF) && doisJuntos.error === 'invalid_param',
     JSON.stringify({ semVoz: semVoz.state, feita: feita.state ?? feita, mesma: mesma.id === feita.id, outra: outra.state ?? outra, n: listaF.avaliacoes?.length, dois: doisJuntos.error }),
   );
   await cliF.close();
@@ -17099,7 +17183,7 @@ await app.close();
   await appF.evaluate(({ shell }) => (shell.trashItem = async (f) => void (globalThis.__lixeira = f)));
   await T('filter-delete-ok').click();
   const lixoF = await untilMs(() => appF.evaluate(() => globalThis.__lixeira), 5000).then(() => appF.evaluate(() => globalThis.__lixeira));
-  check('Filtro: excluir pergunta com o nome, Cancelar mantém, e a avaliação vai para a Lixeira', /meu reels/.test(tituloF ?? '') && ficaram === 7 && String(lixoF).endsWith(`${outra.id}.json`), JSON.stringify({ tituloF, ficaram, lixoF }));
+  check('Filtro: excluir pergunta com o nome, Cancelar mantém, e a avaliação vai para a Lixeira', /equity pelo Claude de fora/.test(tituloF ?? '') && ficaram === 10 && String(lixoF).endsWith(`${feitoRoteiro.id}.json`), JSON.stringify({ tituloF, ficaram, lixoF }));
   await appF.evaluate(({ BrowserWindow }) => BrowserWindow.getAllWindows()[0].setContentSize(960, 700));
   await pageF.waitForTimeout(400);
   await foto('7-estreita');

@@ -3,12 +3,13 @@
 // shortFilterStudio.ts; os critérios, num arquivo de dados com versão (src/core/shortFilter/filtro-videos-curtos-<versão>.json).
 import { useEffect, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore } from 'react';
 import { projectDuration } from '../core/model';
-import { answeredNo, criterionSecond, type Evaluation, type EvaluationEntry, evaluationJson, FILTER_MAX_SECONDS, HOOK_WORDS, postIndicators, reportText, secText, sortedCriteria, SOURCE_WORDS, SPEECH_WARNING_LIMIT, warningsLimited, SPEECH_STOP, verdictWhy, waitingAnswer, WAITING_WORDS, warningLines } from '../core/shortFilter';
+import { answeredNo, criterionSecond, type Evaluation, type EvaluationEntry, evaluationJson, FILTER_MAX_SECONDS, HOOK_WORDS, postIndicators, reportText, SCRIPT_NOTICE, secText, sortedCriteria, SOURCE_WORDS, SPEECH_WARNING_LIMIT, warningsLimited, SPEECH_STOP, verdictWhy, waitingAnswer, WAITING_WORDS, warningLines } from '../core/shortFilter';
 import { answeredByText } from '../shared/aiModels';
 import { AskModel } from './AskModel';
 import { studio } from './coverStudio';
 import { updateTool } from './downloads';
 import { mediaKind } from './MediaPanel';
+import { parseScriptText, timeScript } from '../core/shortScript';
 import { type FilterStep, shortFilter, type StepState, useShortFilter } from './shortFilterStudio';
 import { useSession } from './store';
 import { Icon, showToast } from './ui';
@@ -154,7 +155,7 @@ function DeleteOne({ entry, onClose }: { entry: EvaluationEntry; onClose: () => 
 }
 
 // ---------- nova avaliação ----------
-type Source = 'projeto' | 'midia' | 'link';
+type Source = 'projeto' | 'midia' | 'link' | 'roteiro';
 
 function NewOne() {
   const s = useShortFilter();
@@ -165,10 +166,14 @@ function NewOne() {
   const [source, setSource] = useState<Source>(s.preset && media.some((m) => m.id === s.preset) ? 'midia' : hasProject ? 'projeto' : media.length ? 'midia' : 'link');
   const [mediaId, setMediaId] = useState(s.preset ?? media[0]?.id ?? '');
   const [link, setLink] = useState('');
+  const [script, setScript] = useState('');
+  const [scriptTitle, setScriptTitle] = useState('');
+  const written = useMemo(() => parseScriptText(script), [script]);
+  const timed = useMemo(() => timeScript(written, s.spec.roteiro_escrito?.palavras_por_segundo ?? 3), [written, s.spec]);
   const picked = media.find((m) => m.id === mediaId);
-  const seconds = source === 'projeto' ? projectDuration(project) : source === 'midia' ? (picked?.duration ?? 0) : 0;
+  const seconds = source === 'projeto' ? projectDuration(project) : source === 'midia' ? (picked?.duration ?? 0) : source === 'roteiro' ? timed.duracao_s : 0;
   const long = seconds > FILTER_MAX_SECONDS + 0.5;
-  const ready = source === 'projeto' ? hasProject : source === 'midia' ? !!picked : !!link.trim();
+  const ready = source === 'projeto' ? hasProject : source === 'midia' ? !!picked : source === 'roteiro' ? written.length > 0 && !!s.spec.roteiro_escrito : !!link.trim();
   // Os critérios que ficam sem nota quando a fala não é ouvida.
   const blind = useMemo(() => s.spec.criterios.filter((c) => c.fatos.obrigatorios.includes('fala')).map((c) => c.codigo), [s.spec]);
   const noVoice = s.voice !== null && !s.voice.ready;
@@ -179,10 +184,14 @@ function NewOne() {
     setAsking(false);
     if (source === 'projeto') void shortFilter.evaluateProject();
     else if (source === 'midia') void shortFilter.evaluateMedia(picked!);
+    else if (source === 'roteiro') void shortFilter.evaluateScript(written, scriptTitle);
     else void shortFilter.evaluateLink(link).then((made) => made && setLink(''));
   };
+  // Um roteiro é o vídeo ainda por fazer: o público e o objetivo são obrigatórios (não há vídeo de onde a IA supor).
+  const isScript = source === 'roteiro';
+  const missing = isScript && ready && (!s.form.publico.trim() || !s.form.objetivo);
   const go = () => {
-    if (!ready || long) return;
+    if (!ready || long || missing) return;
     if (!s.form.publico.trim() && !asking) return setAsking(true);
     start();
   };
@@ -199,6 +208,7 @@ function NewOne() {
             ['projeto', 'O projeto aberto'],
             ['midia', 'Um vídeo da Mídia'],
             ['link', 'Um link'],
+            ['roteiro', 'Um roteiro escrito'],
           ] as const
         ).map(([id, label]) => (
           <button key={id} role="radio" aria-checked={source === id} className={`btn ${source === id ? 'on' : ''}`} disabled={(id === 'projeto' && !hasProject) || (id === 'midia' && !media.length)} onClick={() => setSource(id)} data-testid={`filter-source-${id}`}>
@@ -228,6 +238,36 @@ function NewOne() {
           </button>
         </div>
       )}
+      {source === 'roteiro' && (
+        <div className="sf-script">
+          {!s.spec.roteiro_escrito ? (
+            <p className="st-bad" data-testid="filter-script-old">
+              Os critérios em uso (versão {s.spec.versao}) não trazem as regras para avaliar roteiro escrito. Elas vêm no arquivo de critérios a partir da versão 0.3.3.
+            </p>
+          ) : (
+            <>
+              <p className="hint">{s.spec.roteiro_escrito.para_que} O veredito de um roteiro é sempre parcial: aponta falha de estrutura e não substitui a avaliação do vídeo pronto.</p>
+              <input className="input sf-wide" value={scriptTitle} maxLength={120} placeholder="Nome do roteiro (opcional)" aria-label="Nome do roteiro" onChange={(e) => setScriptTitle(e.target.value)} data-testid="filter-script-title" />
+              <textarea
+                className="input sf-wide sf-script-text"
+                value={script}
+                rows={8}
+                spellCheck={false}
+                placeholder={'Uma linha por frase, com as partes separadas por |\nfala | o que aparece na tela | texto na tela\nQuanto vale 1% de uma empresa? | Um celular imprimindo dinheiro | 1% = ?'}
+                aria-label="Roteiro"
+                onChange={(e) => setScript(e.target.value)}
+                data-testid="filter-script"
+              />
+              {written.length > 0 && (
+                <p className="hint" data-testid="filter-script-read">
+                  {written.length} {written.length === 1 ? 'linha' : 'linhas'} · {timed.tempo_estimavel ? `cerca de ${secText(timed.duracao_s)} (${String(s.spec.roteiro_escrito.palavras_por_segundo).replace('.', ',')} palavras por segundo)` : 'tempo não estimado: há linha sem fala e sem duração'}
+                  {!written.some((l) => l.o_que_aparece) && ' · sem a descrição do que aparece, os critérios da imagem ficam sem nota'}
+                </p>
+              )}
+            </>
+          )}
+        </div>
+      )}
       {long && (
         <p className="st-bad" data-testid="filter-long">
           O filtro avalia vídeos de até {FILTER_MAX_SECONDS / 60} minutos, e este tem {secText(seconds)}.
@@ -238,7 +278,7 @@ function NewOne() {
       <input className="input sf-wide" value={s.form.publico} maxLength={300} placeholder={s.spec.entrada.publico || 'Em uma frase'} aria-label="Para quem é o vídeo" onChange={(e) => shortFilter.setForm({ publico: e.target.value })} data-testid="filter-public" />
       <div className="sf-two">
         <div>
-          <label className="st-label">Objetivo (opcional)</label>
+          <label className="st-label">{isScript ? 'Objetivo' : 'Objetivo (opcional)'}</label>
           <select className="input sf-wide" value={s.form.objetivo} aria-label="Objetivo" onChange={(e) => shortFilter.setForm({ objetivo: e.target.value })} data-testid="filter-goal">
             <option value="">Não informar</option>
             {s.spec.entrada.objetivos.map((o) => (
@@ -260,9 +300,14 @@ function NewOne() {
           </select>
         </div>
       </div>
-      {s.spec.entrada.sem_publico_e_objetivo && !s.form.publico.trim() && !s.form.objetivo && <p className="hint sf-small">{s.spec.entrada.sem_publico_e_objetivo}</p>}
+      {!isScript && s.spec.entrada.sem_publico_e_objetivo && !s.form.publico.trim() && !s.form.objetivo && <p className="hint sf-small">{s.spec.entrada.sem_publico_e_objetivo}</p>}
+      {missing && (
+        <p className="st-bad" data-testid="filter-script-missing">
+          Para avaliar um roteiro, diga para quem é o vídeo e escolha o objetivo.
+        </p>
+      )}
 
-      {noVoice && blind.length > 0 && (
+      {!isScript && noVoice && blind.length > 0 && (
         <div className="st-note warn" data-testid="filter-no-voice">
           <p>
             A voz do Diretor não está baixada. Sem ela a fala não é ouvida: {blind.length === 1 ? 'o critério' : 'os critérios'} {blind.length > 1 ? `${blind.slice(0, -1).join(', ')} e ${blind.at(-1)}` : blind.join('')} {blind.length === 1 ? 'fica' : 'ficam'} sem nota e a avaliação sai parcial.
@@ -309,7 +354,7 @@ function NewOne() {
           </div>
         </div>
       ) : (
-        <button className="btn primary lg st-go" disabled={!ready || long} onClick={go} data-testid="filter-go">
+        <button className="btn primary lg st-go" disabled={!ready || long || missing} onClick={go} data-testid="filter-go">
           {Icon.spark} {noVoice && blind.length ? 'Avaliar sem a fala' : 'Avaliar'}
         </button>
       )}
@@ -467,7 +512,8 @@ function Detail({ e, onDelete }: { e: Evaluation; onDelete: (x: EvaluationEntry)
       </div>
       <p className="hint st-from">
         <span className="st-cut">
-          {SOURCE_WORDS[e.origem.tipo]} · {secText(e.video.duracao_s)} · {dateText(e.em)} · filtro versão {e.versao_filtro}
+          {SOURCE_WORDS[e.origem.tipo]} · {e.origem.tipo === 'roteiro' ? 'cerca de ' : ''}
+          {secText(e.video.duracao_s)} · {dateText(e.em)} · filtro versão {e.versao_filtro}
         </span>
         {e.origem.url && (
           <button className="st-linkbtn" onClick={() => void window.diretor?.openUrl(e.origem.url!)}>
@@ -508,6 +554,28 @@ function Detail({ e, onDelete }: { e: Evaluation; onDelete: (x: EvaluationEntry)
         )}
         {e.resumo && <p>{e.resumo}</p>}
       </div>
+
+      {e.origem.tipo === 'roteiro' && (
+        <details className="sf-script-lines" data-testid="filter-script-lines">
+          <summary>{SCRIPT_NOTICE} Ver o roteiro com o tempo estimado de cada linha.</summary>
+          <ol>
+            {(e.fatos.medidos.roteiro ?? []).map((l, i) => (
+              <li key={i}>
+                <span className="sf-when">
+                  {secText(l.de_s)} a {secText(l.ate_s)}
+                </span>{' '}
+                {l.fala || '(sem fala)'}
+                {(l.o_que_aparece || l.texto_na_tela) && (
+                  <span className="sf-muted">
+                    {l.o_que_aparece ? ` · aparece: ${l.o_que_aparece}` : ''}
+                    {l.texto_na_tela ? ` · texto: ${l.texto_na_tela}` : ''}
+                  </span>
+                )}
+              </li>
+            ))}
+          </ol>
+        </details>
+      )}
 
       {e.perguntas?.map((q) => {
         const other = spec.versao !== e.versao_filtro;
