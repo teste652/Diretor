@@ -16509,6 +16509,9 @@ await app.close();
     medidos.cortes.some((c) => Math.abs(c.s - 4) < 0.15) && medidos.cortes.length <= 2 && medidos.mudancas[0].s < 1.2 && medidos.mudancas.length >= 2 && medidos.mudancas.length <= 6 && medidos.mudancas.every((c) => c.quadros) && medidos.mudancas.some((c) => c.tipo === 'corte') && pedido1.images >= 3 && pedido1.images <= 8 && doProjeto.quadros.length >= 4 && sobras().length === 0,
     JSON.stringify({ cortes: medidos.cortes, mudancas: medidos.mudancas, imagens: pedido1.images, sobras: sobras() }),
   );
+  // A definição de cada nota, que o arquivo de critérios traz, tem de chegar à IA junto das regras (e não só ficar guardada).
+  const regras1 = pedido1.args.join('\n');
+  check('Filtro: a definição das notas do arquivo de critérios vai para a IA, junto das regras', /NOTAS \(nota: quando usar\)\n- sem_base \(Sem base\): Os fatos existem, mas não bastam para julgar\./.test(regras1) && /REGRAS DE JULGAMENTO/.test(regras1), JSON.stringify({ tamanho: regras1.length, tem: /NOTAS \(nota/.test(regras1) }));
   const linhas = await pageF.locator('[data-testid=filter-notes] tbody tr').evaluateAll((l) => l.map((r) => [r.dataset.code, r.dataset.note]));
   check('Filtro: as notas que pesam vêm primeiro, e as de critério inicial saem marcadas', linhas[0][0] === 'G1' && linhas[0][1] === 'fraco' && linhas.length === 28 && /critério inicial/.test(await pageF.locator('[data-testid=filter-notes] tr[data-code=G1]').textContent()), JSON.stringify(linhas.slice(0, 3)));
   await pageF.keyboard.press('Escape');
