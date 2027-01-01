@@ -18092,6 +18092,93 @@ await app.close();
   const parado = await estado();
   check('celular: Parar no computador encerra o pedido e nada muda no projeto', parou && parado.titulos.length === 0 && parado.etiquetas === 0, JSON.stringify({ parou, parado }));
 
+  // A capa: o instante em que o vídeo está, em alta qualidade, e as sugestões da IA. Nada disso mexe no projeto.
+  const pego = (testid) =>
+    cel.getByTestId(testid).evaluate(async (a) => {
+      const r = await fetch(a.href);
+      return { nome: decodeURIComponent(/filename\*=UTF-8''([^;]+)/.exec(r.headers.get('content-disposition') ?? '')?.[1] ?? ''), tipo: r.headers.get('content-type'), bytes: [...new Uint8Array(await r.arrayBuffer())] };
+    });
+  await cel.getByTestId('phone-more').click();
+  await cel.getByTestId('phone-video').waitFor();
+  await cel.evaluate(() => void (document.querySelector('video').currentTime = 1));
+  await cel.waitForFunction(() => Math.abs(document.querySelector('video').currentTime - 1) < 0.05);
+  await cel.getByTestId('phone-cover').click();
+  const mesmoPonto = await cel.getByTestId('phone-cover-here').filter({ hasText: '0:01' }).waitFor({ timeout: 10_000 }).then(() => true, () => false);
+  await cel.getByTestId('phone-cover-here').click();
+  await cel.getByTestId('phone-cover-big').waitFor({ timeout: 60_000 });
+  const capaCel = await pego('phone-cover-get');
+  const arquivoCapa = join(out, 'celular-capa.jpg');
+  writeFileSync(arquivoCapa, Buffer.from(capaCel.bytes));
+  const ladoCapa = await cel.getByTestId('phone-cover-big').evaluate(async (i) => (await i.decode(), [i.naturalWidth, i.naturalHeight]));
+  await cel.screenshot({ path: join(out, 'celular-8-capa.png') });
+  await cel.getByRole('button', { name: 'Fechar' }).click();
+  check('celular: a capa sai do instante escolhido, em 1080×1920, pronta para baixar', mesmoPonto && ladoCapa.join() === '1080,1920' && capaCel.nome === 'Primeiro - capa 0.01.jpg' && capaCel.tipo === 'image/jpeg', JSON.stringify({ mesmoPonto, ladoCapa, nome: capaCel.nome, tipo: capaCel.tipo, bytes: capaCel.bytes.length }));
+  await cel.getByTestId('phone-cover-ideas').click();
+  await cel.getByTestId('phone-cover-wish').fill('com a frase bem grande');
+  await cel.getByTestId('phone-cover-ask').click();
+  await cel.getByTestId('phone-cover-work').waitFor();
+  await cel.getByTestId('phone-cover-work').waitFor({ state: 'detached', timeout: 60_000 });
+  const quantas = await cel.getByTestId('phone-cover-tile').count();
+  const pediuIa = readFileSync(iaCel, 'utf8').trim().split('\n').map((l) => JSON.parse(l)).filter((l) => l.capa).pop();
+  await cel.waitForFunction(() => [...document.querySelectorAll('[data-testid=phone-cover-tile] img')].every((i) => i.complete && i.naturalWidth));
+  await cel.getByTestId('phone-cover-tile').last().scrollIntoViewIfNeeded();
+  await cel.screenshot({ path: join(out, 'celular-9-sugestoes.png') });
+  const comCapa = await estado();
+  check('celular: a IA sugere capas com o que a pessoa pediu, sem mexer no projeto', quantas >= 3 && /com a frase bem grande/.test(pediuIa?.text ?? '') && pediuIa.images === 1 && comCapa.nome === 'Primeiro' && comCapa.titulos.length === 0 && !comCapa.suja, JSON.stringify({ quantas, pedido: !!pediuIa, comCapa }));
+
+  // O vídeo em alta qualidade, gerado quando a pessoa pede.
+  await cel.getByRole('button', { name: 'Voltar' }).click();
+  await cel.getByTestId('phone-final').click();
+  await cel.getByTestId('phone-final-get').waitFor({ timeout: 90_000 });
+  const alta = await pego('phone-final-get');
+  const arquivoAlta = join(out, 'celular-alta.mp4');
+  writeFileSync(arquivoAlta, Buffer.from(alta.bytes));
+  const ficha = spawnSync(FFMPEG, ['-hide_banner', '-i', arquivoAlta], { encoding: 'utf8' }).stderr;
+  await cel.screenshot({ path: join(out, 'celular-10-baixar.png') });
+  check('celular: o vídeo em alta qualidade sai do projeto e baixa com o nome dele', alta.nome === 'Primeiro.mp4' && /Video: h264.* 1080x1920/.test(ficha) && /Audio: aac/.test(ficha) && /Duration: 00:00:03/.test(ficha), JSON.stringify({ nome: alta.nome, bytes: alta.bytes.length, ficha: /Video: .*/.exec(ficha)?.[0] }));
+
+  // Por áudio: as marcações vão para o Claude de fora, que edita sem ninguém aceitar e manda o vídeo novo para o celular.
+  const marcarSo = async (at) => {
+    await cel.evaluate((t) => void (document.querySelector('video').currentTime = t), at);
+    await cel.waitForFunction((t) => Math.abs(document.querySelector('video').currentTime - t) < 0.05, at);
+    await cel.getByTestId('phone-mark').click();
+    await cel.getByTestId('phone-mark-only').click();
+  };
+  await marcarSo(1);
+  await marcar(2, 'aqui também');
+  await cel.screenshot({ path: join(out, 'celular-11-audio.png') });
+  await cel.getByTestId('phone-talk').click();
+  await cel.getByTestId('phone-talked').waitFor({ timeout: 15_000 });
+  await cel.screenshot({ path: join(out, 'celular-12-mandado.png') });
+  await pc.evaluate(async () => {
+    window.__diretor.autonomy.idleMs = 300;
+    await window.__diretor.showProjects();
+  });
+  await pc.waitForFunction(() => window.__diretor.phoneStudio.get().info.talks.length, null, { timeout: 15_000 });
+  const clienteC = new Client({ name: 'teste-celular', version: '1.0.0' });
+  await clienteC.connect(new StdioClientTransport({ command: claudeEntry.command, args: claudeEntry.args, env: { ...process.env, ...claudeEntry.env, DIRETOR_BRIDGE_FILE: envC.DIRETOR_BRIDGE_FILE } }));
+  const pedir = async (name, args = {}) => JSON.parse((await clienteC.callTool({ name, arguments: args })).content[0].text);
+  const aviso = await pedir('editor_status');
+  const lidas = await pedir('get_phone_marks');
+  const abriu = await pedir('open_project', { name: lidas.projects?.[0]?.name ?? '' });
+  const ctxC = await pedir('get_context');
+  const propC = await pedir('propose_edit', { requestId: 'celular-audio', baseRevision: ctxC.revision, title: 'Título', summary: '', steps: [{ label: 'Título', ops: [{ op: 'addClip', clip: { kind: 'title', id: 'falado', text: 'FALADO', start: 1, duration: 1 } }] }] });
+  const mandou = await pedir('send_to_phone', { note: 'Marcação 1: pus o título FALADO.' });
+  const recado = await cel.getByTestId('phone-result').filter({ hasText: 'pus o título FALADO' }).waitFor({ timeout: 90_000 }).then(() => true, () => false);
+  await cel.screenshot({ path: join(out, 'celular-13-claude.png') });
+  const falado = await estado();
+  const guardadas = await pc.evaluate((id) => window.diretor.phoneVersion(id, 1).then((v) => v.clips.filter((c) => c.kind === 'title').length), await pc.evaluate(() => window.__diretor.projects.get().items.find((i) => i.name === 'Primeiro').id));
+  await cel.getByTestId('phone-more').click();
+  await cel.getByTestId('phone-video').waitFor();
+  const sobrou = await cel.getByTestId('phone-mark-row').count();
+  const vazio = await pedir('get_phone_marks');
+  await clienteC.close();
+  check(
+    'celular: o Claude de fora lê as marcações, edita sem ninguém aceitar e manda o vídeo novo para o celular',
+    /Primeiro/.test(aviso.phoneMarks ?? '') && JSON.stringify(lidas.projects?.[0]?.marks) === JSON.stringify([{ n: 1, time: 1, clock: '0:01' }, { n: 2, time: 2, clock: '0:02', text: 'aqui também' }]) && abriu.state === 'opened' && mandou.state === 'queued' && recado && JSON.stringify(falado.titulos) === '[["FALADO",1]]' && !falado.suja && guardadas === 0 && sobrou === 0 && vazio.projects.length === 0,
+    JSON.stringify({ aviso: aviso.phoneMarks, lidas, abriu: abriu.state, prop: propC.status ?? propC, mandou, recado, falado, guardadas, sobrou }),
+  );
+
   // Desligar: a nuvem fica vazia, e o celular não entra mais.
   await pc.evaluate(() => window.__diretor.showProjects());
   await pc.getByTestId('phone-open').click();

@@ -462,6 +462,12 @@ const api = {
   /** Onde exportar o vídeo leve; `phoneSend` manda esse arquivo para a caixa. */
   phoneTemp: (): Promise<string> => ipcRenderer.invoke('phone:temp'),
   phoneSend: (project: string, n: number): Promise<{ ok: true } | { error: string }> => ipcRenderer.invoke('phone:send', project, n),
+  /** Manda capas prontas (o JPG e a miniatura) para o celular. */
+  phoneCovers: (project: string, made: { cover: import('../shared/phone').PhoneCover; big: Uint8Array; small: Uint8Array }[]): Promise<{ ok: true } | { error: string }> => ipcRenderer.invoke('phone:covers', project, made),
+  /** Manda o vídeo em alta qualidade (exportado em phoneTemp) do pedido `id`, da versão `n`. */
+  phoneFinal: (id: string, n: number): Promise<{ ok: true } | { error: string }> => ipcRenderer.invoke('phone:final', id, n),
+  /** Põe na fila o vídeo leve do projeto, com um recado, e dá as marcações dele por atendidas. */
+  phoneShow: (project: string, note: string): Promise<{ ok: true } | { error: string }> => ipcRenderer.invoke('phone:show', project, note),
   onPhone: (fn: (i: PhoneInfo) => void) => {
     const h = (_e: unknown, i: PhoneInfo) => fn(i);
     ipcRenderer.on('phone:changed', h);

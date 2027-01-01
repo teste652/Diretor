@@ -61,6 +61,8 @@ import { eventsForAi, OUTSIDE_NEXT, type OutsideEvent } from '../core/outsideInb
 import { DIRETOR_TALK_NEXT, diretorTalkSince, historyForAi } from '../core/chatShare';
 import { fmtClock, momentTime } from '../core/storyboard';
 import { MAX_WAIT_SECONDS } from '../shared/bridgeTimeouts';
+import { autonomy } from './autonomy';
+import { coverToPhone, keepBefore, marksForAi, marksHint, sendToPhone } from './phoneOutside';
 import { outside } from './outside';
 import { storyboards } from './storyboards';
 import { sameMediaPath } from '../shared/mediaFiles';
@@ -115,6 +117,8 @@ const LABEL: Record<string, string> = {
   get_short_checks: 'leu as avaliações do filtro de vídeos curtos',
   suggest_covers: 'procurou os melhores quadros para a capa',
   create_cover: 'fez uma capa para o vídeo',
+  get_phone_marks: 'leu as marcações do celular',
+  send_to_phone: 'mandou o vídeo para o celular',
   propose_storyboard: 'mostrou o roteiro em quadros',
   get_user_messages: 'leu as suas mensagens do Diretor',
   get_chat_history: 'leu a conversa do chat',
@@ -855,7 +859,7 @@ async function suggestCoversForChat(signal: AbortSignal): Promise<unknown> {
 }
 
 /** create_cover: a capa pronta num arquivo, ao lado dos vídeos exportados, e na tela Título e thumb se ela estiver livre. */
-async function createCoverForChat(params: Record<string, unknown>): Promise<unknown> {
+async function createCoverForChat(params: Record<string, unknown>, fromOutside: boolean): Promise<unknown> {
   const no = noCover();
   if (no) return no;
   const p = session.project;
@@ -879,11 +883,13 @@ async function createCoverForChat(params: Record<string, unknown>): Promise<unkn
   const taken = !!session.project.cover?.layers?.length && params.replace !== true;
   const onScreen = current && !draft && !taken && (await studio.useTile(tile));
   const left = titlesAt(without(p, tile.hide), t);
+  const onPhone = fromOutside && current && !draft && (await coverToPhone(tile).catch(() => false));
   return {
     state: 'ready',
     file: made.path,
     size: '1080x1920',
     onScreen,
+    ...(onPhone ? { onPhone: 'Também foi para o celular: no projeto, em Capa, ele baixa em alta qualidade.' } : {}),
     ...(onScreen ? {} : { note: !current ? 'Outro projeto foi aberto no meio: a capa só ficou no arquivo.' : draft ? 'Há um rascunho esperando o usuário: a capa só ficou no arquivo.' : taken ? 'O usuário já tem uma capa na tela Título e thumb: ela não foi trocada (replace: true troca, se ele pedir).' : 'A capa só ficou no arquivo.' }),
     ...(left.length ? { titlesInFrame: left } : {}),
     next: 'Olhe a imagem: a frase se lê pequena, não cobre o assunto e não briga com outro texto? Se não, faça outra com outro place, hide ou time. Diga ao usuário onde o arquivo está e que ele ajusta a capa na tela Título e thumb.',
@@ -1462,6 +1468,7 @@ export function connectBridge(): () => void {
       // A caixa do Claude de fora e a conversa do chat não dependem do projeto aberto.
       if (method === 'get_user_messages') result = client ? { error: 'not_available', message: 'Só para o Claude de fora do Diretor.' } : await userMessagesForChat(p, ctrl.signal, read, after);
       else if (method === 'get_chat_history') result = chatHistoryForAi(p, client);
+      else if (method === 'get_phone_marks') result = marksForAi();
       // Os Melhores momentos são do Diretor, não do projeto; só trazer um trecho precisa de um aberto.
       else if (method === 'find_moments') result = await findMomentsForChat(p, ctrl.signal);
       else if (method === 'get_moments') result = await getMomentsForChat(p);
@@ -1491,8 +1498,9 @@ export function connectBridge(): () => void {
       else if (method === 'add_style') result = await addStyleForChat(p, ctrl.signal);
       else if (method === 'check_short_video') result = await checkShortForChat(p, ctrl.signal);
       else if (method === 'get_short_checks') result = await getShortChecksForChat(p);
+      else if (method === 'send_to_phone') result = await sendToPhone(p);
       else if (method === 'suggest_covers') result = await suggestCoversForChat(ctrl.signal);
-      else if (method === 'create_cover') result = await createCoverForChat(p);
+      else if (method === 'create_cover') result = await createCoverForChat(p, !client);
       else if (method === 'bring_moment') result = await bringMomentForChat(p, ctrl.signal);
       else if (method === 'import_media') result = await importMediaForChat((params ?? {}) as Record<string, unknown>, client);
       else if (method === 'propose_storyboard') result = await proposeStoryboardForChat((params ?? {}) as Record<string, unknown>, client === 'claude' || client === 'codex' ? client : null, ctrl.signal);
@@ -1512,7 +1520,16 @@ export function connectBridge(): () => void {
       }
       else if (method === 'create_visual_reference' || method === 'preview_visual_edit' || method === 'inspect_reference_video')
         result = await visualTurn(ctrl.signal, () => renderVisualForChat(method, params, ctrl.signal));
-      else result = await handleBridge(session, method, params, ctrl.signal);
+      else if (method === 'propose_edit' && !client && autonomy.free()) {
+        // Ninguém no notebook e o "Editar sozinho" ligado: a edição entra direto, com a versão de antes guardada.
+        await keepBefore();
+        session.applyDirect = true;
+        try {
+          result = await handleBridge(session, method, params, ctrl.signal);
+        } finally {
+          session.applyDirect = false;
+        }
+      } else result = await handleBridge(session, method, params, ctrl.signal);
     } catch (e) {
       result = { error: 'internal', message: e instanceof Error ? e.message : String(e) };
     } finally {
@@ -1534,6 +1551,7 @@ export function connectBridge(): () => void {
         read.push(...got);
       }
     }
+    if (!client && CARRIES_MESSAGES.has(method) && result && typeof result === 'object' && !Array.isArray(result) && !('error' in result)) result = { ...result, ...marksHint() };
     outside.inbox.markRead(read);
     for (const fn of after) fn();
     bridgeStats.lastCallAt = Date.now();

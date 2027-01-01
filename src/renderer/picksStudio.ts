@@ -2,7 +2,7 @@
 // melhores. Roda sozinho quando a tela pede, sem IA. Fica fora da tela para não refazer a conta ao trocar de aba.
 import { sizeOf } from '../core/cover';
 import { AI_FRAMES, choosePicks, coverTimes, type FrameLook, lookAt, momentBonus, PICKS, spokenIds, titlesAt, without } from '../core/coverPicks';
-import { projectDuration } from '../core/model';
+import { type Project, projectDuration } from '../core/model';
 import { type CoverTile, phrase, studio } from './coverStudio';
 import { drawCover } from './coverDraw';
 import { print } from './draftRender';
@@ -87,8 +87,8 @@ function stripOf(seen: readonly PickFrame[], duration: number): string[] {
   });
 }
 
-async function look(mine: string, signal: AbortSignal): Promise<void> {
-  const project = session.project;
+/** Olha o vídeo em vários instantes, sem a legenda, e dá nota a cada quadro. */
+export async function lookAround(project: Project, signal: AbortSignal, onPart: (part: number) => void): Promise<{ seen: PickFrame[]; spoken: string[]; failed: string }> {
   const spoken = spokenIds(project);
   const clean = without(project, spoken);
   const times = coverTimes(project);
@@ -111,11 +111,17 @@ async function look(mine: string, signal: AbortSignal): Promise<void> {
         g.drawImage(canvas, 0, 0, small.width, small.height);
         seen.push({ t: part[k], canvas, look: lookAt(g.getImageData(0, 0, small.width, small.height).data, small.width, small.height), bonus: momentBonus(project, part[k]), titles: titlesAt(clean, part[k]) });
       }
-    set({ part: Math.min(1, (i + BATCH) / times.length) });
+    onPart(Math.min(1, (i + BATCH) / times.length));
     // A tela respira entre um grupo e outro.
     await new Promise((ok) => setTimeout(ok, 30));
   }
   signal.throwIfAborted();
+  return { seen, spoken, failed };
+}
+
+async function look(mine: string, signal: AbortSignal): Promise<void> {
+  const project = session.project;
+  const { seen, spoken, failed } = await lookAround(project, signal, (part) => set({ part }));
   const frames = choosePicks(seen, AI_FRAMES);
   const strip = stripOf(seen, projectDuration(project));
   key = mine;

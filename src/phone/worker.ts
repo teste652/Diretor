@@ -11,6 +11,13 @@ export interface Bucket {
   get(key: string, o?: { range?: { offset: number; length: number } }): Promise<{ size: number; body: ReadableStream | null; text(): Promise<string> } | null>;
   put(key: string, value: ReadableStream | ArrayBuffer | string | null): Promise<unknown>;
   delete(key: string | string[]): Promise<void>;
+  /** Um arquivo grande vai em partes: um envio só, no plano grátis da Cloudflare, vai até 100 MB. */
+  createMultipartUpload(key: string): Promise<{ uploadId: string }>;
+  resumeMultipartUpload(key: string, uploadId: string): {
+    uploadPart(n: number, value: ReadableStream | ArrayBuffer): Promise<{ partNumber: number; etag: string }>;
+    complete(parts: { partNumber: number; etag: string }[]): Promise<unknown>;
+    abort(): Promise<void>;
+  };
   list(o: { prefix?: string; cursor?: string; limit?: number }): Promise<{ objects: { key: string; size: number }[]; truncated: boolean; cursor?: string }>;
 }
 
@@ -88,9 +95,15 @@ async function everything(b: Bucket, prefix: string): Promise<{ key: string; siz
   return out;
 }
 
-/** Um arquivo, inteiro ou só o pedaço pedido (o celular toca o vídeo por pedaços). */
+/** Um arquivo, inteiro ou só o pedaço pedido (o celular toca o vídeo por pedaços). `?baixar=<nome>`: vai para os downloads do celular. */
 async function sendFile(req: Request, b: Bucket, key: string, type: string): Promise<Response> {
   const headers: Record<string, string> = { ...SAFE, 'content-type': type, 'accept-ranges': 'bytes', 'cache-control': 'private, max-age=31536000, immutable' };
+  const name = new URL(req.url).searchParams.get('baixar');
+  if (name) {
+    headers['content-disposition'] = `attachment; filename="${key.split('/').pop()}"; filename*=UTF-8''${encodeURIComponent(name.slice(0, 150)).replace(/['()*]/g, (c) => `%${c.charCodeAt(0).toString(16)}`)}`;
+    // O arquivo de um endereço nunca muda: com esta marca, um download que caiu continua de onde parou.
+    headers.etag = `"${key.replace(/[^\w-]/g, '-')}"`;
+  }
   const range = /^bytes=(\d*)-(\d*)$/.exec(req.headers.get('range') ?? '');
   if (range && (range[1] || range[2])) {
     const h = await b.head(key);
@@ -155,6 +168,10 @@ async function phoneApi(req: Request, env: Env, path: string, now: number): Prom
   }
   const video = /^\/api\/video\/([\w-]+)\/(\d+)\.mp4$/.exec(path);
   if (video && PHONE_ID.test(video[1]) && req.method === 'GET') return sendFile(req, b, `video/${video[1]}/${video[2]}.mp4`, 'video/mp4');
+  const cover = /^\/api\/cover\/([\w-]+)\/([\w-]+)\.jpg$/.exec(path);
+  if (cover && PHONE_ID.test(cover[1]) && req.method === 'GET') return sendFile(req, b, `cover/${cover[1]}/${cover[2]}.jpg`, 'image/jpeg');
+  const final = /^\/api\/final\/([\w-]+)\/([\w-]+)\.mp4$/.exec(path);
+  if (final && PHONE_ID.test(final[1]) && req.method === 'GET') return sendFile(req, b, `final/${final[1]}/${final[2]}.mp4`, 'video/mp4');
   const thumb = /^\/api\/thumb\/([\w-]+)\.jpg$/.exec(path);
   if (thumb && PHONE_ID.test(thumb[1]) && req.method === 'GET') return sendFile(req, b, `thumb/${thumb[1]}.jpg`, 'image/jpeg');
   return fail(404, 'not_found');
@@ -184,7 +201,26 @@ async function pcApi(req: Request, env: Env, path: string, now: number): Promise
     await b.delete(k);
     return json({ ok: true });
   }
-  const file = /^\/pc\/(video\/[\w-]+\/\d+\.mp4|thumb\/[\w-]+\.jpg)$/.exec(path);
+  const file = /^\/pc\/(video\/[\w-]+\/\d+\.mp4|thumb\/[\w-]+\.jpg|cover\/[\w-]+\/[\w-]+\.jpg|final\/[\w-]+\/[\w-]+\.mp4)$/.exec(path);
+  // O vídeo final, em partes: POST abre, PUT manda cada uma, POST com a lista junta tudo, DELETE desiste.
+  const q = new URL(req.url).searchParams;
+  const upload = q.get('envio');
+  if (file && m === 'POST' && !upload) return json({ id: (await b.createMultipartUpload(file[1])).uploadId });
+  if (file && upload) {
+    const up = b.resumeMultipartUpload(file[1], upload);
+    if (m === 'PUT' && req.body) return json(await up.uploadPart(Number(q.get('parte')), req.body));
+    if (m === 'POST') {
+      const parts = ((await bodyOf(req, 200_000)) as { parts?: { partNumber: number; etag: string }[] } | undefined)?.parts;
+      if (!Array.isArray(parts)) return fail(400, 'invalid');
+      await up.complete(parts);
+      return json({ ok: true });
+    }
+    if (m === 'DELETE') {
+      await up.abort();
+      return json({ ok: true });
+    }
+    return fail(400, 'invalid');
+  }
   if (file && m === 'PUT') {
     if (!req.body) return fail(400, 'invalid');
     await b.put(file[1], req.body);
@@ -197,7 +233,8 @@ async function pcApi(req: Request, env: Env, path: string, now: number): Promise
   // O projeto foi excluído no computador: o que era dele sai daqui também.
   const project = /^\/pc\/project\/([\w-]+)$/.exec(path);
   if (project && m === 'DELETE') {
-    const keys = [...(await everything(b, `video/${project[1]}/`)).map((o) => o.key), `thumb/${project[1]}.jpg`];
+    const keys = [`thumb/${project[1]}.jpg`];
+    for (const kind of ['video', 'cover', 'final']) keys.push(...(await everything(b, `${kind}/${project[1]}/`)).map((o) => o.key));
     for (let i = 0; i < keys.length; i += 1000) await b.delete(keys.slice(i, i + 1000));
     return json({ ok: true });
   }

@@ -11,8 +11,14 @@ export interface PhoneMark {
   text: string;
 }
 
-/** edit: editar; video: gerar o vídeo leve de como o projeto está; restore: voltar para uma versão guardada. */
-export type PhoneRequestKind = 'edit' | 'video' | 'restore';
+/**
+ * edit: editar; video: gerar o vídeo leve de como o projeto está; restore: voltar para uma versão guardada;
+ * cover: a capa de um instante; covers: as capas que a IA sugere; final: o vídeo em alta qualidade, para baixar;
+ * talk: as marcações que o Claude de fora lê (a pessoa explica por áudio, no chat dele).
+ */
+export type PhoneRequestKind = 'edit' | 'video' | 'restore' | 'cover' | 'covers' | 'final' | 'talk';
+/** Os que não mexem no projeto: andam mesmo com o "Editar sozinho" desligado, e o celular continua marcando. */
+export const PHONE_SIDE: readonly PhoneRequestKind[] = ['cover', 'covers', 'final'];
 
 export interface PhoneRequest {
   id: string;
@@ -20,11 +26,15 @@ export interface PhoneRequest {
   at: number;
   project: string;
   kind: PhoneRequestKind;
-  /** edit: a versão que a pessoa estava vendo; restore: para qual voltar. */
+  /** A versão que a pessoa estava vendo; restore: para qual voltar. */
   version?: number;
+  /** edit e talk. No talk, o texto pode vir vazio: a pessoa vai falar. */
   marks?: PhoneMark[];
-  /** Pedido para o vídeo todo. */
+  /** Pedido para o vídeo todo; covers: o que a pessoa quer na capa. */
   general?: string;
+  /** cover: o instante do vídeo, e se a legenda fica. */
+  time?: number;
+  captions?: boolean;
   /** Nome de um estilo guardado no Diretor. */
   style?: string;
 }
@@ -57,7 +67,7 @@ export interface PhoneJob {
   step: PhoneStep;
   /** Quantas marcações vieram. */
   marks: number;
-  /** 0 a 100, no vídeo leve. */
+  /** 0 a 100, no vídeo e na procura das capas. */
   percent?: number;
   answers?: PhoneAnswer[];
   /** O recado da IA, ou o que deu errado. */
@@ -76,6 +86,27 @@ export interface PhoneVersion {
   label: string;
   /** O vídeo leve desta versão está na caixa. */
   video?: boolean;
+}
+
+/** Uma capa pronta na caixa: /api/cover/<projeto>/<id>.jpg (e -p.jpg, a miniatura). */
+export interface PhoneCover {
+  id: string;
+  at: number;
+  /** O instante do vídeo. */
+  time: number;
+  width: number;
+  height: number;
+  /** A frase da capa, e por que a IA escolheu. */
+  text?: string;
+  why?: string;
+}
+
+/** O vídeo em alta qualidade na caixa: /api/final/<projeto>/<id>.mp4. */
+export interface PhoneFinal {
+  id: string;
+  version: number;
+  at: number;
+  bytes: number;
 }
 
 export interface PhoneProject {
@@ -98,6 +129,15 @@ export interface PhoneProject {
   job?: PhoneJob;
   /** O último que terminou. */
   last?: PhoneJob;
+  /** Tem legenda (a capa sai sem ela, e a pessoa pode pôr de volta). */
+  captions?: boolean;
+  covers?: PhoneCover[];
+  final?: PhoneFinal;
+  /** Capas e vídeo final na fila ou sendo feitos, e o último deles que não deu certo (ou veio com um recado). */
+  side?: PhoneJob[];
+  sideLast?: PhoneJob;
+  /** As marcações que o Claude de fora ainda não atendeu. */
+  talk?: { id: string; marks: number };
 }
 
 export interface PhoneState {
@@ -141,18 +181,31 @@ export function cleanPhoneRequest(raw: unknown, at: number): PhoneRequest | null
   const v = version(r.version);
   if (r.kind === 'video') return { ...base, kind: 'video' };
   if (r.kind === 'restore') return v ? { ...base, kind: 'restore', version: v } : null;
-  if (r.kind !== 'edit') return null;
+  if (r.kind === 'cover') {
+    const s = Number(r.time);
+    return Number.isFinite(s) && s >= 0 && s < 86_400 ? { ...base, kind: 'cover', time: Math.round(s * 1000) / 1000, ...(v ? { version: v } : {}), ...(r.captions === true ? { captions: true } : {}) } : null;
+  }
+  if (r.kind === 'covers') {
+    const wish = text(r.general, PHONE_MAX_TEXT);
+    return { ...base, kind: 'covers', ...(v ? { version: v } : {}), ...(wish ? { general: wish } : {}) };
+  }
+  if (r.kind === 'final') return { ...base, kind: 'final', ...(v ? { version: v } : {}) };
+  const talk = r.kind === 'talk';
+  if (r.kind !== 'edit' && !talk) return null;
   const marks: PhoneMark[] = [];
   for (const m of Array.isArray(r.marks) ? r.marks.slice(0, PHONE_MAX_MARKS) : []) {
     const t = text((m as PhoneMark | null)?.text, PHONE_MAX_TEXT);
     const s = Number((m as PhoneMark | null)?.at);
-    if (t && Number.isFinite(s) && s >= 0 && s < 86_400) marks.push({ n: marks.length + 1, at: Math.round(s * 1000) / 1000, text: t });
+    if ((t || talk) && Number.isFinite(s) && s >= 0 && s < 86_400) marks.push({ n: marks.length + 1, at: Math.round(s * 1000) / 1000, text: t });
   }
   const general = text(r.general, PHONE_MAX_GENERAL);
   const style = text(r.style, 120);
   if (!marks.length && !general && !style) return null;
-  return { ...base, kind: 'edit', ...(v ? { version: v } : {}), ...(marks.length ? { marks } : {}), ...(general ? { general } : {}), ...(style ? { style } : {}) };
+  return { ...base, kind: talk ? 'talk' : 'edit', ...(v ? { version: v } : {}), ...(marks.length ? { marks } : {}), ...(general ? { general } : {}), ...(style ? { style } : {}) };
 }
+
+/** Em pé, no formato do Reels, TikTok e Shorts: a capa sai em 1080×1920 e a IA sabe sugerir. */
+export const phoneTall = (p: { width: number; height: number }): boolean => p.height / p.width >= 1.5;
 
 /** 0:04, 12:31. */
 export function phoneClock(seconds: number): string {

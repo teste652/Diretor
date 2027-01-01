@@ -46,6 +46,21 @@ header { display: flex; align-items: center; gap: 8px; height: 56px; padding: 0 
 .btn.pri { background: var(--accent); color: var(--ink); }
 .btn.small { flex: none; min-height: 42px; font-size: 14.5px; }
 .foot { display: flex; gap: 10px; }
+a.btn { color: inherit; text-decoration: none; }
+a.btn.pri { color: var(--ink); }
+.btn.ok { color: var(--ok); }
+.btn.wide { flex: 2; }
+.btn.step { flex: none; width: 56px; font-size: 26px; }
+.foot-row { display: flex; gap: 10px; }
+.picker { padding-bottom: 0; }
+.check { display: flex; align-items: center; gap: 12px; min-height: 44px; padding: 0 4px; }
+.check input { width: 22px; height: 22px; margin: 0; accent-color: var(--accent); }
+.working { margin: 0; padding: 4px; color: var(--accent); }
+.covers { display: grid; grid-template-columns: repeat(3, 1fr); gap: 8px; }
+.covers button { padding: 0; border: 0; border-radius: 10px; overflow: hidden; background: #000; }
+.covers img { display: block; width: 100%; height: 100%; object-fit: cover; }
+.big-cover { align-self: center; max-width: 100%; height: 62vh; height: 62svh; object-fit: contain; border-radius: 10px; background: #000; }
+.mark em { color: var(--muted); font-style: normal; }
 .below > .foot { position: sticky; bottom: 0; margin: 0 -12px -20px; padding: 10px 12px 14px; background: var(--bg); }
 .mark, .answer { display: flex; gap: 11px; align-items: flex-start; text-align: left; }
 .mark { width: 100%; padding: 8px 4px; border: 0; background: none; }

@@ -4,6 +4,13 @@ Este arquivo registra mudanças para quem usa o Diretor e para continuar o traba
 
 ## Ainda não publicado
 
+- **Capa e vídeo final no celular,** para postar dali mesmo:
+  - **Capa:** na página do projeto, arraste até a imagem de que gostou (**‹** e **›** andam um quadro) e toque em **Capa daqui**. Ou **Pedir sugestões à IA**, dizendo como quer, se quiser. O Diretor faz a capa no computador, do vídeo original (1080×1920 no vídeo em pé), e **Baixar capa** salva no celular. Sai sem a legenda; dá para deixar.
+  - **Baixar vídeo:** o computador exporta a versão que você está vendo em alta qualidade, e o botão mostra a porcentagem e depois o tamanho. Fica guardado um vídeo em alta por projeto.
+  - Funcionam mesmo com o **Editar sozinho** desligado, e não mexem no projeto. Os vídeos em alta também contam no teto de 8 GB.
+- **Explicar as marcações por áudio, no chat do Claude:** no celular, **Só marcar** põe o número sem escrever nada, e **Falar com o Claude** manda as marcações e copia um resumo para colar no chat.
+  - O Claude de fora lê os números e os segundos com `get_phone_marks`, edita e manda o vídeo novo para o celular com `send_to_phone`. A capa que ele faz também vai para lá.
+  - Com o **Editar sozinho** ligado e o Diretor parado há 2 minutos, as edições do Claude de fora entram sem esperar o Aceitar. A versão de antes fica guardada, e dá para voltar pelo celular.
 - **Escolher o momento da capa arrastando:** na parte **Capa** (tela Exportar e tela Título e thumb, em pé), uma tira mostra o vídeo inteiro. Arraste até a imagem de que você gostou, acerte com **‹** e **›** (um quadro por vez) e clique em **Baixar capa**: sai do vídeo original, em 1080×1920, sem precisar exportar o vídeo antes.
   - A capa escolhida aparece grande ao lado, e é ela que sai. A legenda fica de fora; o botão **Legenda** põe de volta.
 - **Diretor no celular** (tela Projetos › **Celular**): de qualquer lugar, veja os projetos, assista ao vídeo como está e marque o que mudar. A IA edita no computador e o vídeo novo volta para o celular. No celular é um site leve, sem nada para instalar e sem edição.
