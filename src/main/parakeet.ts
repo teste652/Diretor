@@ -9,6 +9,7 @@ import { type ChildProcess, spawn } from 'node:child_process';
 import { createReadStream, existsSync, mkdirSync, rmSync, writeFileSync } from 'node:fs';
 import { cpus } from 'node:os';
 import { join } from 'node:path';
+import { type SpeechPhrase, type SpeechWord, shortPhrases, timeWords } from '../core/speechTimes';
 
 /** Uma frase com os tempos (segundos desde o começo do áudio). */
 export interface SpeechSegment {
@@ -96,12 +97,9 @@ const PAUSE_S = 0.5;
  */
 const MAX_PHRASE_S = 10;
 
-/**
- * Peças → frases com tempo: uma palavra começa no "▁"; pontuação gruda na palavra de antes. A frase acaba
- * no ponto final, numa pausa de meio segundo ou aos 10 s (na palavra, nunca no meio dela).
- */
-export function phrasesFromTokens(tokens: SpeechToken[]): SpeechSegment[] {
-  const words: { start: number; end: number; text: string }[] = [];
+/** Peças → palavras com tempo: uma palavra começa no "▁"; pontuação gruda na palavra de antes. */
+export function wordsFromTokens(tokens: SpeechToken[]): SpeechWord[] {
+  const words: SpeechWord[] = [];
   for (const t of tokens) {
     const piece = t.text.replace(/▁/g, ' ');
     const isNew = t.wordStart || t.text.startsWith('▁') || !words.length;
@@ -113,14 +111,22 @@ export function phrasesFromTokens(tokens: SpeechToken[]): SpeechSegment[] {
       w.end = Math.max(w.end, t.t1);
     }
   }
+  return words;
+}
+
+/**
+ * Peças → frases com tempo (Legendar pela fala e o ditado). A frase acaba no ponto final, numa pausa de meio
+ * segundo ou aos 10 s (na palavra, nunca no meio dela).
+ */
+export function phrasesFromTokens(tokens: SpeechToken[]): SpeechSegment[] {
   const phrases: SpeechSegment[] = [];
-  let cur: typeof words = [];
+  let cur: SpeechWord[] = [];
   const flush = () => {
     const text = cur.map((w) => w.text).filter(Boolean).join(' ').trim();
     if (text) phrases.push({ start: cur[0].start, end: Math.max(cur.at(-1)!.end, cur[0].start + 0.1), text });
     cur = [];
   };
-  for (const w of words) {
+  for (const w of wordsFromTokens(tokens)) {
     const prev = cur.at(-1);
     if (prev && (w.start - prev.end >= PAUSE_S || w.end - cur[0].start > MAX_PHRASE_S)) flush();
     cur.push(w);
@@ -243,5 +249,17 @@ export class ParakeetEngine {
     if (phrases.length) return phrases;
     const text = textOfOutput(stdout);
     return text ? [{ start: 0, end: null, text }] : [];
+  }
+
+  /**
+   * Trechos curtos com o tempo de cada palavra, acertado pelo som (o filtro de vídeos curtos e a fala lida pela IA).
+   * Sem as peças na saída, o texto inteiro vira um trecho sem palavras.
+   */
+  async phrases(pcm: Float32Array): Promise<SpeechPhrase[]> {
+    const { stdout, stderr } = await this.run(pcm, true);
+    const phrases = shortPhrases(timeWords(wordsFromTokens(parseTokens(stderr)), pcm, SPEECH_RATE));
+    if (phrases.length) return phrases;
+    const text = textOfOutput(stdout);
+    return text ? [{ start: 0, end: null, text, words: [] }] : [];
   }
 }

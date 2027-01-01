@@ -20,6 +20,7 @@ import type { ProxyStatus } from '../main/proxies';
 import type { WaveStatus } from '../main/audioCache';
 import type { LoudnessMeasure, VolumeMode } from '../core/export';
 import type { ProjectCard } from '../core/projectList';
+import type { SpeechPhrase } from '../core/speechTimes';
 
 /** Como codificar (tela Exportar): tamanho, fps, taxas, Quick Sync e a medida do volume. */
 export interface EncodeRequest {
@@ -231,6 +232,7 @@ const api = {
   /** Áudio mono 16 kHz → frases com os tempos (Legendar pela fala). */
   voiceSegments: (pcm: Float32Array): Promise<{ ok: true; segments: { start: number | null; end: number | null; text: string }[] } | { ok: false; error: string }> =>
     ipcRenderer.invoke('voice:segments', pcm),
+  voicePhrases: (pcm: Float32Array): Promise<{ ok: true; phrases: SpeechPhrase[] } | { ok: false; error: string }> => ipcRenderer.invoke('voice:phrases', pcm),
   /** Legendar pela fala: `duration` s do som do arquivo a partir de `from`, em 16 kHz mono (com `speed`, esticado sem mudar o tom). */
   captionsAudio: (path: string, from: number, duration: number, speed?: number): Promise<{ ok: true; pcm: Float32Array } | { ok: false; error: string }> =>
     ipcRenderer.invoke('captions:audio', path, from, duration, speed),

@@ -621,6 +621,18 @@ export function createServer(call: typeof callEditor = callEditor): McpServer {
   );
 
   server.tool(
+    'get_speech',
+    'A fala de um vídeo com tempo, ouvida pela voz do próprio Diretor (no computador do usuário; nada sai dele). Sem media: a linha do tempo do projeto aberto, em segundos da linha do tempo. media: um vídeo ou áudio da Mídia, em segundos do arquivo. Devolve "frases" completas (até o ponto final), cada uma com os seus "trechos" curtos (vírgula, pausa de 0,25s ou teto de 4s). Use os trechos para dizer em que segundo cada coisa é falada. Para cortar ou mudar um pedaço de lugar, use só as divisas entre frases completas; corte no fim de um trecho que não fecha a frase é só proposta, com aviso ao usuário. O tempo de cada palavra é acertado pelo som: onde há pausa, o fim é onde o som acaba e o começo onde ele começa. "ouvir_corte": não há pausa entre as palavras ali; a divisa foi encostada no ponto mais baixo do som, mas avise o usuário de que esse corte precisa ser ouvido. palavras:true traz o tempo palavra por palavra (peça só do trecho que interessa, com de_s e ate_s). Até 10 minutos por chamada: vídeo mais longo, leia por partes. Leva cerca de um sexto da duração: com state "pending", chame de novo com os mesmos dados. A transcrição pode errar palavras e, quando há música, trazer a letra cantada.',
+    {
+      media: z.string().max(512).optional().describe('O nome ou o id de um vídeo ou áudio da Mídia. Sem isto: a linha do tempo do projeto aberto.'),
+      de_s: z.number().min(0).optional().describe('Começo do trecho a ouvir, em segundos (padrão: o começo).'),
+      ate_s: z.number().min(0).optional().describe('Fim do trecho a ouvir, em segundos (padrão: o fim).'),
+      palavras: z.boolean().optional().describe('true: cada trecho traz as palavras, [começo, fim, texto] e "colada" quando não há pausa entre ela e a seguinte.'),
+    },
+    async (args, extra) => text(await call('get_speech', args, extra.signal)),
+  );
+
+  server.tool(
     'get_short_checks',
     'As avaliações do Filtro de Vídeos Curtos já guardadas (Exportar › Avaliar antes de postar). Sem id: a lista (título, veredito, versão do filtro, data e se já tem os números reais do post). Com id (ou o título): a avaliação inteira, com as notas de cada critério, o segundo e o motivo, as correções, o que não deu para avaliar e os números do post anotados. Use quando o usuário falar de uma avaliação que já fez.',
     { id: z.string().min(1).max(120).optional().describe('O id ou o título da avaliação.') },

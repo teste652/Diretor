@@ -11857,6 +11857,48 @@ dropIfOk(pedacos, pedOk);
   check('Legendar pela fala é um passo só do desfazer', undone.length === 1 && undone[0] === 'cap_velha', JSON.stringify(undone));
   await ev(() => window.__diretor.session.redo());
 
+  // A fala com tempo para a IA (get_speech): o mesmo vídeo, da Mídia e da linha do tempo. A voz é a simulada (as
+  // palavras espalhadas em cada trecho com som); o tempo de cada trecho é acertado pelo som de verdade.
+  {
+    const ready = async (args) => {
+      let r = await tool('get_speech', args);
+      for (let i = 0; i < 12 && r.state === 'pending'; i++) r = await tool('get_speech', args);
+      return r;
+    };
+    const daMidia = await ready({ media: 'med_fala', palavras: true });
+    const trechos = (daMidia.frases ?? []).flatMap((f) => f.trechos);
+    const palavras = trechos.flatMap((t) => t.palavras ?? []);
+    const foraDoSom = trechos.filter((t) => !(t.de_s >= 0.4 && t.ate_s <= 3.15) && !(t.de_s >= 5.9 && t.ate_s <= 8.65));
+    check(
+      'get_speech ouve um vídeo da Mídia: frases e trechos curtos só onde há som, com o tempo de cada palavra e a regra de corte',
+      daMidia.state === 'ready' &&
+        daMidia.origem === 'midia' &&
+        // A voz simulada não tem ponto final: é uma frase só, que não se completa, em dois trechos (um por parte com som).
+        daMidia.frases.length === 1 &&
+        daMidia.frases[0].completa === false &&
+        trechos.length === 2 &&
+        foraDoSom.length === 0 &&
+        trechos.every((t) => t.ate_s - t.de_s <= 4.01 && t.fim === 'pausa') &&
+        palavras.length === 2 * vozSimulada.split(' ').length &&
+        palavras.every((w) => w[1] > w[0] && typeof w[2] === 'string') &&
+        // Entre os dois trechos há 3 s de silêncio: o corte ali não precisa ser ouvido. Dentro de cada um o som não para.
+        trechos[0].ouvir_corte === undefined &&
+        trechos[1].de_s - trechos[0].ate_s > 2.5 &&
+        palavras[0][3] === 'colada' &&
+        /frases completas/.test(daMidia.regras),
+      JSON.stringify(daMidia).slice(0, 900),
+    );
+    const daLinha = await ready({ de_s: 5, ate_s: 9 });
+    const naLinha = (daLinha.frases ?? []).flatMap((f) => f.trechos);
+    check(
+      'get_speech sem media ouve a linha do tempo, só no trecho pedido e sem as palavras',
+      daLinha.state === 'ready' && daLinha.origem === 'linha_do_tempo' && naLinha.length >= 1 && naLinha.every((t) => t.de_s >= 5.9 && t.ate_s <= 8.65 && t.palavras === undefined),
+      JSON.stringify(daLinha).slice(0, 600),
+    );
+    const semNome = await tool('get_speech', { media: 'não existe.mp4' });
+    check('get_speech com um nome que não está na Mídia: diz que não achou', semNome.error === 'not_found', JSON.stringify(semNome));
+  }
+
   // Com um trecho marcado (I e O), só ele é legendado: as legendas de antes dele ficam como estavam.
   await ev(() => {
     document.activeElement?.blur?.();

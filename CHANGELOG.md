@@ -4,6 +4,11 @@ Este arquivo registra mudanças para quem usa o Diretor e para continuar o traba
 
 ## Ainda não publicado
 
+- **A IA sabe em que segundo cada coisa é falada** (`get_speech`): ela ouve a fala de um vídeo da Mídia ou da linha do tempo, com a voz do próprio Diretor (nada sai do computador), e recebe a fala dividida de dois jeitos.
+  - **Trechos curtos** (até a vírgula, uma pausa de 0,25 s ou 4 s): para achar o segundo certo de cada coisa. Antes um trecho chegava a 10 s.
+  - **Frases completas** (até o ponto final): só nas divisas entre elas a IA corta ou muda um pedaço de lugar. Corte numa vírgula é só proposta, com aviso.
+  - **Tempo acertado pelo som:** onde há pausa, a frase acaba onde o som acaba e começa onde ele começa (a voz sozinha errava de 0,1 a 0,45 s). Onde não há pausa entre as palavras, o corte encosta no ponto mais baixo do som e a IA avisa que ele precisa ser ouvido.
+  - As legendas do **Legendar pela fala** e o ditado do chat continuam como eram.
 - **Capa e vídeo final no celular,** para postar dali mesmo:
   - **Capa:** na página do projeto, arraste até a imagem de que gostou (**‹** e **›** andam um quadro) e toque em **Capa daqui**. Ou **Pedir sugestões à IA**, dizendo como quer, se quiser. O Diretor faz a capa no computador, do vídeo original (1080×1920 no vídeo em pé), e **Baixar capa** salva no celular. Sai sem a legenda; dá para deixar.
   - **Baixar vídeo:** o computador exporta a versão que você está vendo em alta qualidade, e o botão mostra a porcentagem e depois o tamanho. Fica guardado um vídeo em alta por projeto.

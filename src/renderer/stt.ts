@@ -2,6 +2,8 @@
 // (src/main/parakeet.ts), nativo, com todos os núcleos do processador. A interface só manda o áudio
 // (mono, 16 kHz) e recebe o texto. Nada sai do computador.
 
+import type { SpeechPhrase } from '../core/speechTimes';
+
 export type Transcribe = (audio: Float32Array) => Promise<string>;
 /** Uma frase com os tempos (segundos desde o começo do áudio). O fim falta quando a fala é cortada no meio. */
 export interface SttSegment {
@@ -11,9 +13,12 @@ export interface SttSegment {
 }
 /** Um trecho de áudio → as frases com os tempos (Legendar pela fala). */
 export type TranscribeSegments = (audio: Float32Array) => Promise<SttSegment[]>;
+/** Um trecho de áudio → trechos curtos com o tempo de cada palavra, acertado pelo som (src/core/speechTimes.ts). */
+export type TranscribePhrases = (audio: Float32Array) => Promise<SpeechPhrase[]>;
 export interface Stt {
   run: Transcribe;
   segments: TranscribeSegments;
+  phrases: TranscribePhrases;
   device: string;
 }
 
@@ -49,6 +54,11 @@ async function load(): Promise<Stt> {
       const r = await api.voiceSegments(audio);
       if (!r.ok) throw new Error(r.error);
       return r.segments;
+    },
+    phrases: async (audio) => {
+      const r = await api.voicePhrases(audio);
+      if (!r.ok) throw new Error(r.error);
+      return r.phrases;
     },
   };
 }
