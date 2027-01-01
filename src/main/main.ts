@@ -39,6 +39,7 @@ import { registerSeparate } from './separate';
 import { registerCover } from './cover';
 import { registerMoments } from './moments';
 import { registerStyles } from './styles';
+import { registerShortFilter } from './shortFilter';
 import { registerErases } from './erases';
 import { registerFrameReaders } from './frameReader';
 import { registerReferenceAnalyzer, type ReferenceRequest } from './referenceAnalyzer';
@@ -148,6 +149,7 @@ const separating = registerSeparate({ ffmpegPath: () => ffmpegPath() || null, ge
 // Tela Título e thumb: títulos e ideias pela IA, imagens pelo Codex e o recorte da pessoa.
 const moments = registerMoments(downloader.reader);
 const styles = registerStyles({ ffmpegPath: () => ffmpegPath() || null });
+registerShortFilter({ ffmpegPath: () => ffmpegPath() || null, window: () => win });
 const covers = registerCover({ still: cutouts.still, window: () => win, workDir: () => join(app.getPath('userData'), 'ia-thumb') });
 
 // Apagar do vídeo (riscos e manchas refeitos com os quadros vizinhos): conta pesada, num processo à parte.

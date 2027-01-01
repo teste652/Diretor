@@ -2,6 +2,8 @@ import { contextBridge, ipcRenderer, webUtils } from 'electron';
 import type { CoverResult } from '../main/cover';
 import type { StylePiece, StyleTimes } from '../main/styles';
 import type { StyleEntry, VideoStyle } from '../core/videoStyle';
+import type { FilterTimes, UserSpec } from '../main/shortFilter';
+import type { Evaluation, EvaluationEntry } from '../core/shortFilter';
 import type { MomentsEntry, MomentsFail, MomentsRead } from '../main/moments';
 import type { MomentComment, MomentsSaved, Word } from '../core/moments';
 import type { SeparateEvent, SeparateReply } from '../main/separate';
@@ -194,6 +196,15 @@ const api = {
   stylesLoad: (id: string): Promise<VideoStyle | null> => ipcRenderer.invoke('styles:load', id),
   stylesSave: (s: VideoStyle): Promise<{ ok: true } | { error: string }> => ipcRenderer.invoke('styles:save', s),
   stylesDelete: (id: string): Promise<{ ok: true } | { error: string }> => ipcRenderer.invoke('styles:delete', id),
+  // Filtro de Vídeos Curtos: medir o vídeo, as avaliações guardadas e o arquivo de critérios.
+  filterMeasure: (p: StylePiece, hasAudio: boolean, soft: number[]): Promise<FilterTimes | { error: string }> => ipcRenderer.invoke('filter:measure', p, hasAudio, soft),
+  filterList: (): Promise<EvaluationEntry[]> => ipcRenderer.invoke('filter:list'),
+  filterLoad: (id: string): Promise<Evaluation | null> => ipcRenderer.invoke('filter:load', id),
+  filterSave: (e: Evaluation): Promise<{ ok: true } | { error: string }> => ipcRenderer.invoke('filter:save', e),
+  filterDelete: (id: string): Promise<{ ok: true } | { error: string }> => ipcRenderer.invoke('filter:delete', id),
+  filterSpec: (): Promise<UserSpec | null> => ipcRenderer.invoke('filter:spec'),
+  filterSpecPick: (): Promise<{ ok: true; versao: string; warnings: string[] } | { error: string } | null> => ipcRenderer.invoke('filter:specPick'),
+  filterSpecReset: (): Promise<{ ok: true } | { error: string }> => ipcRenderer.invoke('filter:specReset'),
   /** Baixa a thumb de um vídeo do YouTube pelo link. */
   coverFromLink: (link: string): Promise<CoverResult<{ path: string }>> => ipcRenderer.invoke('cover:fromLink', link),
   // ---------- Separar do fundo (src/main/separate.ts) ----------
