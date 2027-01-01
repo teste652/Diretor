@@ -117,3 +117,5 @@ li:hover > .st-x, .st-color:hover > .st-x, .st-font:hover > .st-x, .st-x:focus-v
 .st-more-box { display: flex; gap: 8px; align-items: flex-end; margin: 0 0 16px; }
 .st-more-box .st-own-text { flex: 1; min-height: 40px; }
 .st-more-box .btn { flex: none; height: 40px; display: inline-flex; align-items: center; gap: 6px; }
+.st-always { display: flex; align-items: center; gap: 8px; margin: 0 0 14px; font-size: 13px; color: var(--text); cursor: pointer; width: fit-content; }
+.st-used.st-star { color: var(--muted); }

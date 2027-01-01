@@ -4,6 +4,11 @@ Este arquivo registra mudanças para quem usa o Diretor e para continuar o traba
 
 ## Ainda não publicado
 
+- **Vídeo novo começa por duas perguntas,** no resumo do pedido (Completar pedido): **qual estilo usar** e se você quer **fazer o título e a thumb antes**.
+  - **Estilo:** aparecem os estilos guardados em Mídia › Estilos. Os que você marcar com **Já vir marcado nos vídeos novos** (na janela Estilos) já vêm escolhidos; dá para trocar, juntar ou ficar sem estilo na hora, e escolher só algumas partes.
+  - **Título e thumb:** “Fazer antes” abre a tela Título e thumb e guarda o pedido no chat; “Depois” manda direto. Com o título já escolhido, a pergunta some e o título vai no resumo, para o vídeo cumprir o que ele promete. Não pergunta quando o pedido já fala da thumb.
+  - As antigas **Regras de estilo** do resumo (Dinâmico, Showreel, Logo com máscara e as que você guardou) viraram estilos de Mídia › Estilos, editáveis como os outros. As que estavam ligadas continuam valendo: já vêm marcadas.
+  - Para o Claude de fora (Claude Desktop ou Claude Code): ele faz as mesmas duas perguntas antes de montar um vídeo novo, e o `get_styles` diz quais estilos são os de sempre (`always`).
 - **Meus sons** (Sons e músicas › **Meus sons**): os sons que você sempre usa ficam guardados com nome e valem para todos os projetos. Guarde pelo botão **Guardar um arquivo**, pelo botão direito num som da Mídia (**Guardar nos meus sons**) ou pela estrela nos sons prontos e nos da internet.
   - Cada som guardado é uma cópia, na pasta Música › Diretor › Meus sons: apagar o arquivo de origem não tira o som da lista. Dá para ouvir, mudar o nome, dizer se é efeito ou música e pôr no vídeo.
   - No chat, peça pelo nome (“põe o meu riser”): a IA usa aquele arquivo, nunca um parecido. Pela IA: `search_sounds` com `mine`, `add_sound` com o `soundId` “meu:...” e `save_sound` para guardar um som da Mídia.
