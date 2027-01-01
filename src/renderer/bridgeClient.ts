@@ -3,7 +3,11 @@ import { mediaKind } from './MediaPanel';
 import { styles } from './stylesStudio';
 import { type Evaluation, evaluationJson } from '../core/shortFilter';
 import { shortFilter } from './shortFilterStudio';
-import { youtubeId } from '../core/cover';
+import { isShort, youtubeId } from '../core/cover';
+import { cleanLines, cleanPlace, coverScript, spokenIds, titlesAt, without } from '../core/coverPicks';
+import { picks, picksSheet } from './picksStudio';
+import { studio } from './coverStudio';
+import { coverImage } from './coverDraw';
 import { editRequest, LENGTHS, inOrder, reportForAi } from '../core/moments';
 import { downloads } from './downloads';
 import { arrived, moments } from './momentsStudio';
@@ -11,7 +15,7 @@ import { handleBridge } from '../core/api';
 import { checkBehindPersonForChat, trackMaskEdgeForChat } from './edgeChat';
 import { chat } from './chat';
 import { chatRooms } from './chatRooms';
-import { exportFromChat, exportStatusForChat } from './ExportPage';
+import { exportFromChat, exportStatusForChat, getDefaultDir } from './ExportPage';
 import { session } from './store';
 import { breaths } from './breaths';
 import { compactItems, cutRanges, removeOps, savedSeconds, zigzagPlan } from '../core/audio/breathCuts';
@@ -109,6 +113,8 @@ const LABEL: Record<string, string> = {
   add_style: 'analisou um vídeo para os Estilos',
   check_short_video: 'avaliou um vídeo curto pelo filtro',
   get_short_checks: 'leu as avaliações do filtro de vídeos curtos',
+  suggest_covers: 'procurou os melhores quadros para a capa',
+  create_cover: 'fez uma capa para o vídeo',
   propose_storyboard: 'mostrou o roteiro em quadros',
   get_user_messages: 'leu as suas mensagens do Diretor',
   get_chat_history: 'leu a conversa do chat',
@@ -815,6 +821,90 @@ async function getShortChecksForChat(params: Record<string, unknown>): Promise<u
   return evaluationForAi(e);
 }
 
+// ---------- a capa do vídeo curto ----------
+const noCover = () =>
+  !session.project.clips.length
+    ? { error: 'empty_project', message: 'O projeto está vazio: a capa sai dos quadros do vídeo.' }
+    : !isShort(session.project.settings)
+      ? { error: 'not_short', message: 'Esta capa é a do vídeo em pé (Reels, TikTok, Shorts). Para o YouTube deitado, o usuário faz a thumb na tela Título e thumb.' }
+      : null;
+
+/** suggest_covers: os melhores quadros do vídeo, sem a legenda, numa folha numerada (os mesmos da tela Exportar). */
+async function suggestCoversForChat(signal: AbortSignal): Promise<unknown> {
+  const no = noCover();
+  if (no) return no;
+  const pending = () => ({ state: 'pending', retryAfterSeconds: 5, part: r2(picks.get().part), message: 'Ainda olhando os quadros do vídeo. Chame suggest_covers de novo.' });
+  return upTo40(
+    picks.ensure().then(() => {
+      const st = picks.get();
+      if (st.status === 'looking') return pending();
+      if (st.status !== 'ready') return { error: st.error ? 'no_frames' : 'busy', message: st.error ?? 'Um vídeo está sendo exportado agora: as capas esperam. Confira com export_status e chame de novo quando acabar.' };
+      const p = session.project;
+      return {
+        state: 'ready',
+        frames: st.frames.map((f, i) => ({ frame: i + 1, time: r3(f.t), ...(f.titles.length ? { titles: f.titles } : {}) })),
+        script: coverScript(p),
+        ...(p.cover?.layers?.length ? { hasCover: true } : {}),
+        next: 'Escolha o quadro com um assunto claro e grande e faça a capa com create_cover: time do quadro e uma frase de 1 a 4 palavras que faça sentido sozinha, só com o que o vídeo diz ou mostra.',
+        png: picksSheet(st.frames).toDataURL('image/png').slice('data:image/png;base64,'.length),
+      };
+    }),
+    pending,
+    signal,
+  );
+}
+
+/** create_cover: a capa pronta num arquivo, ao lado dos vídeos exportados, e na tela Título e thumb se ela estiver livre. */
+async function createCoverForChat(params: Record<string, unknown>): Promise<unknown> {
+  const no = noCover();
+  if (no) return no;
+  const p = session.project;
+  const opened = session.loads;
+  const t = params.time;
+  if (typeof t !== 'number' || !Number.isFinite(t) || t < 0 || t >= projectDuration(p)) return { error: 'invalid_param', message: `time: um instante do vídeo, em segundos (de 0 a ${r2(projectDuration(p))}).` };
+  const lines = cleanLines(params.lines);
+  const wanted = Array.isArray(params.hide) ? params.hide.filter((h): h is string => typeof h === 'string') : [];
+  const unknown = wanted.filter((h) => !findClip(p, h));
+  if (unknown.length) return { error: 'invalid_param', message: `hide: não achei ${unknown.join(', ')} no projeto.` };
+  const tile = { at: t, hide: [...new Set([...(params.captions === true ? [] : spokenIds(p)), ...wanted])], lines, place: cleanPlace(params.place) };
+  const dir = exportQueue.prefs().dir || (await getDefaultDir());
+  const base = `${(p.name || 'vídeo').replace(/[\\/:*?"<>|]+/g, ' ').trim()} - capa`;
+  const free = await window.diretor!.exportFreePath(dir, base, exportQueue.takenPaths(), undefined, 'png');
+  if ('error' in free) return { error: 'save_failed', message: free.error };
+  const made = await studio.writeTile(tile, free.path);
+  if ('error' in made) return { error: 'save_failed', message: made.error };
+  // Na tela, só se não apagar o que a pessoa montou, e nunca aceitando um rascunho por ela.
+  const current = session.loads === opened;
+  const draft = session.openProposal?.status === 'active';
+  const taken = !!session.project.cover?.layers?.length && params.replace !== true;
+  const onScreen = current && !draft && !taken && (await studio.useTile(tile));
+  const left = titlesAt(without(p, tile.hide), t);
+  return {
+    state: 'ready',
+    file: made.path,
+    size: '1080x1920',
+    onScreen,
+    ...(onScreen ? {} : { note: !current ? 'Outro projeto foi aberto no meio: a capa só ficou no arquivo.' : draft ? 'Há um rascunho esperando o usuário: a capa só ficou no arquivo.' : taken ? 'O usuário já tem uma capa na tela Título e thumb: ela não foi trocada (replace: true troca, se ele pedir).' : 'A capa só ficou no arquivo.' }),
+    ...(left.length ? { titlesInFrame: left } : {}),
+    next: 'Olhe a imagem: a frase se lê pequena, não cobre o assunto e não briga com outro texto? Se não, faça outra com outro place, hide ou time. Diga ao usuário onde o arquivo está e que ele ajusta a capa na tela Título e thumb.',
+    png: await smallPng(made.path),
+  };
+}
+
+/** A capa do arquivo, no tamanho que a IA precisa para conferir. */
+async function smallPng(path: string): Promise<string | undefined> {
+  const s = coverImage(path);
+  await s.done;
+  if (!s.ready) return undefined;
+  const c = document.createElement('canvas');
+  c.width = 540;
+  c.height = 960;
+  const g = c.getContext('2d')!;
+  g.imageSmoothingQuality = 'high';
+  g.drawImage(s.img, 0, 0, c.width, c.height);
+  return c.toDataURL('image/png').slice('data:image/png;base64,'.length);
+}
+
 const whoIs = (client: string | undefined) => (client === 'codex' ? 'Codex' : client ? 'Claude' : 'Claude Desktop');
 
 async function importMedia(params: Record<string, unknown>, client: string | undefined): Promise<unknown> {
@@ -1245,7 +1335,7 @@ async function proposalForOutside(params: Record<string, unknown>, signal: Abort
 }
 
 /** O que olha o vídeo ou os arquivos: antes, a Mídia é conferida (um arquivo trocado por outro com o mesmo nome entra como está agora). */
-const LOOKS = new Set(['get_context', 'create_visual_reference', 'preview_visual_edit', 'render_draft', 'review_edit', 'check_behind_person', 'inspect_color_key', 'inspect_image_media', 'find_beats', 'find_breaths', 'find_flashes', 'track_object', 'track_scene3d', 'track_point']);
+const LOOKS = new Set(['get_context', 'suggest_covers', 'create_cover', 'create_visual_reference', 'preview_visual_edit', 'render_draft', 'review_edit', 'check_behind_person', 'inspect_color_key', 'inspect_image_media', 'find_beats', 'find_breaths', 'find_flashes', 'track_object', 'track_scene3d', 'track_point']);
 
 /** Os que recebem operações de edição. */
 const TAKES_OPS = new Set(['propose_edit', 'propose_storyboard', 'preview_visual_edit', 'review_edit', 'render_draft', 'check_behind_person']);
@@ -1401,6 +1491,8 @@ export function connectBridge(): () => void {
       else if (method === 'add_style') result = await addStyleForChat(p, ctrl.signal);
       else if (method === 'check_short_video') result = await checkShortForChat(p, ctrl.signal);
       else if (method === 'get_short_checks') result = await getShortChecksForChat(p);
+      else if (method === 'suggest_covers') result = await suggestCoversForChat(ctrl.signal);
+      else if (method === 'create_cover') result = await createCoverForChat(p);
       else if (method === 'bring_moment') result = await bringMomentForChat(p, ctrl.signal);
       else if (method === 'import_media') result = await importMediaForChat((params ?? {}) as Record<string, unknown>, client);
       else if (method === 'propose_storyboard') result = await proposeStoryboardForChat((params ?? {}) as Record<string, unknown>, client === 'claude' || client === 'codex' ? client : null, ctrl.signal);

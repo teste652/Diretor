@@ -337,7 +337,7 @@ export function shiftYOps(c: Clip, dy: number): Op[] {
  */
 export function candidateName(base: string, alt: string | undefined, n: number, ext = 'mp4'): string {
   const tag = alt ? safeFileName(alt) : '';
-  const e = /^(mp4|mp3|wav)$/.test(ext) ? ext : 'mp4';
+  const e = /^(mp4|mp3|wav|png)$/.test(ext) ? ext : 'mp4';
   if (n <= 1) return `${base}.${e}`;
   if (!tag) return `${base} (${n}).${e}`;
   return n === 2 ? `${base} (${tag}).${e}` : `${base} (${tag} ${n - 1}).${e}`;

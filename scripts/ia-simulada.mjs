@@ -67,6 +67,24 @@ if (codex ? !argv.some((a) => a.startsWith('mcp_servers.')) : !valueOf('--mcp-co
     copyFileSync(from, join(dir, 'exec-1.png'));
     end('pronto');
   }
+  // Capa do vídeo curto: a frase em cima de três quadros da folha; a primeira tira o título que repete o preço.
+  if (/^A imagem é uma folha com/.test(ask)) {
+    const n = Number(/folha com (\d+)/.exec(ask)[1]);
+    const ids = [...ask.matchAll(/(\w+) = "/g)].map((m) => m[1]);
+    const linha = (text, color = '#ffffff') => ({ text, color });
+    end(
+      'Aqui vão:\n```json\n' +
+        JSON.stringify({
+          covers: [
+            { frame: 1, lines: [linha('EUROPA'), linha('POR R$ 9.990', '#FFD23F')], place: 'baixo', hide: ids.slice(0, 1), why: 'O preço responde a dúvida de quem sonha com a viagem.' },
+            { frame: Math.min(2, n), lines: [linha('DÁ PRA'), linha('CONHECER', '#FFD23F')], place: 'cima', hide: ['não existe'], why: 'A promessa em duas palavras.' },
+            { frame: Math.min(3, n), lines: [linha('SUA EUROPA')], place: 'meio', hide: [], why: 'Fala com a pessoa.' },
+            { frame: 99, lines: [linha('FORA DA FOLHA')], place: 'baixo', hide: [] },
+          ],
+        }) +
+        '\n```',
+    );
+  }
   // Meu estilo: arruma nas partes o que a pessoa escreveu; ao acrescentar, devolve uma linha repetida (que não pode entrar duas vezes).
   if (/^O que a pessoa escreveu sobre o próprio estilo:/.test(ask)) {
     if (/Já está guardado/.test(ask)) end(JSON.stringify({ summary: 'Sons marcando as viradas, movimento com desfoque, 3D e legenda amarela.', musica: ['Usar riser antes das viradas'], textos: ['Usar legenda amarela nas palavras fortes'], colors: [{ hex: '#ffd400', role: 'legenda' }] }));
