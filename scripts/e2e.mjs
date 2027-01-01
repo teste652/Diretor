@@ -17771,7 +17771,10 @@ await app.close();
   await cel.getByTestId('phone-send').click();
   await pc.getByTestId('phone-pill').filter({ hasText: 'A IA está editando' }).waitFor({ timeout: 30_000 });
   // O computador desliga no meio da edição: ao voltar, o pedido começa de novo sozinho, sem ninguém pedir.
+  // Espera o processo acabar: no Windows, aberto antes disso, o Diretor novo acha que já há um aberto e sai.
+  const morto = new Promise((r) => appC.process().once('exit', r));
   appC.process().kill('SIGKILL');
+  await morto;
   [appC, pc] = await abrir();
   const retomou = await pc.getByTestId('phone-pill').filter({ hasText: 'A IA está editando' }).waitFor({ timeout: 30_000 }).then(() => true, () => false);
   cel = await abrirCelular(nuvem.boxUrl);
