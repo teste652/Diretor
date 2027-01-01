@@ -178,6 +178,21 @@ textarea.input.text-edit { position: absolute; z-index: 4; height: auto; resize:
 .line-point { fill: var(--accent); stroke: #1a1d22; stroke-width: 1.5; pointer-events: auto; cursor: move; touch-action: none; }
 .line-point.held { fill: #1a1d22; stroke: var(--accent); stroke-width: 3; }
 .line-ghost { fill: none; stroke: var(--accent); stroke-width: 1.5; stroke-dasharray: 5 4; }
+/* As juntas do personagem: o osso fino, o ponto em que gira e a ponta que se arrasta. */
+.joint-bone { stroke: #fff; stroke-width: 1.5; stroke-opacity: 0.45; stroke-dasharray: 3 4; }
+.touch-ring { fill: none; stroke: var(--accent); stroke-width: 1.2; stroke-opacity: 0.7; stroke-dasharray: 5 4; }
+.joint-pivot { fill: #1a1d22; stroke: #fff; stroke-width: 1.2; stroke-opacity: 0.7; }
+.joint-tip { fill: var(--accent); stroke: #1a1d22; stroke-width: 1.5; pointer-events: auto; cursor: grab; touch-action: none; }
+.joint-overlay g:hover .joint-bone, .joint-overlay g.on .joint-bone { stroke: var(--accent); stroke-opacity: 1; stroke-dasharray: none; stroke-width: 2; }
+.joint-overlay g.on .joint-tip { cursor: grabbing; }
+.figure-kind { margin: 2px 0 6px; }
+.figure-run { margin-top: 8px; padding: 8px; border: 1px solid var(--line); border-radius: 8px; display: grid; gap: 8px; }
+.figure-nums { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 6px; }
+.figure-nums label { display: grid; gap: 3px; font-size: 11px; color: var(--muted); }
+.figure-nums .input { min-width: 0; width: 100%; }
+.figure-colors { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 6px 10px; }
+.figure-colors label { display: flex; align-items: center; gap: 8px; font-size: 12px; min-width: 0; }
+.figure-colors .input { width: 34px; flex: none; }
 .line-target { fill: var(--accent-soft); stroke: var(--accent); stroke-width: 1.5; }
 .sel-handle, .sel-turn { position: absolute; background: var(--accent); border: 1.5px solid #1a1d22; pointer-events: auto; touch-action: none; }
 .sel-handle { width: 10px; height: 10px; border-radius: 3px; }

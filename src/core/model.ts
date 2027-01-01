@@ -1,6 +1,7 @@
 // Modelo de dados do projeto. Tudo aqui é JSON puro: é o que vai para o arquivo
 // .diretor.json, para o histórico de desfazer e (resumido) para o Claude.
 
+import { type FigureInfo, type FollowSpec, type JointInfo, readFigure, readFollow, readJoint } from './figureInfo';
 import { type Cover, normalizeCover } from './cover';
 import { normalizeWords, type WordStyle } from './words';
 import { type ClipGlue, normalizeGlue } from './glue';
@@ -610,11 +611,13 @@ export interface ShapeSpec {
   /** As pontas de uma linha de 2 pontos presas em camadas (src/core/link.ts). */
   linkA?: LineLink;
   linkB?: LineLink;
+  /** Dentro de um personagem: as juntas com que a forma dobra junto (o pano com o braço, src/core/follow.ts). */
+  follow?: FollowSpec[];
 }
 
-/** Tipos de quadriculado: grade, linhas (de TV), pontos, cruzes, xadrez, listras na diagonal e grade retrô (chão em perspectiva). */
-export type PatternType = 'grid' | 'lines' | 'dots' | 'cross' | 'checker' | 'diagonal' | 'perspective';
-export const PATTERN_TYPES: PatternType[] = ['grid', 'lines', 'dots', 'cross', 'checker', 'diagonal', 'perspective'];
+/** Tipos de quadriculado: grade, linhas (de TV), pontos, cruzes, xadrez, listras na diagonal, grade retrô (chão em perspectiva) e a textura de papel (`size`: o grão; `width`: a força, em %). */
+export type PatternType = 'grid' | 'lines' | 'dots' | 'cross' | 'checker' | 'diagonal' | 'perspective' | 'paper';
+export const PATTERN_TYPES: PatternType[] = ['grid', 'lines', 'dots', 'cross', 'checker', 'diagonal', 'perspective', 'paper'];
 export const PATTERN_LABEL: Record<PatternType, string> = {
   grid: 'Grid',
   lines: 'Linhas',
@@ -623,6 +626,7 @@ export const PATTERN_LABEL: Record<PatternType, string> = {
   checker: 'Xadrez',
   diagonal: 'Listras',
   perspective: 'Grade retrô',
+  paper: 'Papel',
 };
 
 /** O quadriculado de uma forma: a cor, o tamanho de cada casa, a espessura da linha e o movimento. */
@@ -721,6 +725,10 @@ export interface GroupSpec {
   map?: MapInfo;
   /** É uma conversa de celular (src/core/chat.ts): a lista das mensagens, para mudar depois. */
   chat?: ChatInfo;
+  /** É uma figura animada (src/core/figures.ts): qual é, as cores trocadas e os movimentos prontos. */
+  figure?: FigureInfo;
+  /** É uma junta de uma figura: o papel (cabeça, braço...) e a ponta dela. */
+  joint?: JointInfo;
   /** O som que toca quando o grupo aparece (um dos prontos), com o volume em dB. */
   sound?: GroupSound;
 }
@@ -744,7 +752,7 @@ export const GROUP_LOOK_LABEL: Record<GroupLookKey, string> = { mask: 'máscara'
 function normalizeGroup(raw: any): GroupSpec {
   const unused: Record<string, unknown> = {};
   if (raw.unused && typeof raw.unused === 'object') for (const k of GROUP_LOOK_KEYS) if (raw.unused[k] !== undefined && raw.unused[k] !== null) unused[k] = raw.unused[k];
-  return { x: num(raw.x, 0), y: num(raw.y, 0), ...(typeof raw.clipBy === 'string' && raw.clipBy ? { clipBy: raw.clipBy } : {}), ...(raw.together === true ? { together: true as const } : {}), ...(Object.keys(unused).length ? { unused } : {}), ...(raw.map && readMapInfo(raw.map) ? { map: readMapInfo(raw.map)! } : {}), ...(raw.chat && readChatInfo(raw.chat) ? { chat: readChatInfo(raw.chat)! } : {}), ...(readGroupSound(raw.sound) ? { sound: readGroupSound(raw.sound)! } : {}) };
+  return { x: num(raw.x, 0), y: num(raw.y, 0), ...(typeof raw.clipBy === 'string' && raw.clipBy ? { clipBy: raw.clipBy } : {}), ...(raw.together === true ? { together: true as const } : {}), ...(Object.keys(unused).length ? { unused } : {}), ...(raw.map && readMapInfo(raw.map) ? { map: readMapInfo(raw.map)! } : {}), ...(raw.chat && readChatInfo(raw.chat) ? { chat: readChatInfo(raw.chat)! } : {}), ...(readFigure(raw.figure) ? { figure: readFigure(raw.figure)! } : {}), ...(readJoint(raw.joint) ? { joint: readJoint(raw.joint)! } : {}), ...(readGroupSound(raw.sound) ? { sound: readGroupSound(raw.sound)! } : {}) };
 }
 
 /**
@@ -1733,6 +1741,7 @@ export function normalizeShape(raw: unknown): ShapeSpec {
     ...(normalizeKeyboard(r.keyboard) ? { keyboard: normalizeKeyboard(r.keyboard)! } : {}),
     // (Uma linha não tem miolo para virar vidro.)
     ...(normalizeGlass(r.glass) && !(r.type === 'path' && r.points) ? { glass: normalizeGlass(r.glass)! } : {}),
+    ...(readFollow(r.follow) ? { follow: readFollow(r.follow)! } : {}),
     ...normalizeLine(r),
   };
 }

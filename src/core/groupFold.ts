@@ -1,14 +1,15 @@
 // Grupo fechado na linha do tempo: uma barra só no lugar das camadas de dentro. Só muda o que a linha do tempo mostra;
-// o vídeo é o mesmo. Um mapa ou uma conversa (dezenas de camadas) nasce fechado, e os grupos de dentro dele também.
+// o vídeo é o mesmo. Um mapa, uma conversa ou um personagem (dezenas de camadas) nasce fechado, e os grupos de dentro dele também.
 
 import { groupOf, isGroup } from './attach';
 import { chatInfo } from './chatInfo';
+import { figureInfo } from './figureInfo';
 import { mapInfo } from './mapInfo';
 import type { Clip, Project } from './model';
 
-/** O grupo nasce fechado: é um mapa ou uma conversa, ou está dentro de um. */
+/** O grupo nasce fechado: é um mapa, uma conversa ou um personagem, ou está dentro de um. */
 export function foldsAlone(p: Project, g: Clip): boolean {
-  for (let c: Clip | undefined = g, n = 0; c && n < 50; c = groupOf(p, c), n++) if (mapInfo(c) || chatInfo(c)) return true;
+  for (let c: Clip | undefined = g, n = 0; c && n < 50; c = groupOf(p, c), n++) if (mapInfo(c) || chatInfo(c) || figureInfo(c)) return true;
   return false;
 }
 

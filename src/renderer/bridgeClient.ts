@@ -355,6 +355,7 @@ async function findBreathsForChat(params: Record<string, unknown>): Promise<unkn
   const kinds = Array.isArray(params.kinds) ? params.kinds : ['breath', 'pause'];
   const items = breaths.items(p).filter((it) => kinds.includes(it.kind) && it.conf >= minConf);
   const ranges = cutRanges(items);
+  const spoken = await breaths.spoken(p);
   // Zigue-zague: o corte pronto (a fala seguinte encavalada no fim da anterior), já ensaiado no projeto.
   const zig = params.zigzag === true && items.length ? zigzagPlan(p, items, true) : null;
   return {
@@ -363,6 +364,8 @@ async function findBreathsForChat(params: Record<string, unknown>): Promise<unkn
     pauses: items.filter((i) => i.kind === 'pause').length,
     savedSeconds: Math.round(savedSeconds(ranges) * 100) / 100,
     crossfadeMs: p.audio.crossfadeMs,
+    // Os trechos com fala (s da linha do tempo): é o `speech` do moveFigure, descontado o começo da figura.
+    speech: spoken.slice(0, 400).map(([a, b]) => [Math.round(a * 100) / 100, Math.round(b * 100) / 100]),
     ...(errors.length ? { errors } : {}),
     // "início-fim:tipo:confiança" (r = respiração, p = pausa), em segundos da linha do tempo gravada: o trecho a apagar.
     items: compactItems(items),
