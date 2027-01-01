@@ -33,6 +33,8 @@ const LONG = new Set([
   'add_style',
   // Montar (ou baixar), medir e avaliar um vídeo curto pelo filtro.
   'check_short_video',
+  // Ouvir a fala de um vídeo (o motor de voz leva cerca de um sexto da duração).
+  'get_speech',
   // Olhar o vídeo em muitos instantes para achar a capa, e desenhar a escolhida no tamanho cheio.
   'suggest_covers', 'create_cover',
   // Salvar um projeto grande antes de mandar para o celular.

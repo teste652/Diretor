@@ -453,6 +453,16 @@ ipcMain.handle('voice:segments', async (_e, pcm: unknown) => {
   }
 });
 
+// A fala em trechos curtos, com o tempo de cada palavra acertado pelo som (o filtro de vídeos curtos e a fala lida pela IA).
+ipcMain.handle('voice:phrases', async (_e, pcm: unknown) => {
+  if (!(pcm instanceof Float32Array)) return { ok: false, error: 'Áudio inválido.' };
+  try {
+    return { ok: true, phrases: await voiceEngine().phrases(pcm) };
+  } catch (e) {
+    return { ok: false, error: errorText(e) };
+  }
+});
+
 /**
  * Para os testes (npm run test:stt e o roteiro de ponta a ponta): o motor que veio com o app abre e responde?
  * Com DIRETOR_VOICE_TEST_MODEL (um modelo Parakeet), transcreve 2 s de áudio de verdade; sem ele, só confere

@@ -129,8 +129,11 @@ export function registerPhone(deps: { window: () => BrowserWindow | null; workin
   const saveQueue = () => write(queueFile(), { tasks, known, last, sideLast, talks });
 
   // ---------- a caixa ----------
+  /** Desligando: nada mais é mandado para a caixa, só o pedido que a esvazia. */
+  let leaving = false;
+  const EVERYTHING = '/pc/everything';
   const box = async (path: string, init: { method?: string; body?: string | Uint8Array<ArrayBuffer>; url?: string; key?: string } = {}): Promise<Response> => {
-    if (!config && !init.url) throw new Error('desligado');
+    if ((!config || (leaving && path !== EVERYTHING)) && !init.url) throw new Error('desligado');
     const r = await fetcher(`${init.url ?? config!.url}${path}`, { method: init.method ?? 'GET', headers: { authorization: `Bearer ${init.key ?? unseal(config!.key)}` }, body: init.body, signal: AbortSignal.timeout(init.body instanceof Uint8Array ? 15 * 60_000 : 30_000) });
     if (!r.ok) throw new Error(`a caixa respondeu ${r.status}`);
     return r;
@@ -248,7 +251,7 @@ export function registerPhone(deps: { window: () => BrowserWindow | null; workin
   let lastSent = '';
   /** Manda o estado (e as miniaturas novas). Um de cada vez; o que mudou no meio vai logo depois. */
   const push = (force = false): Promise<void> => {
-    if (!config) return Promise.resolve();
+    if (!config || leaving) return Promise.resolve();
     if (pushing) {
       again = true;
       return pushing;
@@ -287,9 +290,9 @@ export function registerPhone(deps: { window: () => BrowserWindow | null; workin
             lastPush = Date.now();
           }
           setOffline(false);
-        } while (again && config);
+        } while (again && config && !leaving);
       } catch {
-        setOffline(true);
+        if (!leaving) setOffline(true);
       } finally {
         pushing = null;
       }
@@ -514,20 +517,31 @@ export function registerPhone(deps: { window: () => BrowserWindow | null; workin
   });
   handle('phone:off', async () => {
     if (!config) return { ok: true };
-    await box('/pc/everything', { method: 'DELETE' }).catch(() => undefined);
-    await new PhoneCloud(unseal(config.token), fetcher, apiBase).remove(config.accountId);
-    openWithSystem(false);
-    config = null;
-    tasks = [];
-    phones = [];
-    last = {};
-    sideLast = {};
-    talks = [];
-    files.clear();
-    sentThumbs = {};
-    versions.noVideos(cards().map((c) => c.id));
-    for (const f of [configFile(), queueFile(), thumbsFile(), filesFile()]) rmSync(f, { force: true });
+    // Para de mandar antes de apagar. Um estado que ainda estivesse a caminho chegaria depois da limpeza e ficaria na
+    // nuvem: a caixa não sairia vazia, e a Cloudflare não apaga um depósito com arquivo dentro.
+    leaving = true;
     halt();
+    if (soon) clearTimeout(soon.timer);
+    soon = null;
+    try {
+      await pushing;
+      await box(EVERYTHING, { method: 'DELETE' }).catch(() => undefined);
+      await new PhoneCloud(unseal(config.token), fetcher, apiBase).remove(config.accountId);
+      openWithSystem(false);
+      config = null;
+      tasks = [];
+      phones = [];
+      last = {};
+      sideLast = {};
+      talks = [];
+      files.clear();
+      sentThumbs = {};
+      versions.noVideos(cards().map((c) => c.id));
+      for (const f of [configFile(), queueFile(), thumbsFile(), filesFile()]) rmSync(f, { force: true });
+      halt();
+    } finally {
+      leaving = false;
+    }
     tell();
     return { ok: true };
   });

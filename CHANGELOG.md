@@ -4,6 +4,16 @@ Este arquivo registra mudanças para quem usa o Diretor e para continuar o traba
 
 ## Ainda não publicado
 
+- **Diretor no celular, desligar:** se um envio para a nuvem ainda estava a caminho na hora de desligar, ele chegava depois da limpeza e deixava um arquivo lá (e a Cloudflare não apaga um depósito com arquivo dentro). Agora o Diretor para de mandar e espera o envio acabar antes de apagar tudo.
+- **Filtro de Vídeos Curtos, pergunta ao criador:** quando o arquivo de critérios traz um critério essencial que só o criador responde (a fala clara e natural), a IA não dá nota a ele e a tela da avaliação pergunta: **Ouviu o vídeo inteiro? A fala soa natural?**
+  - Sem resposta, o veredito vale e aparece **falta ouvir** ao lado dele (não conta como avaliação parcial). **Não** vale "faltou" e mostra **Não poste antes de corrigir a fala**; **Sim** vale "passou". Num vídeo em que ninguém fala, o critério não se aplica.
+  - **Segundos para ouvir com atenção** (avisos, não notas): corte que cai no meio da fala sem pausa, imagem parada por mais de 0,2 s no meio de uma cena e silêncio total no meio do vídeo. Avaliando o projeto aberto, valem os cortes da própria fala. Num vídeo já exportado, a lista (mesmo vazia) diz: **Aqui só vejo cortes de imagem. Cortes só na fala não aparecem.**
+  - Os arquivos até a 0.3.4 não mudam: neles o V2 continua de fora.
+- **A IA sabe em que segundo cada coisa é falada** (`get_speech`): ela ouve a fala de um vídeo da Mídia ou da linha do tempo, com a voz do próprio Diretor (nada sai do computador), e recebe a fala dividida de dois jeitos.
+  - **Trechos curtos** (até a vírgula, uma pausa de 0,25 s ou 4 s): para achar o segundo certo de cada coisa. Antes um trecho chegava a 10 s.
+  - **Frases completas** (até o ponto final): só nas divisas entre elas a IA corta ou muda um pedaço de lugar. Corte numa vírgula é só proposta, com aviso.
+  - **Tempo acertado pelo som:** onde há pausa, a frase acaba onde o som acaba e começa onde ele começa (a voz sozinha errava de 0,1 a 0,45 s). Onde não há pausa entre as palavras, o corte encosta no ponto mais baixo do som e a IA avisa que ele precisa ser ouvido.
+  - As legendas do **Legendar pela fala** e o ditado do chat continuam como eram.
 - **Personagens que se mexem, em recorte de papel** (Adicionar › **Personagens**): homem de túnica, três ovelhas, árvore, folhagem, nuvem, pedra, campo com céu e a textura de papel. Cada um já entra com movimento e é feito de partes com juntas.
   - **Movimentos prontos**, nas Propriedades: Falar, Acenar, Respirar, Andar, Pastar, Abaixar a cabeça, Vento e Passear. Cada um tem começo, fim, força e ritmo, e **Outros gestos** sorteia de novo.
   - **A roupa acompanha o braço:** o pano sobe e desce junto com ele em qualquer pose e continua preso no ombro e na cintura. Num pedaço escolhido do personagem, **Dobra junto com** mostra com que parte ele anda, quanto e até onde; o anel na prévia é onde os dois se tocam. Ao andar, a túnica e os braços vão com o passo.

@@ -3,6 +3,8 @@ import { mediaKind } from './MediaPanel';
 import { styles } from './stylesStudio';
 import { type Evaluation, evaluationJson } from '../core/shortFilter';
 import { shortFilter } from './shortFilterStudio';
+import { type SpeechPhrase, SPEECH_RULES, speechForAi } from '../core/speechTimes';
+import { hearSpeech, NoSound, SPEECH_MAX_S } from './speechStudio';
 import { isShort, youtubeId } from '../core/cover';
 import { cleanLines, cleanPlace, coverScript, spokenIds, titlesAt, without } from '../core/coverPicks';
 import { picks, picksSheet } from './picksStudio';
@@ -115,6 +117,7 @@ const LABEL: Record<string, string> = {
   add_style: 'analisou um vídeo para os Estilos',
   check_short_video: 'avaliou um vídeo curto pelo filtro',
   get_short_checks: 'leu as avaliações do filtro de vídeos curtos',
+  get_speech: 'ouviu a fala do vídeo',
   suggest_covers: 'procurou os melhores quadros para a capa',
   create_cover: 'fez uma capa para o vídeo',
   get_phone_marks: 'leu as marcações do celular',
@@ -828,6 +831,60 @@ async function getShortChecksForChat(params: Record<string, unknown>): Promise<u
   return evaluationForAi(e);
 }
 
+// ---------- a fala com tempo ----------
+let hearing: { key: string; job: Promise<unknown> } | null = null;
+
+/**
+ * get_speech: a fala de um vídeo da Mídia (tempos do arquivo) ou da linha do tempo (tempos do projeto), em frases
+ * completas e trechos curtos, com o tempo acertado pelo som. A mesma chamada de novo continua esperando; pronta, a
+ * resposta fica guardada (pedir depois as palavras de um trecho não ouve tudo outra vez).
+ */
+async function getSpeechForChat(params: Record<string, unknown>, signal: AbortSignal): Promise<unknown> {
+  const wanted = typeof params.media === 'string' ? params.media.trim().slice(0, 512) : '';
+  const num = (v: unknown) => (typeof v === 'number' && Number.isFinite(v) && v >= 0 ? v : null);
+  const p = session.project;
+  const media = wanted ? p.media.find((m) => m.id === wanted || m.name === wanted) : undefined;
+  if (wanted && !(media && (mediaKind(media) === 'video' || mediaKind(media) === 'audio') && media.hasAudio !== false))
+    return { error: 'not_found', message: 'Não achei na Mídia um vídeo ou áudio com som com este nome. Veja os nomes com get_context.' };
+  const total = media ? media.duration : projectDuration(p);
+  if (!(total > 0)) return { error: 'empty_project', message: 'O projeto aberto está vazio. Passe media (um vídeo da Mídia) ou monte o vídeo antes.' };
+  const from = Math.min(num(params.de_s) ?? 0, total);
+  const to = Math.min(num(params.ate_s) ?? total, total);
+  if (to - from < 0.2) return { error: 'invalid_param', message: `de_s e ate_s: um trecho dentro do vídeo, que dura ${Math.round(total * 100) / 100}s.` };
+  if (to - from > SPEECH_MAX_S) return { error: 'too_long', duracao_s: Math.round(total * 100) / 100, message: `Ouço até ${SPEECH_MAX_S / 60} minutos por chamada. Passe de_s e ate_s e leia o vídeo por partes.` };
+  const cfg = await window.diretor!.voiceConfig();
+  if (!cfg.simulated && !cfg.ready) return { state: 'voice_missing', message: 'A voz do Diretor não está baixada: sem ela não dá para ouvir a fala. Avise o usuário: ele pode baixar a voz (670 MB) pelo microfone do chat ou em Legendas › Legendar pela fala.' };
+  const key = JSON.stringify([media ? media.path : [p.id, p.revision], from, to]);
+  const pending = () => ({ state: 'pending', retryAfterSeconds: 10, message: 'Ainda ouvindo a fala (leva cerca de um sexto da duração do trecho). Chame get_speech de novo com os mesmos dados para continuar esperando.' });
+  const answer = (phrases: SpeechPhrase[]) => ({
+    state: 'ready',
+    origem: media ? 'midia' : 'linha_do_tempo',
+    ...(media ? { media: media.name } : { revision: p.revision }),
+    tempos: media ? 'segundos do arquivo da Mídia' : 'segundos da linha do tempo',
+    de_s: from,
+    ate_s: to,
+    duracao_s: Math.round(total * 100) / 100,
+    frases: speechForAi(phrases, params.palavras === true),
+    regras: SPEECH_RULES,
+  });
+  if (hearing?.key !== key) {
+    const loads = session.loads;
+    const job = hearSpeech(media ? { kind: 'media', path: media.path } : { kind: 'timeline', project: p }, from, to, () => session.loads === loads).then(
+      (phrases) => phrases ?? { error: 'cancelled', message: 'O projeto foi trocado enquanto eu ouvia a fala.' },
+      (e) => (e instanceof NoSound ? ([] as SpeechPhrase[]) : { error: 'speech_failed', message: e instanceof Error ? e.message : String(e) }),
+    );
+    const mine = { key, job };
+    hearing = mine;
+    // Se falhou, chamar de novo tenta de novo.
+    void job.then((r) => !Array.isArray(r) && hearing === mine && (hearing = null));
+  }
+  return upTo40(
+    hearing.job.then((r) => (Array.isArray(r) ? (r.length ? answer(r as SpeechPhrase[]) : { state: 'ready', frases: [], message: 'Ninguém fala neste trecho (ou o som está mudo).' }) : r)),
+    pending,
+    signal,
+  );
+}
+
 // ---------- a capa do vídeo curto ----------
 const noCover = () =>
   !session.project.clips.length
@@ -1502,6 +1559,7 @@ export function connectBridge(): () => void {
       else if (method === 'check_short_video') result = await checkShortForChat(p, ctrl.signal);
       else if (method === 'get_short_checks') result = await getShortChecksForChat(p);
       else if (method === 'send_to_phone') result = await sendToPhone(p);
+      else if (method === 'get_speech') result = await getSpeechForChat(p, ctrl.signal);
       else if (method === 'suggest_covers') result = await suggestCoversForChat(ctrl.signal);
       else if (method === 'create_cover') result = await createCoverForChat(p, !client);
       else if (method === 'bring_moment') result = await bringMomentForChat(p, ctrl.signal);

@@ -58,7 +58,7 @@ const set = (s: Partial<AutoCaptionState>) => {
 let job = 0;
 
 /** O som do trecho [t0, t1] como se ouve na linha do tempo (só a voz), em 16 kHz mono. */
-async function timelineAudio(spans: SpeechSpan[], t0: number, t1: number, alive: () => boolean): Promise<Float32Array | null> {
+export async function timelineAudio(spans: SpeechSpan[], t0: number, t1: number, alive: () => boolean): Promise<Float32Array | null> {
   const api = window.diretor!;
   const buf = new Float32Array(Math.ceil((t1 - t0) * STT_RATE));
   for (const block of audioBlocks(spans)) {

@@ -7,6 +7,7 @@ import { join } from 'node:path';
 import { analyzeAudio, AUDIO_RATE } from '../core/referenceAnalysis';
 import { EVALUATION_ID, type Evaluation, type EvaluationEntry, evaluationEntry, FILTER_MAX_SECONDS, parseEvaluation, parseFilterSpec } from '../core/shortFilter';
 import { type VideoEdges, videoEdges } from '../core/shortMeasure';
+import { deadSilences, frozenRuns } from '../core/speechWarnings';
 import { type AnimEvent, type Cuts, EVENT_FPS, EVENT_SIDE, findAnimations, findCuts } from '../core/styleMeasure';
 import { runFfmpeg } from './referenceAnalyzer';
 import type { StylePiece } from './styles';
@@ -19,6 +20,9 @@ export interface FilterTimes extends Cuts {
   events: AnimEvent[];
   onsets: number[];
   edges: VideoEdges;
+  /** Os trechos [começo, fim] (s) de imagem parada no meio de uma cena e os de silêncio total no meio do vídeo. */
+  freezes: [number, number][];
+  silences: [number, number][];
 }
 
 /** O arquivo de critérios da pessoa, como está no disco (a tela confere e avisa se não servir). */
@@ -52,8 +56,9 @@ export function registerShortFilter(deps: { ffmpegPath: () => string | null; win
       const gray = { w, h, fps: EVENT_FPS, frames };
       const found = findCuts(gray);
       const events = findAnimations(gray, [...found.cuts.map((c) => c.t), ...(Array.isArray(soft) ? soft : []).filter((t) => found.cuts.every((c) => Math.abs(c.t - t) > 0.3))]);
-      const onsets = pcm && pcm.length > AUDIO_RATE * 2 ? analyzeAudio(new Float32Array(pcm.buffer.slice(pcm.byteOffset, pcm.byteOffset + (pcm.length - (pcm.length % 4))))).onsets : [];
-      return { ...found, events, onsets, edges: videoEdges(gray) };
+      const sound = pcm ? new Float32Array(pcm.buffer.slice(pcm.byteOffset, pcm.byteOffset + (pcm.length - (pcm.length % 4)))) : null;
+      const onsets = sound && pcm!.length > AUDIO_RATE * 2 ? analyzeAudio(sound).onsets : [];
+      return { ...found, events, onsets, edges: videoEdges(gray), freezes: frozenRuns(gray, found.cuts.map((c) => c.t)), silences: sound ? deadSilences(sound, AUDIO_RATE) : [] };
     } catch (e) {
       return { error: errorOf(e) };
     }

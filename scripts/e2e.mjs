@@ -11857,6 +11857,48 @@ dropIfOk(pedacos, pedOk);
   check('Legendar pela fala é um passo só do desfazer', undone.length === 1 && undone[0] === 'cap_velha', JSON.stringify(undone));
   await ev(() => window.__diretor.session.redo());
 
+  // A fala com tempo para a IA (get_speech): o mesmo vídeo, da Mídia e da linha do tempo. A voz é a simulada (as
+  // palavras espalhadas em cada trecho com som); o tempo de cada trecho é acertado pelo som de verdade.
+  {
+    const ready = async (args) => {
+      let r = await tool('get_speech', args);
+      for (let i = 0; i < 12 && r.state === 'pending'; i++) r = await tool('get_speech', args);
+      return r;
+    };
+    const daMidia = await ready({ media: 'med_fala', palavras: true });
+    const trechos = (daMidia.frases ?? []).flatMap((f) => f.trechos);
+    const palavras = trechos.flatMap((t) => t.palavras ?? []);
+    const foraDoSom = trechos.filter((t) => !(t.de_s >= 0.4 && t.ate_s <= 3.15) && !(t.de_s >= 5.9 && t.ate_s <= 8.65));
+    check(
+      'get_speech ouve um vídeo da Mídia: frases e trechos curtos só onde há som, com o tempo de cada palavra e a regra de corte',
+      daMidia.state === 'ready' &&
+        daMidia.origem === 'midia' &&
+        // A voz simulada não tem ponto final: é uma frase só, que não se completa, em dois trechos (um por parte com som).
+        daMidia.frases.length === 1 &&
+        daMidia.frases[0].completa === false &&
+        trechos.length === 2 &&
+        foraDoSom.length === 0 &&
+        trechos.every((t) => t.ate_s - t.de_s <= 4.01 && t.fim === 'pausa') &&
+        palavras.length === 2 * vozSimulada.split(' ').length &&
+        palavras.every((w) => w[1] > w[0] && typeof w[2] === 'string') &&
+        // Entre os dois trechos há 3 s de silêncio: o corte ali não precisa ser ouvido. Dentro de cada um o som não para.
+        trechos[0].ouvir_corte === undefined &&
+        trechos[1].de_s - trechos[0].ate_s > 2.5 &&
+        palavras[0][3] === 'colada' &&
+        /frases completas/.test(daMidia.regras),
+      JSON.stringify(daMidia).slice(0, 900),
+    );
+    const daLinha = await ready({ de_s: 5, ate_s: 9 });
+    const naLinha = (daLinha.frases ?? []).flatMap((f) => f.trechos);
+    check(
+      'get_speech sem media ouve a linha do tempo, só no trecho pedido e sem as palavras',
+      daLinha.state === 'ready' && daLinha.origem === 'linha_do_tempo' && naLinha.length >= 1 && naLinha.every((t) => t.de_s >= 5.9 && t.ate_s <= 8.65 && t.palavras === undefined),
+      JSON.stringify(daLinha).slice(0, 600),
+    );
+    const semNome = await tool('get_speech', { media: 'não existe.mp4' });
+    check('get_speech com um nome que não está na Mídia: diz que não achou', semNome.error === 'not_found', JSON.stringify(semNome));
+  }
+
   // Com um trecho marcado (I e O), só ele é legendado: as legendas de antes dele ficam como estavam.
   await ev(() => {
     document.activeElement?.blur?.();
@@ -16907,6 +16949,8 @@ await app.close();
   novo.criterios.push({ codigo: 'S1', bloco: 'som', tipo: 'reforco', criterio: 'O corte cai na batida', como_checar: 'Os cortes ficam junto dos sons fortes', como_obter: ['medir'], segundo_obrigatorio: true, fatos: { obrigatorios: ['batida'], apoio: [] } });
   // Uma regra comprida demais: o leitor corta e avisa na janela, em vez de cortar calado.
   novo.regras_de_julgamento.push('Regra comprida de teste. '.repeat(30));
+  // O V2 vira essencial e continua "perguntar": a IA não dá nota, a tela pergunta ao criador depois da avaliação.
+  Object.assign(novo.criterios.find((c) => c.codigo === 'V2'), { tipo: 'essencial', criterio: 'A fala é clara e soa natural', como_checar: 'Toda frase termina, nenhum corte come palavra, nenhuma pausa parece travamento e a música não cobre a voz. Quem responde é o criador, depois de ouvir o vídeo inteiro' });
   // A primeira prova calculada (chave da 0.3.4): a IA aponta as candidatas e o Diretor calcula o P1 e o P2.
   if (!novo.primeira_prova_calculada) novo.primeira_prova_calculada = JSON.parse(readFileSync(resolve('src', 'core', 'shortFilter', 'filtro-videos-curtos-0.3.4.json'), 'utf8')).primeira_prova_calculada;
   writeFileSync(criterios, '\uFEFF' + JSON.stringify(novo));
@@ -16935,13 +16979,83 @@ await app.close();
       /Primeira prova/.test(provaNaTela) && /imagem/.test(provaNaTela) && /hook com frase/.test(provaNaTela) && /a IA tinha apontado 3s/.test(provaNaTela) && candidatasNaTela.length === 3 && /não mostra/.test(candidatasNaTela[0]) && /mostra o que o hook promete/.test(candidatasNaTela[1]),
     JSON.stringify({ prova: naNova.fatos.primeira_prova, p1: nota(naNova, 'P1'), p2: nota(naNova, 'P2'), provaNaTela, candidatasNaTela, blocos: naNova.blocos }),
   );
+  // A pergunta ao criador e os segundos para ouvir. Um vídeo de 6 s que se mexe o tempo todo, com: a imagem parada de
+  // 2,0 a 2,5 s (o mesmo quadro repetido), um corte de imagem aos 4,0 s com o som soando, uma pausa natural (com o som da
+  // sala) de 1,8 a 2,05 s e o som mudo de verdade de 5,2 a 5,7 s.
+  {
+    const trava = join(pasta, 'fala com travada.mp4');
+    execFileSync(FFMPEG, [
+      '-y', '-loglevel', 'error',
+      '-f', 'lavfi', '-i', 'testsrc2=size=360x640:rate=30:duration=3.5',
+      '-f', 'lavfi', '-i', 'mandelbrot=size=360x640:rate=30',
+      '-f', 'lavfi', '-i', 'sine=frequency=220:sample_rate=48000:duration=6',
+      '-f', 'lavfi', '-i', 'anoisesrc=color=white:amplitude=0.004:sample_rate=48000:duration=6',
+      '-filter_complex',
+      "[0:v]loop=loop=15:size=1:start=60,setpts=N/30/TB[a];[1:v]trim=duration=2,setpts=PTS-STARTPTS,format=yuv420p[b];[a][b]concat=n=2:v=1:a=0[v];" +
+        "[2:a]volume=enable='lt(t,0.3)+between(t,1.8,2.05)':volume=0[voz];[voz][3:a]amix=inputs=2:normalize=0,volume=enable='between(t,5.2,5.7)':volume=0[s]",
+      '-map', '[v]', '-map', '[s]', '-t', '6', '-c:v', 'libx264', '-pix_fmt', 'yuv420p', '-c:a', 'aac', '-b:a', '160k', trava,
+    ]);
+    await T('filter-new').click();
+    const perguntadoNaLinha = (await T('filter-asked').textContent()) ?? '';
+    await pageF.evaluate(async (file) => {
+      const info = await window.diretor.probeMedia(file);
+      window.__diretor.session.dispatch([{ op: 'addMedia', media: { id: 'med_trava', path: file, name: info.name, duration: info.duration, width: info.width, height: info.height, hasAudio: info.hasAudio } }], 'Vídeo com travada');
+    }, trava);
+    await T('filter-source-midia').click();
+    await T('filter-media').selectOption('med_trava');
+    const pedidosAntes = pedidos().length;
+    await T('filter-go').click();
+    if (await T('filter-ask-input').count()) await T('filter-ask-skip').click();
+    await pronto();
+    await T('filter-detail').waitFor({ timeout: 10_000 });
+    const semResposta = (await sf()).current;
+    const vereditoAntes = await T('filter-verdict').getAttribute('data-verdict');
+    const faltaOuvir = (await T('filter-waiting').textContent()) ?? '';
+    const perguntaNaTela = (await T('filter-ask').locator('strong').textContent()) ?? '';
+    const ouvir = await T('filter-listen').locator('li').allTextContents();
+    // Num vídeo já exportado, a lista avisa o que não alcança.
+    const limiteDosAvisos = (await T('filter-listen-limit').textContent()) ?? '';
+    const pedidoDaIa = pedidos().slice(pedidosAntes).map((x) => [x.text, ...(x.args ?? [])].join('\n')).join('\n');
+    await T('filter-ask').scrollIntoViewIfNeeded();
+    await foto('6c-pergunta-ao-criador');
+    const tipos = (semResposta.avisos_de_fala ?? []).map((a) => [a.tipo, a.de_s, a.ate_s]);
+    const perto = (v, alvo) => typeof v === 'number' && Math.abs(v - alvo) <= 0.12;
+    check(
+      'Filtro, pergunta ao criador: a IA não recebe o V2; sem resposta o veredito vale, não é avaliação parcial e mostra "falta ouvir", com a pergunta na tela',
+      /V2 perguntado a você/.test(perguntadoNaLinha) && !/A fala é clara e soa natural/.test(pedidoDaIa) && !nota(semResposta, 'V2') && semResposta.perguntas?.length === 1 && semResposta.perguntas[0].resposta === null && faltaOuvir === 'falta ouvir' && perguntaNaTela === 'Ouviu o vídeo inteiro? A fala soa natural?' && (await T('filter-partial').count()) === 0 && (await T('filter-speech-stop').count()) === 0,
+      JSON.stringify({ perguntadoNaLinha, perguntas: semResposta.perguntas, faltaOuvir, perguntaNaTela, vereditoAntes }),
+    );
+    check(
+      'Filtro, segundos para ouvir: o corte de imagem com a voz soando, a imagem parada por mais de 0,2 s e o silêncio total entram como avisos (a pausa natural não), sem mudar nota',
+      tipos.length === 3 && tipos[0][0] === 'corte_sem_pausa' && perto(tipos[0][1], 4) && tipos[1][0] === 'imagem_parada' && perto(tipos[1][1], 2) && perto(tipos[1][2], 2.5) && tipos[2][0] === 'silencio_total' && perto(tipos[2][1], 5.2) && perto(tipos[2][2], 5.7) && limiteDosAvisos === 'Aqui só vejo cortes de imagem. Cortes só na fala não aparecem.' && ouvir.length === 3 && /corte sem pausa entre as palavras: 4(,0\d)?s/.test(ouvir[0]) && /imagem parada/.test(ouvir[1]) && /silêncio total/.test(ouvir[2]),
+      JSON.stringify({ tipos, ouvir, limiteDosAvisos }),
+    );
+    await T('filter-ask-nao').click();
+    await pageF.waitForFunction(() => window.__diretor.shortFilter.get().current?.perguntas?.[0]?.resposta === 'nao', null, { timeout: 5000 });
+    const comNao = (await sf()).current;
+    const parar = (await T('filter-speech-stop').textContent()) ?? '';
+    const pesou = (await T('filter-why').textContent()) ?? '';
+    const semFaltaOuvir = (await T('filter-waiting').count()) === 0;
+    await foto('6d-nao-poste-antes-de-corrigir-a-fala');
+    const guardadoNao = guardadas().find((e) => e.id === comNao.id);
+    await T('filter-ask-sim').click();
+    await pageF.waitForFunction(() => window.__diretor.shortFilter.get().current?.perguntas?.[0]?.resposta === 'sim', null, { timeout: 5000 });
+    const comSim = (await sf()).current;
+    check(
+      'Filtro, resposta do criador: "não" vale "faltou", pesa no veredito (ajustar ou pior) e mostra "Não poste antes de corrigir a fala"; "sim" vale "passou" e o aviso some; tudo fica guardado',
+      nota(comNao, 'V2')?.nota === 'faltou' && nota(comNao, 'V2').pesa_no_veredito === true && nota(comNao, 'V2').respondida_pelo_criador === true && comNao.veredito !== 'pronto' && parar === 'Não poste antes de corrigir a fala.' && /V2 faltou/.test(pesou) && semFaltaOuvir &&
+        nota(guardadoNao, 'V2')?.nota === 'faltou' && guardadoNao.perguntas[0].resposta === 'nao' &&
+        nota(comSim, 'V2')?.nota === 'passou' && comSim.criterios.filter((c) => c.codigo === 'V2').length === 1 && comSim.veredito === vereditoAntes && (await T('filter-speech-stop').count()) === 0,
+      JSON.stringify({ v2: nota(comNao, 'V2'), vereditoAntes, comNao: comNao.veredito, comSim: comSim.veredito, parar, pesou }),
+    );
+  }
   await T('filter-new').click();
   await T('filter-spec-reset').click();
   await pageF.waitForFunction((v) => document.querySelector('[data-testid=filter-version]')?.textContent === v, embutido.versao, { timeout: 5000 });
   const versoes = (await sf()).entries.map((e) => e.versao_filtro);
   check(
     'Filtro: trocar o arquivo de critérios basta (o errado é recusado dizendo o motivo; o novo traz bloco e critério novos), e cada avaliação guarda a versão com que foi feita',
-    /não foi trocado/.test(erroArquivo ?? '') && continua && /arquivo que você trocou/.test(trocou ?? '') && new RegExp(`${nCriterios + 1} critérios`).test(trocou ?? '') && JSON.stringify(mudancas) === JSON.stringify(embutido.mudancas ?? []) && new RegExp(`"regras_de_julgamento", item ${novo.regras_de_julgamento.length}, passa do tamanho que o Diretor lê \\(600 caracteres\\) e foi cortado`).test(avisoCorte ?? '') && naNova.versao_filtro === proxima && naNova.video.publico_informado === 'quem edita vídeo curto' && nota(naNova, 'S1').bloco_nome === 'Som' && nota(naNova, 'S1').nota === 'nao_observado' && nota(naNova, 'S1').nota_da_ia === 'sem_base' && naNova.limites.some((l) => /S1: Não dá para julgar a batida/.test(l)) && versoes.join() === [proxima, embutido.versao, embutido.versao, embutido.versao].join() && existsSync(join(perfil, 'filtro', 'criterios.json')) === false,
+    /não foi trocado/.test(erroArquivo ?? '') && continua && /arquivo que você trocou/.test(trocou ?? '') && new RegExp(`${nCriterios + 1} critérios`).test(trocou ?? '') && JSON.stringify(mudancas) === JSON.stringify(embutido.mudancas ?? []) && new RegExp(`"regras_de_julgamento", item ${novo.regras_de_julgamento.length}, passa do tamanho que o Diretor lê \\(600 caracteres\\) e foi cortado`).test(avisoCorte ?? '') && naNova.versao_filtro === proxima && naNova.video.publico_informado === 'quem edita vídeo curto' && nota(naNova, 'S1').bloco_nome === 'Som' && nota(naNova, 'S1').nota === 'nao_observado' && nota(naNova, 'S1').nota_da_ia === 'sem_base' && naNova.limites.some((l) => /S1: Não dá para julgar a batida/.test(l)) && versoes.join() === [proxima, proxima, embutido.versao, embutido.versao, embutido.versao].join() && existsSync(join(perfil, 'filtro', 'criterios.json')) === false,
     JSON.stringify({ erroArquivo, continua, trocou, avisoCorte, s1: nota(naNova, 'S1'), versoes }),
   );
   await pageF.keyboard.press('Escape');
@@ -16964,7 +17078,7 @@ await app.close();
   const doisJuntos = await toolF('check_short_video', { media: 'meu reels.mp4', url: 'https://exemplo.com/curto' });
   check(
     'Filtro pelo Claude de fora: avisa da voz antes de rodar, avalia com partial, repete só com again, e lê a lista e uma avaliação inteira, sem nota única',
-    semVoz.state === 'voice_missing' && semVoz.semNota.join() === semFala.join() && feita.state === 'ready' && feita.veredito === 'ajustar' && feita.avaliacao_parcial === true && feita.video.objetivo_informado === 'Conseguir clientes' && mesma.id === feita.id && outra.state === 'ready' && outra.id !== feita.id && listaF.avaliacoes.length === 6 && listaF.versao_do_filtro_em_uso === embutido.versao && umaF.criterios.length === nCriterios && umaF.correcoes.length === 1 && !('nota' in umaF) && doisJuntos.error === 'invalid_param',
+    semVoz.state === 'voice_missing' && semVoz.semNota.join() === semFala.join() && feita.state === 'ready' && feita.veredito === 'ajustar' && feita.avaliacao_parcial === true && feita.video.objetivo_informado === 'Conseguir clientes' && mesma.id === feita.id && outra.state === 'ready' && outra.id !== feita.id && listaF.avaliacoes.length === 7 && listaF.versao_do_filtro_em_uso === embutido.versao && umaF.criterios.length === nCriterios && umaF.correcoes.length === 1 && !('nota' in umaF) && doisJuntos.error === 'invalid_param',
     JSON.stringify({ semVoz: semVoz.state, feita: feita.state ?? feita, mesma: mesma.id === feita.id, outra: outra.state ?? outra, n: listaF.avaliacoes?.length, dois: doisJuntos.error }),
   );
   await cliF.close();
@@ -16985,7 +17099,7 @@ await app.close();
   await appF.evaluate(({ shell }) => (shell.trashItem = async (f) => void (globalThis.__lixeira = f)));
   await T('filter-delete-ok').click();
   const lixoF = await untilMs(() => appF.evaluate(() => globalThis.__lixeira), 5000).then(() => appF.evaluate(() => globalThis.__lixeira));
-  check('Filtro: excluir pergunta com o nome, Cancelar mantém, e a avaliação vai para a Lixeira', /meu reels/.test(tituloF ?? '') && ficaram === 6 && String(lixoF).endsWith(`${outra.id}.json`), JSON.stringify({ tituloF, ficaram, lixoF }));
+  check('Filtro: excluir pergunta com o nome, Cancelar mantém, e a avaliação vai para a Lixeira', /meu reels/.test(tituloF ?? '') && ficaram === 7 && String(lixoF).endsWith(`${outra.id}.json`), JSON.stringify({ tituloF, ficaram, lixoF }));
   await appF.evaluate(({ BrowserWindow }) => BrowserWindow.getAllWindows()[0].setContentSize(960, 700));
   await pageF.waitForTimeout(400);
   await foto('7-estreita');
@@ -18275,13 +18389,20 @@ await app.close();
     JSON.stringify({ aviso: aviso.phoneMarks, lidas, abriu: abriu.state, prop: propC.status ?? propC, mandou, recado, falado, guardadas, sobrou }),
   );
 
-  // Desligar: a nuvem fica vazia, e o celular não entra mais.
+  // Desligar: a nuvem fica vazia, e o celular não entra mais. Mesmo com um estado ainda a caminho na hora de desligar
+  // (a nuvem demora a gravar): o Diretor espera esse envio acabar antes de apagar, senão ele ficaria lá.
   await pc.evaluate(() => window.__diretor.showProjects());
   await pc.getByTestId('phone-open').click();
   await pc.getByTestId('phone-off').click();
+  nuvem.bucket.slow = { key: 'state.json', ms: 700 };
+  const sozinho = await pc.evaluate(() => window.__diretor.phoneStudio.get().info.alone);
+  await pc.evaluate((on) => window.diretor.phoneAlone(on), !sozinho);
+  await pc.waitForTimeout(150);
   await pc.getByTestId('phone-off-ok').click();
   await pc.getByTestId('phone-token').waitFor({ timeout: 15_000 });
-  check('celular: desligar apaga tudo da nuvem', nuvem.bucket.files.size === 0 && !nuvem.state.bucketMade && !nuvem.state.script, JSON.stringify({ sobra: [...nuvem.bucket.files.keys()] }));
+  await pc.waitForTimeout(900);
+  nuvem.bucket.slow = null;
+  check('celular: desligar apaga tudo da nuvem, mesmo com um envio a caminho', nuvem.bucket.files.size === 0 && !nuvem.state.bucketMade && !nuvem.state.script, JSON.stringify({ sobra: [...nuvem.bucket.files.keys()], deposito: nuvem.state.bucketMade }));
   await cel.close();
   await aparelho.close();
   await appC.close();
