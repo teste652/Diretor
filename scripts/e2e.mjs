@@ -16907,6 +16907,8 @@ await app.close();
   novo.criterios.push({ codigo: 'S1', bloco: 'som', tipo: 'reforco', criterio: 'O corte cai na batida', como_checar: 'Os cortes ficam junto dos sons fortes', como_obter: ['medir'], segundo_obrigatorio: true, fatos: { obrigatorios: ['batida'], apoio: [] } });
   // Uma regra comprida demais: o leitor corta e avisa na janela, em vez de cortar calado.
   novo.regras_de_julgamento.push('Regra comprida de teste. '.repeat(30));
+  // A primeira prova calculada (chave da 0.3.4): a IA aponta as candidatas e o Diretor calcula o P1 e o P2.
+  if (!novo.primeira_prova_calculada) novo.primeira_prova_calculada = JSON.parse(readFileSync(resolve('src', 'core', 'shortFilter', 'filtro-videos-curtos-0.3.4.json'), 'utf8')).primeira_prova_calculada;
   writeFileSync(criterios, '\uFEFF' + JSON.stringify(novo));
   await T('filter-spec-pick').click();
   await pageF.waitForFunction((v) => document.querySelector('[data-testid=filter-version]')?.textContent === v, proxima, { timeout: 5000 });
@@ -16921,6 +16923,18 @@ await app.close();
   await pronto();
   await T('filter-detail').waitFor({ timeout: 10_000 });
   const naNova = (await sf()).current;
+  const provaNaTela = (await T('filter-proof').textContent()) ?? '';
+  await T('filter-proof').locator('summary').click();
+  const candidatasNaTela = await T('filter-proof').locator('li').allTextContents();
+  await foto('6b-primeira-prova');
+  check(
+    'Filtro com a primeira prova calculada: a IA aponta as candidatas, o Diretor usa a primeira com "sim", registra a troca e calcula o P1 e o P2',
+    naNova.fatos.primeira_prova?.tipo === 'imagem' && naNova.fatos.primeira_prova.hook_tipo === 'com_frase' && naNova.fatos.primeira_prova.candidatas.length === 3 && naNova.fatos.primeira_prova.troca?.de_s === 3 && Math.abs(naNova.fatos.primeira_prova.s - 1.02) <= 0.35 && naNova.fatos.primeira_mudanca_s === naNova.fatos.primeira_prova.s &&
+      nota(naNova, 'P1').nota === 'passou' && nota(naNova, 'P1').calculada === true && /Nota calculada pelo Diretor/.test(nota(naNova, 'P1').motivo) && nota(naNova, 'P2').nota === 'passou' && /O título OLÁ entra na tela/.test(nota(naNova, 'P2').motivo) &&
+      naNova.limites.some((l) => /A IA apontou a primeira prova aos 3s, mas a primeira imagem que ela marcou com "sim"/.test(l)) && naNova.blocos.find((b) => b.bloco === 'primeira_prova')?.inicio_s === naNova.fatos.primeira_prova.s &&
+      /Primeira prova/.test(provaNaTela) && /imagem/.test(provaNaTela) && /hook com frase/.test(provaNaTela) && /a IA tinha apontado 3s/.test(provaNaTela) && candidatasNaTela.length === 3 && /não mostra/.test(candidatasNaTela[0]) && /mostra o que o hook promete/.test(candidatasNaTela[1]),
+    JSON.stringify({ prova: naNova.fatos.primeira_prova, p1: nota(naNova, 'P1'), p2: nota(naNova, 'P2'), provaNaTela, candidatasNaTela, blocos: naNova.blocos }),
+  );
   await T('filter-new').click();
   await T('filter-spec-reset').click();
   await pageF.waitForFunction((v) => document.querySelector('[data-testid=filter-version]')?.textContent === v, embutido.versao, { timeout: 5000 });

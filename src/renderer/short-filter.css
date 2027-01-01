@@ -49,6 +49,10 @@
 .sf-blocks { display: flex; flex-wrap: wrap; gap: 6px; margin-bottom: 6px; }
 .sf-block { padding: 4px 10px; border-radius: 8px; border: 1px solid var(--line); background: var(--panel-2); color: var(--muted); font-size: 12.5px; }
 .sf-block strong { color: var(--text); }
+.sf-proof { margin-bottom: 6px; font-size: 13px; }
+.sf-proof summary { cursor: pointer; color: var(--muted); }
+.sf-proof summary strong { color: var(--text); }
+.sf-proof ul { margin: 6px 0 0; padding-left: 18px; line-height: 1.6; }
 .sf-fixes { margin: 0; padding-left: 22px; font-size: 13.5px; line-height: 1.5; }
 .sf-fixes li { margin-bottom: 6px; }
 .sf-fixes small { color: var(--muted); }
