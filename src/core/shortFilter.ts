@@ -158,7 +158,12 @@ export interface FilterSpec {
   roteiro_de_criacao: CreationGuide | null;
   /** O que mudou nesta versão, em frases, para quem abre o filtro. */
   mudancas: string[];
-  /** Critérios do arquivo que ficam de fora por enquanto: só se resolvem perguntando ao criador, e o Diretor ainda não tem onde perguntar. */
+  /**
+   * Critérios que só o criador responde ("como_obter" só com "perguntar") e que alguma regra do veredito olha (hoje, os
+   * essenciais): a IA não dá nota, e a tela pergunta depois da avaliação.
+   */
+  perguntados: FilterCriterion[];
+  /** Os outros critérios que só o criador responde: como não mudam o veredito, ficam de fora (nem a IA nem a tela olham). */
   escondidos: { codigo: string; criterio: string }[];
   /** null nos arquivos até a 0.3.3: a IA dá a nota de todos os critérios. */
   primeira_prova_calculada: ComputedProof | null;
@@ -177,10 +182,12 @@ const num = (v: unknown): number | null => (typeof v === 'number' && Number.isFi
 const strings = (v: unknown, max = 2000): string[] => list(v).map((x) => str(x, max)).filter(Boolean);
 const ID = /^[a-z0-9_]{1,40}$/i;
 /**
- * Critério que só se resolve perguntando ao criador ("como_obter" só com "perguntar"). O Diretor ainda não tem onde
- * perguntar, então ele fica escondido: não vai para a IA, não aparece na tela e não entra em conta nenhuma.
+ * Critério que só se resolve perguntando ao criador ("como_obter" só com "perguntar"): não vai para a IA. Se o tipo
+ * dele pesa no veredito, a tela pergunta ao criador (spec.perguntados); se não pesa, fica escondido (spec.escondidos).
  */
 const askedOnly = (c: Pick<FilterCriterion, 'como_obter'>): boolean => c.como_obter.length > 0 && c.como_obter.every((x) => x === 'perguntar');
+/** As notas que a resposta do criador vira: sim, não e vídeo sem fala. */
+const ANSWER_NOTES = ['passou', 'faltou', 'nao_se_aplica'] as const;
 
 /**
  * Confere o arquivo de critérios. Devolve o filtro pronto ou o que está errado, em frases que dá para consertar à mão.
@@ -315,6 +322,11 @@ export function parseFilterSpec(raw: unknown): { spec: FilterSpec; warnings: str
   if (roteiro && !roteiro.passos.length) errors.push('"roteiro_de_criacao" precisa de "passos" (uma frase por passo).');
 
   // A primeira prova calculada: cada chave com o código de um critério diz como o Diretor calcula a nota dele.
+  // Perguntado ao criador: só o critério cujo tipo alguma regra do veredito olha. "Sim" vale "passou" e "não" vale
+  // "faltou"; sem fala no vídeo, "não se aplica".
+  const weighs = new Set(regras.flatMap((x) => (x.se_algum ?? []).map((c) => c.tipo)));
+  const asked = (c: FilterCriterion) => askedOnly(c) && weighs.has(c.tipo);
+  if (criterios.some(asked)) for (const id of ANSWER_NOTES) if (!noteIds.has(id)) errors.push(`Para perguntar ao criador (${criterios.filter(asked).map((c) => c.codigo).join(', ')}), "notas" precisa ter a nota "${id}".`);
   const pp = isObj(r.primeira_prova_calculada) ? r.primeira_prova_calculada : null;
   let prova: ComputedProof | null = null;
   if (pp) {
@@ -388,7 +400,8 @@ export function parseFilterSpec(raw: unknown): { spec: FilterSpec; warnings: str
       modelos_de_hook: modelos,
       roteiro_de_criacao: roteiro,
       mudancas: strings(r.mudancas, 400),
-      escondidos: criterios.filter(askedOnly).map((c) => ({ codigo: c.codigo, criterio: c.criterio })),
+      perguntados: criterios.filter(asked),
+      escondidos: criterios.filter((c) => askedOnly(c) && !asked(c)).map((c) => ({ codigo: c.codigo, criterio: c.criterio })),
       primeira_prova_calculada: prova,
     },
   };
@@ -751,6 +764,8 @@ export interface RatedCriterion {
   faltam?: string[];
   /** true: a nota foi calculada pelo Diretor a partir da primeira prova que a IA apontou (a IA não deu nota). */
   calculada?: boolean;
+  /** true: a nota é a resposta do criador à pergunta da tela (a IA não deu nota). */
+  respondida_pelo_criador?: boolean;
   /**
    * Só nas notas que alguma regra do veredito olha ("faltou", "fraco"): true quando esta nota, neste bloco e neste tipo,
    * pesa no veredito; false quando é só uma sugestão (não muda o veredito). Avaliações antigas não têm.
@@ -1092,6 +1107,57 @@ export function noteOrder(spec: FilterSpec): string[] {
 }
 
 // ---------- a avaliação guardada ----------
+export type CreatorAnswer = 'sim' | 'nao';
+/** Uma pergunta que só o criador responde ("sim" vale "passou"; "não" vale "faltou"). */
+export interface CreatorQuestion {
+  codigo: string;
+  criterio: string;
+  como_checar: string;
+  pergunta: string;
+  resposta: CreatorAnswer | null;
+}
+export type SpeechWarningKind = 'corte_sem_pausa' | 'imagem_parada' | 'silencio_total';
+/** Um segundo (ou trecho) para o criador ouvir com atenção. */
+export interface SpeechWarning {
+  tipo: SpeechWarningKind;
+  de_s: number;
+  ate_s: number | null;
+}
+/** A pergunta do critério que depende da fala. */
+export const SPEECH_QUESTION = 'Ouviu o vídeo inteiro? A fala soa natural?';
+/** Junto do veredito, enquanto o criador não respondeu. */
+export const WAITING_WORDS = 'falta ouvir';
+/** Quando o criador respondeu "não": este não é sugestão. */
+export const SPEECH_STOP = 'Não poste antes de corrigir a fala';
+export const SPEECH_WARNING_WORDS: Record<SpeechWarningKind, string> = { corte_sem_pausa: 'corte sem pausa entre as palavras', imagem_parada: 'imagem parada', silencio_total: 'silêncio total' };
+const questionOf = (c: FilterCriterion): string => (c.fatos.obrigatorios.includes('fala') ? SPEECH_QUESTION : `${c.criterio.replace(/[.?!]+$/, '')}?`);
+/** Falta alguma resposta do criador. Não é avaliação parcial: o veredito vale, mas ainda falta ouvir. */
+export const waitingAnswer = (e: Pick<Evaluation, 'perguntas'>): boolean => (e.perguntas ?? []).some((q) => q.resposta === null);
+/** O criador respondeu "não" a alguma pergunta. */
+export const answeredNo = (e: Pick<Evaluation, 'perguntas'>): boolean => (e.perguntas ?? []).some((q) => q.resposta === 'nao');
+
+/** A nota de um critério perguntado: a resposta do criador ou, num vídeo em que ninguém fala, "não se aplica". */
+function askedNote(spec: FilterSpec, c: FilterCriterion, nota: (typeof ANSWER_NOTES)[number], motivo: string): RatedCriterion {
+  const block = byId(spec.blocos, c.bloco)!;
+  const note = byId(spec.notas, nota)!;
+  return { codigo: c.codigo, bloco: c.bloco, bloco_nome: block.nome, tipo: c.tipo, tipo_nome: byId(spec.tipos, c.tipo)?.nome ?? c.tipo, criterio: c.criterio, criterio_inicial: block.estado === 'inicial', nota: note.id, nota_nome: note.nome, segundo: null, motivo, respondida_pelo_criador: true };
+}
+
+/**
+ * Guarda a resposta do criador a uma pergunta e fecha o veredito de novo, pelas regras do arquivo. Só com o filtro da
+ * mesma versão que fez a avaliação: as regras de outra versão dariam outro veredito para as mesmas notas.
+ */
+export function answerQuestion(spec: FilterSpec, e: Evaluation, codigo: string, resposta: CreatorAnswer): Evaluation | { error: string } {
+  const c = spec.perguntados.find((x) => x.codigo === codigo);
+  if (!(e.perguntas ?? []).some((q) => q.codigo === codigo)) return { error: 'Esta avaliação não tem essa pergunta.' };
+  if (spec.versao !== e.versao_filtro || !c) return { error: `Esta avaliação foi feita com a versão ${e.versao_filtro} do filtro, e a versão em uso é a ${spec.versao}. Avalie o vídeo de novo para responder.` };
+  const said = resposta === 'sim' ? 'sim' : 'não';
+  const rated = askedNote(spec, c, resposta === 'sim' ? 'passou' : 'faltou', `Resposta do criador, depois de ouvir o vídeo: ${said}.`);
+  const criterios = markWeight(spec, [...e.criterios.filter((x) => x.codigo !== codigo).map(({ pesa_no_veredito: _, ...x }) => x), rated]);
+  const v = closeVerdict(spec, criterios);
+  return { ...e, criterios, veredito: v.veredito, veredito_nome: v.nome, avaliacao_parcial: v.parcial, perguntas: e.perguntas!.map((q) => (q.codigo === codigo ? { ...q, resposta } : q)) };
+}
+
 export interface PostResult {
   anotado_em: number;
   link: string;
@@ -1131,6 +1197,10 @@ export interface Evaluation {
   quadros: { s: number; img: string }[];
   /** Os números reais do post, anotados depois. */
   resultado_real: PostResult | null;
+  /** O que só o criador responde, depois de ouvir o vídeo. Sem resposta, o critério não entra em conta nenhuma. */
+  perguntas?: CreatorQuestion[];
+  /** Os segundos que merecem ser ouvidos com atenção. São avisos para o criador, não notas. */
+  avisos_de_fala?: SpeechWarning[];
 }
 export type EvaluationEntry = Pick<Evaluation, 'id' | 'em' | 'titulo' | 'versao_filtro' | 'veredito' | 'veredito_nome' | 'avaliacao_parcial'> & { capa: string | null; origem: SourceKind; resultado: Pick<PostResult, 'link' | 'idade_dias' | 'numeros'> | null };
 
@@ -1138,9 +1208,14 @@ export const EVALUATION_ID = /^ava_[a-z0-9]{6,20}$/;
 export const newEvaluationId = (): string => `ava_${Date.now().toString(36)}${Math.random().toString(36).slice(2, 5).padEnd(3, '0')}`;
 
 /** Junta o que foi medido, o que a IA leu e o veredito numa avaliação pronta para guardar. */
-export function buildEvaluation(spec: FilterSpec, o: { id: string; at: number; title: string; url?: string; facts: MeasuredFacts; reading: AiReading; by: AnsweredBy | null; prints: { s: number; img: string }[] }): Evaluation {
-  const v = closeVerdict(spec, o.reading.criterios);
+export function buildEvaluation(spec: FilterSpec, o: { id: string; at: number; title: string; url?: string; facts: MeasuredFacts; reading: AiReading; by: AnsweredBy | null; prints: { s: number; img: string }[]; warnings?: SpeechWarning[] }): Evaluation {
   const m = o.facts;
+  // O que só o criador responde: com a fala ouvida e ninguém falando, o critério da fala não se aplica; no resto, vira
+  // pergunta e fica fora das contas até a resposta.
+  const silent = (c: FilterCriterion) => c.fatos.obrigatorios.includes('fala') && m.fala !== null && m.fala.length === 0;
+  const rated = [...o.reading.criterios, ...spec.perguntados.filter(silent).map((c) => askedNote(spec, c, 'nao_se_aplica', 'Ninguém fala no vídeo.'))];
+  const perguntas: CreatorQuestion[] = spec.perguntados.filter((c) => !silent(c)).map((c) => ({ codigo: c.codigo, criterio: c.criterio, como_checar: c.como_checar, pergunta: questionOf(c), resposta: null }));
+  const v = closeVerdict(spec, rated);
   return {
     v: 1,
     id: o.id,
@@ -1151,7 +1226,7 @@ export function buildEvaluation(spec: FilterSpec, o: { id: string; at: number; t
     video: { duracao_s: r2(m.duracao_s), largura: m.largura, altura: m.altura, formato: o.reading.formato, formato_nome: o.reading.formato_nome, formato_confianca: o.reading.formato_confianca, publico_informado: m.publico || null, objetivo_informado: m.objetivo || null, formato_pretendido: m.formato_pretendido || null },
     fatos: { fim_da_frase_do_hook_s: o.reading.fim_da_frase_do_hook_s, primeira_mudanca_s: o.reading.primeira_mudanca_s, primeira_mudanca_aproximada: o.reading.primeira_mudanca_aproximada, ...(o.reading.primeira_prova ? { primeira_prova: o.reading.primeira_prova } : {}), texto_inicial: o.reading.texto_inicial, audio_analisado: m.fala !== null, textos_lidos: o.reading.textos_lidos, medidos: m },
     blocos: o.reading.blocos,
-    criterios: markWeight(spec, o.reading.criterios),
+    criterios: markWeight(spec, rated),
     ordem_das_notas: noteOrder(spec),
     notas_sem_segundo: spec.notas.filter((n) => n.sem_segundo).map((n) => n.id),
     veredito: v.veredito,
@@ -1164,6 +1239,9 @@ export function buildEvaluation(spec: FilterSpec, o: { id: string; at: number; t
     por: o.by,
     quadros: o.prints,
     resultado_real: null,
+    ...(perguntas.length ? { perguntas } : {}),
+    // Os avisos acompanham a pergunta da fala: sem ela (ninguém fala, ou o filtro não pergunta), não há o que ouvir.
+    ...(perguntas.length && o.warnings?.length ? { avisos_de_fala: o.warnings } : {}),
   };
 }
 
@@ -1238,6 +1316,15 @@ export function parseEvaluation(v: unknown): Evaluation | null {
   const res = isObj(s.resultado_real) ? s.resultado_real : null;
   const origem = obj(s.origem);
   const url = str(origem.url, 2000);
+  const perguntas: CreatorQuestion[] = list(s.perguntas).flatMap((q) => {
+    const x = obj(q);
+    return str(x.codigo, 12) && line(x.pergunta, 200) ? [{ codigo: str(x.codigo, 12), criterio: line(x.criterio, 200), como_checar: line(x.como_checar, 400), pergunta: line(x.pergunta, 200), resposta: x.resposta === 'sim' || x.resposta === 'nao' ? x.resposta : null }] : [];
+  });
+  const avisos: SpeechWarning[] = list(s.avisos_de_fala).flatMap((a) => {
+    const x = obj(a);
+    const tipo = str(x.tipo, 40) as SpeechWarningKind;
+    return tipo in SPEECH_WARNING_WORDS && num(x.de_s) !== null ? [{ tipo, de_s: num(x.de_s)!, ate_s: num(x.ate_s) }] : [];
+  });
   return {
     v: 1,
     id: s.id,
@@ -1251,7 +1338,7 @@ export function parseEvaluation(v: unknown): Evaluation | null {
     criterios: s.criterios.flatMap((c) => {
       const x = obj(c);
       const faltam = strings(x.faltam, 40);
-      return str(x.codigo, 12) ? [{ codigo: str(x.codigo, 12), bloco: str(x.bloco, 40), bloco_nome: line(x.bloco_nome, 60), tipo: str(x.tipo, 40), tipo_nome: line(x.tipo_nome, 40), criterio: line(x.criterio, 200), nota: str(x.nota, 40), nota_nome: line(x.nota_nome, 40), segundo: sec(x.segundo), motivo: line(x.motivo, 600), criterio_inicial: x.criterio_inicial === true, ...(str(x.nota_da_ia, 40) ? { nota_da_ia: str(x.nota_da_ia, 40) } : {}), ...(faltam.length ? { faltam } : {}), ...(typeof x.pesa_no_veredito === 'boolean' ? { pesa_no_veredito: x.pesa_no_veredito } : {}), ...(x.calculada === true ? { calculada: true } : {}) }] : [];
+      return str(x.codigo, 12) ? [{ codigo: str(x.codigo, 12), bloco: str(x.bloco, 40), bloco_nome: line(x.bloco_nome, 60), tipo: str(x.tipo, 40), tipo_nome: line(x.tipo_nome, 40), criterio: line(x.criterio, 200), nota: str(x.nota, 40), nota_nome: line(x.nota_nome, 40), segundo: sec(x.segundo), motivo: line(x.motivo, 600), criterio_inicial: x.criterio_inicial === true, ...(str(x.nota_da_ia, 40) ? { nota_da_ia: str(x.nota_da_ia, 40) } : {}), ...(faltam.length ? { faltam } : {}), ...(typeof x.pesa_no_veredito === 'boolean' ? { pesa_no_veredito: x.pesa_no_veredito } : {}), ...(x.calculada === true ? { calculada: true } : {}), ...(x.respondida_pelo_criador === true ? { respondida_pelo_criador: true } : {}) }] : [];
     }),
     ordem_das_notas: strings(s.ordem_das_notas, 40),
     notas_sem_segundo: strings(s.notas_sem_segundo, 40),
@@ -1265,6 +1352,8 @@ export function parseEvaluation(v: unknown): Evaluation | null {
     por: isObj(s.por) ? (s.por as unknown as AnsweredBy) : null,
     quadros: list(s.quadros).flatMap((p) => (IMAGE.test(String(obj(p).img)) ? [{ s: num(obj(p).s) ?? 0, img: String(obj(p).img) }] : [])),
     resultado_real: res ? parsePostResult(res) : null,
+    ...(perguntas.length ? { perguntas } : {}),
+    ...(avisos.length ? { avisos_de_fala: avisos } : {}),
   };
 }
 
@@ -1313,7 +1402,8 @@ export function reportText(e: Evaluation): string {
     `FILTRO DE VÍDEOS CURTOS, versão ${e.versao_filtro}`,
     `${e.titulo} (${secText(e.video.duracao_s)})`,
     '',
-    `VEREDITO: ${e.veredito_nome}${e.avaliacao_parcial ? ' (avaliação parcial)' : ''}`,
+    `VEREDITO: ${e.veredito_nome}${e.avaliacao_parcial ? ' (avaliação parcial)' : ''}${waitingAnswer(e) ? ` (${WAITING_WORDS})` : ''}`,
+    ...(answeredNo(e) ? [`${SPEECH_STOP}.`] : []),
     ...(verdictWhy(e).pesou ? [`Pesou no veredito: ${verdictWhy(e).pesou}.`] : []),
     ...(verdictWhy(e).sugestoes ? [`Sugestões, sem mudar o veredito: ${verdictWhy(e).sugestoes}.`] : []),
     ...(e.resumo ? [e.resumo] : []),
@@ -1325,6 +1415,8 @@ export function reportText(e: Evaluation): string {
     '',
     'NOTAS (bloco | código | nota | segundo | motivo)',
     ...sortedCriteria(e).map((c) => `${c.bloco_nome} | ${c.codigo} ${c.criterio} | ${c.nota_nome}${c.pesa_no_veredito === false ? ' (sugestão)' : ''}${c.criterio_inicial ? ' (critério inicial)' : ''} | ${criterionSecond(e, c) || 'sem segundo'} | ${c.motivo}`),
+    ...(e.perguntas?.length ? ['', 'PERGUNTA AO CRIADOR', ...e.perguntas.map((q) => `${q.codigo} ${q.pergunta} ${q.resposta === null ? 'Sem resposta ainda.' : q.resposta === 'sim' ? 'Sim.' : 'Não.'}`)] : []),
+    ...(e.avisos_de_fala?.length ? ['PARA OUVIR COM ATENÇÃO (avisos, não são notas)', ...warningLines(e.avisos_de_fala).map((l) => `- ${l}`)] : []),
     '',
     'CORREÇÕES',
     ...(e.correcoes.length ? e.correcoes.map((c) => `${c.prioridade}. ${c.o_que_fazer}${c.origem_s ? ` (trecho de ${secText(c.origem_s[0])} a ${secText(c.origem_s[1])}${c.destino_s !== null ? `, para ${secText(c.destino_s)}` : ''})` : ''}`) : ['Nenhuma.']),
@@ -1337,6 +1429,14 @@ export function reportText(e: Evaluation): string {
   return out.join('\n');
 }
 
+/** Os avisos em frases, um tipo por linha: "corte sem pausa entre as palavras: 3,2s, 7,9s". */
+export function warningLines(list: SpeechWarning[]): string[] {
+  return (Object.keys(SPEECH_WARNING_WORDS) as SpeechWarningKind[]).flatMap((k) => {
+    const of = list.filter((a) => a.tipo === k);
+    return of.length ? [`${SPEECH_WARNING_WORDS[k]}: ${of.map((a) => (a.ate_s === null ? secText(a.de_s) : `${secText(a.de_s)} a ${secText(a.ate_s)}`)).join(', ')}`] : [];
+  });
+}
+
 /** O mesmo resultado em JSON, no formato do estudo (seção 8.2), sem as imagens. */
 export function evaluationJson(e: Evaluation): Record<string, unknown> {
   return {
@@ -1344,9 +1444,11 @@ export function evaluationJson(e: Evaluation): Record<string, unknown> {
     video: { duracao_s: e.video.duracao_s, formato: e.video.formato || null, formato_confianca: e.video.formato_confianca, publico_informado: e.video.publico_informado, objetivo_informado: e.video.objetivo_informado },
     fatos: { fim_da_frase_do_hook_s: e.fatos.fim_da_frase_do_hook_s, primeira_mudanca_s: e.fatos.primeira_mudanca_s, primeira_mudanca_aproximada: e.fatos.primeira_mudanca_aproximada, ...(e.fatos.primeira_prova ? { primeira_prova: e.fatos.primeira_prova } : {}), texto_inicial: e.fatos.texto_inicial, audio_analisado: e.fatos.audio_analisado, mudancas_medidas_s: e.fatos.medidos.mudancas.map((c) => c.s), cortes: e.fatos.medidos.cortes.length },
     blocos: e.blocos.map((b) => ({ bloco: b.bloco, inicio_s: b.inicio_s, fim_s: b.fim_s })),
-    criterios: e.criterios.map((c) => ({ codigo: c.codigo, bloco: c.bloco, tipo: c.tipo, nota: c.nota, ...(c.nota_da_ia ? { nota_da_ia: c.nota_da_ia } : {}), segundo: c.segundo, motivo: c.motivo, criterio_inicial: c.criterio_inicial, ...(c.pesa_no_veredito !== undefined ? { pesa_no_veredito: c.pesa_no_veredito } : {}) })),
+    criterios: e.criterios.map((c) => ({ codigo: c.codigo, bloco: c.bloco, tipo: c.tipo, nota: c.nota, ...(c.nota_da_ia ? { nota_da_ia: c.nota_da_ia } : {}), segundo: c.segundo, motivo: c.motivo, criterio_inicial: c.criterio_inicial, ...(c.pesa_no_veredito !== undefined ? { pesa_no_veredito: c.pesa_no_veredito } : {}), ...(c.respondida_pelo_criador ? { respondida_pelo_criador: true } : {}) })),
     veredito: e.veredito,
     avaliacao_parcial: e.avaliacao_parcial,
+    ...(e.perguntas?.length ? { perguntas: e.perguntas.map((q) => ({ codigo: q.codigo, pergunta: q.pergunta, resposta: q.resposta })), falta_ouvir: waitingAnswer(e), ...(answeredNo(e) ? { aviso: SPEECH_STOP } : {}) } : {}),
+    ...(e.avisos_de_fala?.length ? { avisos_de_fala: e.avisos_de_fala } : {}),
     resumo: e.resumo,
     correcoes: e.correcoes,
     limites: e.limites,

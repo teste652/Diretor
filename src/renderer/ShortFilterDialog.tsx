@@ -3,7 +3,7 @@
 // shortFilterStudio.ts; os critérios, num arquivo de dados com versão (src/core/shortFilter/filtro-videos-curtos-<versão>.json).
 import { useEffect, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore } from 'react';
 import { projectDuration } from '../core/model';
-import { criterionSecond, type Evaluation, type EvaluationEntry, evaluationJson, FILTER_MAX_SECONDS, HOOK_WORDS, postIndicators, reportText, secText, sortedCriteria, SOURCE_WORDS, verdictWhy } from '../core/shortFilter';
+import { answeredNo, criterionSecond, type Evaluation, type EvaluationEntry, evaluationJson, FILTER_MAX_SECONDS, HOOK_WORDS, postIndicators, reportText, secText, sortedCriteria, SOURCE_WORDS, SPEECH_STOP, verdictWhy, waitingAnswer, WAITING_WORDS, warningLines } from '../core/shortFilter';
 import { answeredByText } from '../shared/aiModels';
 import { AskModel } from './AskModel';
 import { studio } from './coverStudio';
@@ -327,9 +327,15 @@ function SpecLine() {
       <span>
         Critérios: versão <strong data-testid="filter-version">{s.spec.versao}</strong> ({s.specFrom === 'arquivo' ? 'arquivo que você trocou' : 'os que vêm com o Diretor'}) · {s.spec.criterios.length} critérios
         {s.spec.escondidos.length > 0 && (
-          <span title={`${s.spec.escondidos.map((c) => `${c.codigo} (${c.criterio})`).join(', ')}: só se resolve com a resposta do criador, e o Diretor ainda não tem onde perguntar. Fica de fora da avaliação.`} data-testid="filter-hidden">
+          <span title={`${s.spec.escondidos.map((c) => `${c.codigo} (${c.criterio})`).join(', ')}: só se resolve com a resposta do criador e, nesta versão do filtro, não muda o veredito. Fica de fora da avaliação.`} data-testid="filter-hidden">
             {' '}
             · {s.spec.escondidos.map((c) => c.codigo).join(', ')} {s.spec.escondidos.length === 1 ? 'escondido' : 'escondidos'}
+          </span>
+        )}
+        {s.spec.perguntados.length > 0 && (
+          <span title="A IA não dá nota a este critério: depois da avaliação, a tela pergunta a você." data-testid="filter-asked">
+            {' '}
+            · {s.spec.perguntados.map((c) => c.codigo).join(', ')} {s.spec.perguntados.length === 1 ? 'perguntado' : 'perguntados'} a você
           </span>
         )}
       </span>
@@ -479,7 +485,17 @@ function Detail({ e, onDelete }: { e: Evaluation; onDelete: (x: EvaluationEntry)
               avaliação parcial
             </span>
           )}
+          {waitingAnswer(e) && (
+            <span className="sf-tag warn" title="O veredito vale para o que a IA viu. Falta você ouvir o vídeo inteiro e responder à pergunta abaixo." data-testid="filter-waiting">
+              {WAITING_WORDS}
+            </span>
+          )}
         </div>
+        {answeredNo(e) && (
+          <p className="sf-stop" data-testid="filter-speech-stop">
+            {SPEECH_STOP}.
+          </p>
+        )}
         {why.pesou && (
           <p className="sf-why" data-testid="filter-why">
             Pesou no veredito: {why.pesou}.
@@ -492,6 +508,40 @@ function Detail({ e, onDelete }: { e: Evaluation; onDelete: (x: EvaluationEntry)
         )}
         {e.resumo && <p>{e.resumo}</p>}
       </div>
+
+      {e.perguntas?.map((q) => {
+        const other = spec.versao !== e.versao_filtro;
+        const lines = warningLines(e.avisos_de_fala ?? []);
+        return (
+          <div key={q.codigo} className={`sf-ask ${q.resposta ?? 'open'}`} data-testid="filter-ask" data-answer={q.resposta ?? ''}>
+            <div className="sf-ask-top">
+              <strong>{q.pergunta}</strong>
+              <span className="sf-ask-btns" title={other ? `Esta avaliação foi feita com a versão ${e.versao_filtro} do filtro. Avalie o vídeo de novo para responder.` : undefined}>
+                <button className={`btn small ${q.resposta === 'sim' ? 'primary' : ''}`} aria-pressed={q.resposta === 'sim'} disabled={other} onClick={() => void shortFilter.answer(e.id, q.codigo, 'sim')} data-testid="filter-ask-sim">
+                  Sim
+                </button>
+                <button className={`btn small ${q.resposta === 'nao' ? 'primary' : ''}`} aria-pressed={q.resposta === 'nao'} disabled={other} onClick={() => void shortFilter.answer(e.id, q.codigo, 'nao')} data-testid="filter-ask-nao">
+                  Não
+                </button>
+              </span>
+            </div>
+            <p className="hint">
+              {q.codigo} · {q.criterio}. {q.como_checar}.
+            </p>
+            {lines.length > 0 && (
+              <div className="sf-listen" data-testid="filter-listen">
+                <p>Ouça com atenção estes segundos (são avisos, não notas):</p>
+                <ul>
+                  {lines.map((l) => (
+                    <li key={l}>{l}</li>
+                  ))}
+                </ul>
+                {e.origem.tipo !== 'projeto' && e.avisos_de_fala?.some((a) => a.tipo === 'corte_sem_pausa') && <p className="hint">Num vídeo pronto o Diretor só enxerga o corte da imagem: uma troca de imagem com a fala corrida também aparece aqui. Avaliando o projeto aberto, ele avisa só os cortes da fala.</p>}
+              </div>
+            )}
+          </div>
+        );
+      })}
 
       {e.quadros.length > 0 && (
         <div className={`st-prints sf-prints ${tall ? 'tall' : ''}`}>

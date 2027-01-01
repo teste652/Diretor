@@ -8,9 +8,11 @@ import { AUDIO_BITRATE, draftFormat, hasAudio as projectHasAudio, videoBitrate }
 import { type MediaItem, type Project, projectDuration } from '../core/model';
 import { coveredTexts } from '../core/safeArea';
 import {
+  answerQuestion,
   aroundChange,
   buildEvaluation,
   builtInSpec,
+  type CreatorAnswer,
   type Evaluation,
   type EvaluationEntry,
   FILTER_MAX_SECONDS,
@@ -32,12 +34,17 @@ import {
   retryNote,
   secText,
   type SheetNote,
+  type SpeechWarning,
   startTimes,
   versionCompare,
 } from '../core/shortFilter';
+import { STT_RATE, speechSpans } from '../core/autoCaptions';
+import { type CutPoint, cutsWithoutPause, soundCuts, speechWarnings } from '../core/speechWarnings';
 import { withCuts } from '../core/styleMeasure';
 import type { DownloadEvent } from '../main/downloader';
+import type { FilterTimes } from '../main/shortFilter';
 import type { StylePiece } from '../main/styles';
+import { timelineAudio } from './autoCaptions';
 import type { AiKind } from '../shared/aiModels';
 import { studio } from './coverStudio';
 import { downloads, initDownloads } from './downloads';
@@ -134,6 +141,7 @@ interface Material {
   text: string;
   jpegs: Uint8Array[];
   prints: { s: number; img: string }[];
+  warnings: SpeechWarning[];
 }
 
 async function work(title: string, first: Partial<Record<FilterStep, StepState>>, fn: (alive: () => void) => Promise<Evaluation>): Promise<Evaluation | null> {
@@ -266,14 +274,16 @@ async function renderProject(p: Project, dest: string, alive: () => void): Promi
 }
 
 type Speech = Pick<MeasuredFacts, 'fala' | 'fala_obs'>;
+/** A fala e o som de onde ela saiu (16 kHz), para conferir os cortes. */
+type Heard = Speech & { pcm: Float32Array | null };
 
 /** A fala com o tempo, se a voz do Diretor já está no computador (ela tem 670 MB: não é baixada só por isto). */
-async function listen(p: StylePiece, alive: () => void): Promise<Speech> {
+async function listen(p: StylePiece, alive: () => void): Promise<Heard> {
   const api = window.diretor!;
   const cfg = await api.voiceConfig();
   if (!cfg.simulated && !cfg.ready) {
     setStep('fala', { state: 'skip', note: 'a voz do Diretor não está baixada' });
-    return { fala: null, fala_obs: 'a voz do Diretor não está baixada' };
+    return { fala: null, fala_obs: 'a voz do Diretor não está baixada', pcm: null };
   }
   setStep('fala', { state: 'doing' });
   try {
@@ -285,12 +295,12 @@ async function listen(p: StylePiece, alive: () => void): Promise<Speech> {
     alive();
     const fala = segs.filter((s) => s.text.trim()).map((s) => ({ de_s: Math.round((s.start ?? 0) * 100) / 100, ate_s: s.end === null ? null : Math.round(s.end * 100) / 100, texto: s.text.trim() }));
     setStep('fala', fala.length ? DONE : { state: 'skip', note: 'ninguém fala' });
-    return { fala, fala_obs: fala.length ? '' : 'ninguém fala no vídeo' };
+    return { fala, fala_obs: fala.length ? '' : 'ninguém fala no vídeo', pcm: got.pcm };
   } catch (e) {
     if (e instanceof Halt) throw e;
     // Sem a fala o resto continua valendo: os critérios que dependem dela ficam como "não observado".
     setStep('fala', { state: 'skip', note: 'não consegui ouvir' });
-    return { fala: null, fala_obs: 'não consegui ouvir o som do vídeo' };
+    return { fala: null, fala_obs: 'não consegui ouvir o som do vídeo', pcm: null };
   }
 }
 
@@ -313,6 +323,35 @@ function projectTexts(p: Project, w: number, h: number): Pick<MeasuredFacts, 'te
 }
 
 /** Mede o vídeo e monta o que vai para a IA. */
+/**
+ * Os segundos para o criador ouvir com atenção. Num projeto, os cortes são os da própria fala (onde cada pedaço dela
+ * começa e acaba), conferidos no som só da voz. Num vídeo pronto só se conhece o corte da imagem, conferido no som todo.
+ */
+async function warningsOf(pictureCuts: number[], fine: Pick<FilterTimes, 'freezes' | 'silences'>, fala: NonNullable<MeasuredFacts['fala']>, heard: Float32Array | null, duration: number, project: Project | undefined, alive: () => void): Promise<SpeechWarning[]> {
+  let cuts: CutPoint[] = pictureCuts.map((t) => ({ t }));
+  let sound = heard;
+  if (project) {
+    const voice = speechSpans(project, 0, duration);
+    if (voice.fromMusic || !voice.spans.length) cuts = [];
+    else {
+      cuts = soundCuts(voice.spans);
+      let live = true;
+      sound = cuts.length
+        ? await timelineAudio(voice.spans, 0, duration, () => {
+            try {
+              alive();
+            } catch {
+              live = false;
+            }
+            return live;
+          }).catch(() => null)
+        : null;
+      alive();
+    }
+  }
+  return speechWarnings({ cuts: sound && cuts.length ? cutsWithoutPause(sound, STT_RATE, cuts, fala) : [], freezes: fine.freezes ?? [], silences: fine.silences ?? [] });
+}
+
 async function read(spec: FilterSpec, p: StylePiece, o: { origem: MeasuredFacts['origem']; title: string; url?: string; hasAudio: boolean; once: boolean; project?: Project; form: FilterForm }, alive: () => void): Promise<Material> {
   const api = window.diretor!;
   setStep('medir', { state: 'doing' });
@@ -380,7 +419,9 @@ async function read(spec: FilterSpec, p: StylePiece, o: { origem: MeasuredFacts[
   }
   setStep('quadros', { state: 'done', note: `${start.length + rest.length + shown.length * 2} quadros` });
 
-  const speech: Speech = o.hasAudio ? await listen(p, alive) : (setStep('fala', { state: 'skip', note: 'o vídeo não tem som' }), { fala: [], fala_obs: 'o vídeo não tem som' });
+  const { pcm: heard, ...speech }: Heard = o.hasAudio ? await listen(p, alive) : (setStep('fala', { state: 'skip', note: 'o vídeo não tem som' }), { fala: [], fala_obs: 'o vídeo não tem som', pcm: null });
+  alive();
+  const warnings = spec.perguntados.length && speech.fala?.length ? await warningsOf(a.passages.filter((x) => x.type === 'corte').map((x) => x.t), fine, speech.fala, heard, duration, o.project, alive) : [];
   alive();
   const facts: MeasuredFacts = {
     origem: o.origem,
@@ -406,7 +447,7 @@ async function read(spec: FilterSpec, p: StylePiece, o: { origem: MeasuredFacts[
   const pick = <T,>(l: T[], n: number): T[] => (l.length <= n ? l : Array.from({ length: n }, (_, i) => l[Math.round((i * (l.length - 1)) / (n - 1))]));
   const keep = [...pick(start.slice(0, 5), 3), ...pick(rest, 3)];
   const prints = await Promise.all(keep.map(async (x) => ({ s: x.t, img: await shrink(x.img, 220) })));
-  return { spec, title: o.title, ...(o.url ? { url: o.url } : {}), facts, pre, text: filterPrompt(spec, facts, o.title, sheets, pre), jpegs, prints };
+  return { spec, title: o.title, ...(o.url ? { url: o.url } : {}), facts, pre, text: filterPrompt(spec, facts, o.title, sheets, pre), jpegs, prints, warnings };
 }
 
 /** A IA dá as notas; o veredito é conta; a avaliação é guardada com a versão do filtro. */
@@ -435,7 +476,7 @@ async function judge(m: Material, alive: () => void): Promise<Evaluation> {
     got = parseAnswer(m.spec, r.text, m.facts, m.pre, true);
     if ('error' in got) throw new Halt({ message: got.error, kind, again: true });
   }
-  const made = buildEvaluation(m.spec, { id: newEvaluationId(), at: Date.now(), title: m.title, url: m.url, facts: m.facts, reading: got.reading, by: r.by, prints: m.prints });
+  const made = buildEvaluation(m.spec, { id: newEvaluationId(), at: Date.now(), title: m.title, url: m.url, facts: m.facts, reading: got.reading, by: r.by, prints: m.prints, warnings: m.warnings });
   const saved = await api.filterSave(made);
   if ('error' in saved) throw new Halt({ message: saved.error, again: true });
   setStep('ia', DONE);
@@ -603,6 +644,21 @@ export const shortFilter = {
       return false;
     }
     if (state.current?.id === id) set({ current: next });
+    await shortFilter.refresh();
+    return true;
+  },
+  /** A resposta do criador a uma pergunta (sim ou não): entra na avaliação guardada e o veredito é fechado de novo. */
+  async answer(id: string, codigo: string, resposta: CreatorAnswer): Promise<boolean> {
+    const api = window.diretor!;
+    const e = state.current?.id === id ? state.current : await api.filterLoad(id);
+    if (!e) return false;
+    const next = answerQuestion(state.spec, e, codigo, resposta);
+    const r = 'error' in next ? next : await api.filterSave(next);
+    if ('error' in r) {
+      showToast(r.error, true);
+      return false;
+    }
+    if (state.current?.id === id) set({ current: next as Evaluation });
     await shortFilter.refresh();
     return true;
   },

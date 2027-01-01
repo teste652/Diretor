@@ -4,6 +4,10 @@ Este arquivo registra mudanças para quem usa o Diretor e para continuar o traba
 
 ## Ainda não publicado
 
+- **Filtro de Vídeos Curtos, pergunta ao criador:** quando o arquivo de critérios traz um critério essencial que só o criador responde (a fala clara e natural), a IA não dá nota a ele e a tela da avaliação pergunta: **Ouviu o vídeo inteiro? A fala soa natural?**
+  - Sem resposta, o veredito vale e aparece **falta ouvir** ao lado dele (não conta como avaliação parcial). **Não** vale "faltou" e mostra **Não poste antes de corrigir a fala**; **Sim** vale "passou". Num vídeo em que ninguém fala, o critério não se aplica.
+  - **Segundos para ouvir com atenção** (avisos, não notas): corte que cai no meio da fala sem pausa, imagem parada por mais de 0,2 s no meio de uma cena e silêncio total no meio do vídeo. Avaliando o projeto aberto, valem os cortes da própria fala; num vídeo pronto, só dá para ver o corte da imagem.
+  - Os arquivos até a 0.3.4 não mudam: neles o V2 continua de fora.
 - **A IA sabe em que segundo cada coisa é falada** (`get_speech`): ela ouve a fala de um vídeo da Mídia ou da linha do tempo, com a voz do próprio Diretor (nada sai do computador), e recebe a fala dividida de dois jeitos.
   - **Trechos curtos** (até a vírgula, uma pausa de 0,25 s ou 4 s): para achar o segundo certo de cada coisa. Antes um trecho chegava a 10 s.
   - **Frases completas** (até o ponto final): só nas divisas entre elas a IA corta ou muda um pedaço de lugar. Corte numa vírgula é só proposta, com aviso.

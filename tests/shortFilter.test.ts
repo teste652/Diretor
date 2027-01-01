@@ -7,6 +7,8 @@ import v032 from '../src/core/shortFilter/filtro-videos-curtos-0.3.2.json';
 import v033 from '../src/core/shortFilter/filtro-videos-curtos-0.3.3.json';
 import v034 from '../src/core/shortFilter/filtro-videos-curtos-0.3.4.json';
 import {
+  answeredNo,
+  answerQuestion,
   aroundChange,
   buildEvaluation,
   builtInSpec,
@@ -33,6 +35,10 @@ import {
   preJudge,
   profileMedian,
   reportText,
+  SPEECH_QUESTION,
+  SPEECH_STOP,
+  waitingAnswer,
+  warningLines,
   restTimes,
   retryNote,
   sortedCriteria,
@@ -568,6 +574,120 @@ describe('a resposta da IA', () => {
       expect(text).toContain('- 2,5s: Animação do 1% crescendo. Mostra o que o hook promete? Sim.');
       // Avaliação feita com um arquivo de antes: nada disso aparece.
       expect(reportText(buildEvaluation(spec, { id: 'ava_teste02', at: 1, title: 'x', facts: m, reading: (read(m, answer()) as any).reading, by: null, prints: [] }))).not.toContain('PRIMEIRA PROVA');
+    });
+  });
+
+  describe('pergunta ao criador (V2 essencial com "perguntar")', () => {
+    // O arquivo ainda não existe: é a 0.3.4 com as mudanças que o Bruno ditou para o V2 (a versão final sai depois do teste).
+    const draft = () => {
+      const raw = JSON.parse(JSON.stringify(v034));
+      raw.versao = '0.3.4-rascunho';
+      const v2 = raw.criterios.find((c: any) => c.codigo === 'V2');
+      Object.assign(v2, { tipo: 'essencial', criterio: 'A fala é clara e soa natural', como_checar: 'Toda frase termina, nenhum corte come palavra, nenhuma pausa parece travamento e a música não cobre a voz. Quem responde é o criador, depois de ouvir o vídeo inteiro' });
+      return raw;
+    };
+    const sq = parsed(draft()).spec;
+    const image = { hook_tipo: 'com_frase', candidatas: [{ segundo: 2.5, o_que_aparece: 'Animação do 1% crescendo.', mostra_o_que_o_hook_promete: 'sim' }], primeira_prova_s: 2.5, primeira_prova_tipo: 'imagem' };
+    const made = (m = facts(), over: Parameters<typeof answerFor>[1] = {}, warnings?: Parameters<typeof buildEvaluation>[1]['warnings']) => {
+      const r = parseAnswer(sq, answerFor(sq, { P1: null, P2: null, ...over }, { fatos: { fim_da_frase_do_hook_s: 2.4, texto_inicial: 'Quanto vale 1%?', ...image } }), m, preJudge(sq, m));
+      if (!('reading' in r)) throw new Error(r.error);
+      return buildEvaluation(sq, { id: 'ava_pergunta1', at: 1, title: 'Equity', facts: m, reading: r.reading, by: null, prints: [], ...(warnings ? { warnings } : {}) });
+    };
+    const done = (r: ReturnType<typeof answerQuestion>): Evaluation => {
+      if ('error' in r) throw new Error(r.error);
+      return r;
+    };
+
+    it('o critério perguntado não vai para a IA; nos arquivos até a 0.3.4 o V2 (reforço) continua escondido', () => {
+      expect(sq.perguntados.map((c) => c.codigo)).toEqual(['V2']);
+      expect(sq.escondidos).toEqual([]);
+      expect(sq.criterios.some((c) => c.codigo === 'V2')).toBe(false);
+      expect(filterInstructions(sq)).not.toContain('A fala é clara e soa natural');
+      const old = parsed(v034).spec;
+      expect(old.perguntados).toEqual([]);
+      expect(old.escondidos.map((c) => c.codigo)).toEqual(['V2']);
+    });
+
+    it('sem resposta: o veredito vale, a avaliação não fica parcial e mostra "falta ouvir"', () => {
+      const e = made();
+      expect(e.veredito).toBe('pronto');
+      expect(e.avaliacao_parcial).toBe(false);
+      expect(e.criterios.some((c) => c.codigo === 'V2')).toBe(false);
+      expect(e.perguntas).toEqual([{ codigo: 'V2', criterio: 'A fala é clara e soa natural', como_checar: expect.stringContaining('Toda frase termina'), pergunta: SPEECH_QUESTION, resposta: null }]);
+      expect(SPEECH_QUESTION).toBe('Ouviu o vídeo inteiro? A fala soa natural?');
+      expect(waitingAnswer(e)).toBe(true);
+      expect(reportText(e)).toContain('VEREDITO: Pronto (falta ouvir)');
+      expect(evaluationJson(e)).toMatchObject({ veredito: 'pronto', falta_ouvir: true, perguntas: [{ codigo: 'V2', pergunta: SPEECH_QUESTION, resposta: null }] });
+      expect(parseEvaluation(JSON.parse(JSON.stringify(e)))).toEqual(e);
+    });
+
+    it('"não" vale "faltou": o veredito vira "ajustar", com o aviso de não postar; "sim" vale "passou" e o veredito volta', () => {
+      const no = done(answerQuestion(sq, made(), 'V2', 'nao'));
+      const v2 = no.criterios.find((c) => c.codigo === 'V2')!;
+      expect(v2).toMatchObject({ nota: 'faltou', bloco: 'geral', tipo: 'essencial', segundo: null, respondida_pelo_criador: true, pesa_no_veredito: true });
+      expect(no.veredito).toBe('ajustar');
+      expect(answeredNo(no)).toBe(true);
+      expect(waitingAnswer(no)).toBe(false);
+      expect(SPEECH_STOP).toBe('Não poste antes de corrigir a fala');
+      const text = reportText(no);
+      expect(text).toContain('VEREDITO: Ajustar\nNão poste antes de corrigir a fala.');
+      expect(text).toContain('Pesou no veredito: V2 faltou.');
+      expect(text).toContain('V2 Ouviu o vídeo inteiro? A fala soa natural? Não.');
+      expect(evaluationJson(no)).toMatchObject({ veredito: 'ajustar', falta_ouvir: false, aviso: SPEECH_STOP });
+      expect(parseEvaluation(JSON.parse(JSON.stringify(no)))).toEqual(no);
+      // Mudou de ideia depois de corrigir: a resposta troca e a nota não fica duplicada.
+      const yes = done(answerQuestion(sq, no, 'V2', 'sim'));
+      expect(yes.criterios.filter((c) => c.codigo === 'V2')).toHaveLength(1);
+      expect(yes.criterios.find((c) => c.codigo === 'V2')).toMatchObject({ nota: 'passou' });
+      expect(yes.veredito).toBe('pronto');
+      expect(answeredNo(yes)).toBe(false);
+      expect(evaluationJson(yes).aviso).toBeUndefined();
+    });
+
+    it('"não" num vídeo que já era "refazer" continua "refazer", com o aviso', () => {
+      const e = done(answerQuestion(sq, made(facts(), { H1: { nota: 'faltou' } }), 'V2', 'nao'));
+      expect(e.veredito).toBe('refazer');
+      expect(answeredNo(e)).toBe(true);
+    });
+
+    it('sem fala, não se aplica e nada é perguntado; com a fala não ouvida, pergunta', () => {
+      const quiet = made(facts({ fala: [], fala_obs: 'ninguém fala no vídeo' }), {}, [{ tipo: 'imagem_parada', de_s: 3, ate_s: 3.5 }]);
+      expect(quiet.perguntas).toBeUndefined();
+      expect(quiet.avisos_de_fala).toBeUndefined();
+      expect(quiet.criterios.find((c) => c.codigo === 'V2')).toMatchObject({ nota: 'nao_se_aplica', motivo: 'Ninguém fala no vídeo.' });
+      expect(waitingAnswer(quiet)).toBe(false);
+      const unheard = made(facts({ fala: null, fala_obs: 'a voz do Diretor não está baixada' }));
+      expect(unheard.perguntas).toHaveLength(1);
+    });
+
+    it('os avisos acompanham a pergunta: ficam guardados, vão para o relatório e para o JSON, e não mudam nota nenhuma', () => {
+      const warnings = [
+        { tipo: 'corte_sem_pausa' as const, de_s: 3.2, ate_s: null },
+        { tipo: 'corte_sem_pausa' as const, de_s: 7.9, ate_s: null },
+        { tipo: 'imagem_parada' as const, de_s: 12, ate_s: 12.5 },
+        { tipo: 'silencio_total' as const, de_s: 15.1, ate_s: 15.6 },
+      ];
+      const e = made(facts(), {}, warnings);
+      expect(e.avisos_de_fala).toEqual(warnings);
+      expect(e.veredito).toBe(made().veredito);
+      expect(warningLines(warnings)).toEqual(['corte sem pausa entre as palavras: 3,2s, 7,9s', 'imagem parada: 12s a 12,5s', 'silêncio total: 15,1s a 15,6s']);
+      expect(reportText(e)).toContain('PARA OUVIR COM ATENÇÃO (avisos, não são notas)\n- corte sem pausa entre as palavras: 3,2s, 7,9s');
+      expect(evaluationJson(e).avisos_de_fala).toEqual(warnings);
+      expect(parseEvaluation(JSON.parse(JSON.stringify(e)))).toEqual(e);
+    });
+
+    it('resposta com o filtro de outra versão é recusada, com o motivo', () => {
+      const r = answerQuestion(parsed(v034).spec, made(), 'V2', 'nao');
+      expect('error' in r && r.error).toContain('Avalie o vídeo de novo para responder');
+      const none = answerQuestion(sq, { ...made(), perguntas: undefined }, 'V2', 'nao');
+      expect('error' in none).toBe(true);
+    });
+
+    it('para perguntar, o arquivo precisa das notas em que a resposta vira', () => {
+      const raw = draft();
+      raw.notas = raw.notas.filter((n: any) => n.id !== 'nao_se_aplica');
+      const r = parseFilterSpec(raw);
+      expect('errors' in r && r.errors.join(' ')).toContain('"notas" precisa ter a nota "nao_se_aplica"');
     });
   });
 
