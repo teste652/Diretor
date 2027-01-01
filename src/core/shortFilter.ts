@@ -110,6 +110,21 @@ export interface CreationGuide {
   por_bloco: { bloco: string; o_que_procurar: string; erro_comum: string }[];
   regras: string[];
 }
+export type ProofKind = 'imagem' | 'fala';
+export type HookKind = 'so_visual' | 'com_frase';
+/**
+ * "primeira_prova_calculada" (arquivo 0.3.4 em diante): a IA aponta a primeira prova, com a lista das imagens candidatas, e o
+ * Diretor calcula a nota de dois critérios. O do tempo sai do segundo em que a prova entra e do limite de cada tipo de
+ * hook; o do tipo, de a prova ser imagem ou fala. A IA não dá nota para eles.
+ */
+export interface ComputedProof {
+  /** O que cada campo da resposta quer dizer, como o arquivo escreveu (vai para a IA). */
+  campos: { candidatas: string; primeira_prova_s: string; primeira_prova_tipo: string; hook_tipo: string };
+  conferir: string;
+  tempo: { codigo: string; limite_s: Record<HookKind, number>; dentro: string; acima: string } | null;
+  tipo: { codigo: string; nota: Record<ProofKind, string> } | null;
+}
+
 export interface FilterSpec {
   formato_do_arquivo: 1;
   versao: string;
@@ -145,6 +160,8 @@ export interface FilterSpec {
   mudancas: string[];
   /** Critérios do arquivo que ficam de fora por enquanto: só se resolvem perguntando ao criador, e o Diretor ainda não tem onde perguntar. */
   escondidos: { codigo: string; criterio: string }[];
+  /** null nos arquivos até a 0.3.3: a IA dá a nota de todos os critérios. */
+  primeira_prova_calculada: ComputedProof | null;
 }
 
 /** Os fatos que este Diretor sabe medir ou juntar. Um fato de outro nome, no arquivo, conta como indisponível. */
@@ -297,6 +314,32 @@ export function parseFilterSpec(raw: unknown): { spec: FilterSpec; warnings: str
   const roteiro: CreationGuide | null = rot ? { passos: strings(rot.passos, 600), por_bloco: porBloco, regras: strings(rot.regras, 600) } : null;
   if (roteiro && !roteiro.passos.length) errors.push('"roteiro_de_criacao" precisa de "passos" (uma frase por passo).');
 
+  // A primeira prova calculada: cada chave com o código de um critério diz como o Diretor calcula a nota dele.
+  const pp = isObj(r.primeira_prova_calculada) ? r.primeira_prova_calculada : null;
+  let prova: ComputedProof | null = null;
+  if (pp) {
+    const campos = obj(pp.campos_da_resposta);
+    const made: ComputedProof = { campos: { candidatas: line(campos.candidatas, 300), primeira_prova_s: line(campos.primeira_prova_s, 300), primeira_prova_tipo: line(campos.primeira_prova_tipo, 300), hook_tipo: line(campos.hook_tipo, 300) }, conferir: line(pp.conferir, 400), tempo: null, tipo: null };
+    const noteId = (where: string, v: unknown) => {
+      const id = str(v, 40);
+      if (!noteIds.has(id)) errors.push(`primeira_prova_calculada, ${where}: a nota "${id}" não está em "notas".`);
+      return id;
+    };
+    for (const [code, v] of Object.entries(pp)) {
+      if (!isObj(v) || code === 'campos_da_resposta') continue;
+      if (!criterios.some((c) => c.codigo === code)) errors.push(`primeira_prova_calculada: o critério "${code}" não está em "criterios".`);
+      else if (isObj(v.limite_s)) {
+        const a = num(v.limite_s.so_visual);
+        const b = num(v.limite_s.com_frase);
+        if (!(a !== null && a > 0 && b !== null && b > 0)) errors.push(`primeira_prova_calculada, ${code}: "limite_s" precisa de "so_visual" e "com_frase", em segundos.`);
+        made.tempo = { codigo: code, limite_s: { so_visual: a ?? 0, com_frase: b ?? 0 }, dentro: noteId(`${code}, "dentro_do_limite"`, v.dentro_do_limite), acima: noteId(`${code}, "acima_do_limite"`, v.acima_do_limite) };
+      } else if ('imagem' in v && 'fala' in v) made.tipo = { codigo: code, nota: { imagem: noteId(`${code}, "imagem"`, v.imagem), fala: noteId(`${code}, "fala"`, v.fala) } };
+      else errors.push(`primeira_prova_calculada, ${code}: falta "limite_s" (a nota sai do tempo) ou "imagem" e "fala" (a nota sai do tipo da prova).`);
+    }
+    if (!made.tempo && !made.tipo) errors.push('"primeira_prova_calculada" precisa de pelo menos um critério calculado: um com "limite_s", ou um com "imagem" e "fala".');
+    prova = made;
+  }
+
   if (errors.length) return { errors: [...new Set(errors)].slice(0, 12) };
 
   // Cada campo tem um tamanho máximo, e o que passa dele é cortado. Avisa, para ninguém avaliar com uma regra pela metade.
@@ -346,9 +389,16 @@ export function parseFilterSpec(raw: unknown): { spec: FilterSpec; warnings: str
       roteiro_de_criacao: roteiro,
       mudancas: strings(r.mudancas, 400),
       escondidos: criterios.filter(askedOnly).map((c) => ({ codigo: c.codigo, criterio: c.criterio })),
+      primeira_prova_calculada: prova,
     },
   };
 }
+
+/** Os códigos dos critérios que o Diretor calcula (a IA não dá nota para eles). */
+export const computedCodes = (spec: Pick<FilterSpec, 'primeira_prova_calculada'>): string[] => {
+  const c = spec.primeira_prova_calculada;
+  return c ? [c.tempo?.codigo, c.tipo?.codigo].filter((x): x is string => !!x) : [];
+};
 
 /** O filtro que vem com o Diretor. */
 export function builtInSpec(): FilterSpec {
@@ -553,6 +603,11 @@ export function filterInstructions(spec: FilterSpec): string {
   const aiNotes = spec.notas.filter((n) => !n.so_o_diretor);
   const typeName = (id: string) => byId(spec.tipos, id)?.nome ?? id;
   const defined = aiNotes.filter((n) => n.descricao);
+  const calc = spec.primeira_prova_calculada;
+  const calcCodes = computedCodes(spec);
+  const proofFields = calc
+    ? '"hook_tipo":"so_visual | com_frase","candidatas":[{"segundo":1.4,"o_que_aparece":"...","mostra_o_que_o_hook_promete":"sim | não"}],"primeira_prova_s":1.4,"primeira_prova_tipo":"imagem | fala"'
+    : '"primeira_mudanca_s":2.5';
   const out = [
     ...spec.pedido,
     '',
@@ -580,10 +635,18 @@ export function filterInstructions(spec: FilterSpec): string {
     '',
     'RESPOSTA',
     'Responda só com um JSON, sem nada antes nem depois, neste formato:',
-    `{"formato":"um dos ids de FORMATOS","formato_confianca":"alta, media ou baixa","suposicoes":"o que você supôs sobre o público e o objetivo, ou vazio","fatos":{"fim_da_frase_do_hook_s":1.0,"primeira_mudanca_s":2.5,"texto_inicial":"o primeiro texto que aparece na tela, ou vazio"},"textos_lidos":[{"de_s":0,"ate_s":1.0,"texto":"..."}],"blocos":[{"bloco":"id do bloco","inicio_s":0,"fim_s":1.0}],"criterios":[{"codigo":"H1","nota":"${aiNotes.map((n) => n.id).join(' | ')}","segundo":2.5,"motivo":"uma frase"}],"resumo":"uma frase que descreve o problema principal do vídeo, sem dizer se ele está pronto ou não","correcoes":[{"prioridade":1,"bloco":"id do bloco","o_que_fazer":"...","origem_s":[9.3,12.8],"destino_s":0}],"limites":["o que não deu para avaliar e por quê"]}`,
-    '- "criterios": uma entrada para cada critério da lista, menos os que o Diretor marcou como sem nota.',
+    `{"formato":"um dos ids de FORMATOS","formato_confianca":"alta, media ou baixa","suposicoes":"o que você supôs sobre o público e o objetivo, ou vazio","fatos":{"fim_da_frase_do_hook_s":1.0,${proofFields},"texto_inicial":"o primeiro texto que aparece na tela, ou vazio"},"textos_lidos":[{"de_s":0,"ate_s":1.0,"texto":"..."}],"blocos":[{"bloco":"id do bloco","inicio_s":0,"fim_s":1.0}],"criterios":[{"codigo":"H1","nota":"${aiNotes.map((n) => n.id).join(' | ')}","segundo":2.5,"motivo":"uma frase"}],"resumo":"uma frase que descreve o problema principal do vídeo, sem dizer se ele está pronto ou não","correcoes":[{"prioridade":1,"bloco":"id do bloco","o_que_fazer":"...","origem_s":[9.3,12.8],"destino_s":0}],"limites":["o que não deu para avaliar e por quê"]}`,
+    `- "criterios": uma entrada para cada critério da lista, menos os que o Diretor marcou como sem nota${calcCodes.length ? ` e menos ${calcCodes.join(' e ')}, que o Diretor calcula a partir da primeira prova` : ''}.`,
     '- "segundo": um número, ou [início, fim] quando a nota vale para um trecho. null só nos critérios que valem para o vídeo inteiro e nas notas sem segundo.',
-    '- "primeira_mudanca_s": o segundo em que a primeira prova entra, pela regra do passo 1. Se a primeira prova for só fala, o segundo em que essa fala começa. Quando ela entra em uma das mudanças medidas, use o segundo medido; senão, o segundo que você vê nos quadros ou na fala (o Diretor avisa que é aproximado). null só se não houver primeira prova nenhuma, nem em fala.',
+    ...(calc
+      ? [
+          `- "candidatas": ${calc.campos.candidatas || 'as imagens novas em ordem de tempo'}.`,
+          `- "primeira_prova_s": ${calc.campos.primeira_prova_s || 'o segundo em que a primeira prova entra'}. "primeira_prova_tipo": ${calc.campos.primeira_prova_tipo || 'imagem ou fala'}. "hook_tipo": ${calc.campos.hook_tipo || 'so_visual ou com_frase'}.`,
+          ...(calc.conferir ? [`- ${calc.conferir}`] : []),
+        ]
+      : [
+      '- "primeira_mudanca_s": o segundo em que a primeira prova entra, pela regra do passo 1. Se a primeira prova for só fala, o segundo em que essa fala começa. Quando ela entra em uma das mudanças medidas, use o segundo medido; senão, o segundo que você vê nos quadros ou na fala (o Diretor avisa que é aproximado). null só se não houver primeira prova nenhuma, nem em fala.',
+        ]),
     '- Nenhum segundo pode passar da duração do vídeo.',
     '- "textos_lidos": só quando o texto na tela não veio medido. Até 12 textos, com os tempos pelos quadros.',
     `- "correcoes": no máximo ${spec.correcoes.maximo}. "origem_s" e "destino_s" só quando a correção move ou corta um trecho; senão, null.`,
@@ -686,6 +749,8 @@ export interface RatedCriterion {
   nota_da_ia?: string;
   /** Os fatos obrigatórios que faltaram (nota "não observado") ou os de apoio (nota com limite). */
   faltam?: string[];
+  /** true: a nota foi calculada pelo Diretor a partir da primeira prova que a IA apontou (a IA não deu nota). */
+  calculada?: boolean;
   /**
    * Só nas notas que alguma regra do veredito olha ("faltou", "fraco"): true quando esta nota, neste bloco e neste tipo,
    * pesa no veredito; false quando é só uma sugestão (não muda o veredito). Avaliações antigas não têm.
@@ -699,6 +764,17 @@ export interface Correction {
   origem_s: [number, number] | null;
   destino_s: number | null;
 }
+/** A primeira prova apontada pela IA: as imagens candidatas, o tipo e o segundo que valeu. */
+export interface FirstProof {
+  /** O segundo que valeu para as notas (depois da conferência). null: a IA não apontou de um jeito que dê para usar. */
+  s: number | null;
+  tipo: ProofKind | null;
+  hook_tipo: HookKind | null;
+  candidatas: { segundo: number; o_que_aparece: string; sim: boolean }[];
+  /** A IA escolheu uma imagem que não era a primeira com "sim": o Diretor usou a primeira. */
+  troca?: { de_s: number; para_s: number };
+}
+
 export interface AiReading {
   formato: string;
   formato_nome: string;
@@ -708,6 +784,8 @@ export interface AiReading {
   primeira_mudanca_s: number | null;
   /** A IA apontou a entrada da primeira prova fora das mudanças medidas (pelos quadros ou pela fala). */
   primeira_mudanca_aproximada: boolean;
+  /** Só com "primeira_prova_calculada" no arquivo: o que a IA apontou e o que o Diretor conferiu. */
+  primeira_prova?: FirstProof;
   texto_inicial: string;
   textos_lidos: { de_s: number; ate_s: number; texto: string }[];
   blocos: { bloco: string; nome: string; inicio_s: number; fim_s: number }[];
@@ -734,6 +812,8 @@ const r2 = (n: number) => Math.round(n * 100) / 100;
 
 /** Quanto um segundo dito pela IA pode passar do fim do vídeo por arredondamento (s). */
 const EDGE = 0.25;
+/** Até quanto (s) um segundo dito pela IA conta como o mesmo de uma mudança medida ou de uma candidata. */
+const NEAR_CHANGE = 0.35;
 
 /** O que dizer à IA na nova tentativa (só uma): o que foi recusado na primeira resposta. */
 export function retryNote(refused: string[], m: Pick<MeasuredFacts, 'duracao_s'>): string {
@@ -785,13 +865,60 @@ export function parseAnswer(spec: FilterSpec, answer: string, m: MeasuredFacts, 
   }
   const limites = strings(r.limites, 400).slice(0, 8);
   const refused: string[] = [];
+  const f = obj(r.fatos);
+
+  // A primeira prova calculada: a IA aponta as candidatas, o tipo e o segundo; o Diretor confere e calcula as notas.
+  const calc = spec.primeira_prova_calculada;
+  let proof: FirstProof | undefined;
+  /** Por que a primeira prova não serve para calcular ('' = serve). */
+  let proofWhy = '';
+  const computed = new Map<string, { nota: string; segundo: number; motivo: string }>();
+  if (calc) {
+    const word = (v: unknown) => str(v, 40).toLowerCase().normalize('NFD').replace(/[\u0300-\u036f]/g, '').replace(/[\s-]+/g, '_');
+    const kind = word(f.primeira_prova_tipo);
+    const hook = word(f.hook_tipo);
+    const tipo: ProofKind | null = kind === 'imagem' || kind === 'fala' ? kind : null;
+    const hookTipo: HookKind | null = hook === 'so_visual' || hook === 'com_frase' ? hook : null;
+    const candidatas = list(f.candidatas)
+      .flatMap((c) => {
+        const x = obj(c);
+        const at = inVideo(x.segundo);
+        const yes = x.mostra_o_que_o_hook_promete;
+        return typeof at === 'number' ? [{ segundo: at, o_que_aparece: line(x.o_que_aparece, 200), sim: yes === true || /^s/.test(word(yes)) }] : [];
+      })
+      .slice(0, 12)
+      .sort((a, b) => a.segundo - b.segundo);
+    const pointed = inVideo(f.primeira_prova_s);
+    const firstYes = candidatas.find((c) => c.sim);
+    proofWhy = !tipo ? 'sem "primeira_prova_tipo" (imagem ou fala)' : !hookTipo ? 'sem "hook_tipo" (so_visual ou com_frase)' : pointed === 'fora' ? `com "primeira_prova_s" ${outside}` : pointed === null ? 'sem "primeira_prova_s"' : tipo === 'imagem' && !firstYes ? 'como imagem, sem nenhuma candidata com "sim"' : '';
+    proof = { s: null, tipo, hook_tipo: hookTipo, candidatas };
+    if (proofWhy) refused.push(`primeira prova (${proofWhy})`);
+    else {
+      let at = pointed as number;
+      // A prova em imagem é a primeira candidata com "sim": se a IA apontou outro segundo, vale o dessa candidata.
+      if (tipo === 'imagem' && firstYes && Math.abs(firstYes.segundo - at) > NEAR_CHANGE) {
+        proof.troca = { de_s: at, para_s: firstYes.segundo };
+        limites.push(`A IA apontou a primeira prova aos ${secText(at)}, mas a primeira imagem que ela marcou com "sim" entra aos ${secText(firstYes.segundo)}: o Diretor usou ${secText(firstYes.segundo)}.`);
+        at = firstYes.segundo;
+      } else if (tipo === 'fala' && firstYes) limites.push(`A IA disse que a primeira prova é fala, mas marcou "sim" numa imagem aos ${secText(firstYes.segundo)}: as notas seguem o tipo que ela disse.`);
+      proof.s = at;
+    }
+  }
+
   const criterios: RatedCriterion[] = [];
+  const calcCodes = computedCodes(spec);
   for (const c of spec.criterios) {
     const block = blockOf(spec, c.bloco)!;
     const base = { codigo: c.codigo, bloco: c.bloco, bloco_nome: block.nome, tipo: c.tipo, tipo_nome: typeOf(c.tipo)?.nome ?? c.tipo, criterio: c.criterio, criterio_inicial: block.estado === 'inicial' };
     const blind = pre.unseen.find((u) => u.codigo === c.codigo);
     if (blind) {
       criterios.push({ ...base, nota: unseen.id, nota_nome: unseen.nome, segundo: null, motivo: `Falta: ${blind.faltam.map((f) => `${factName(f)} (${pre.why[f]})`).join('; ')}.`, faltam: blind.faltam });
+      continue;
+    }
+    if (calcCodes.includes(c.codigo)) {
+      // Fica para depois: a nota sai do segundo da primeira prova, já encostado na mudança medida.
+      const help = pre.limited.find((l) => l.codigo === c.codigo);
+      criterios.push({ ...base, nota: unseen.id, nota_nome: unseen.nome, segundo: null, motivo: '', calculada: true, ...(help ? { faltam: help.faltam } : {}) });
       continue;
     }
     const got = said.get(c.codigo.toUpperCase());
@@ -844,18 +971,60 @@ export function parseAnswer(spec: FilterSpec, answer: string, m: MeasuredFacts, 
     if (def?.tem_tempo && a !== null && e !== null && e >= a && !blocos.some((x) => x.bloco === def.id)) blocos.push({ bloco: def.id, nome: def.nome, inicio_s: a, fim_s: e });
   }
   blocos.sort((x, y) => spec.blocos.findIndex((b) => b.id === x.bloco) - spec.blocos.findIndex((b) => b.id === y.bloco));
-  const f = obj(r.fatos);
   // "primeira_mudanca_s" guarda o segundo em que a PRIMEIRA PROVA entra (o nome do campo ficou, para não quebrar as avaliações guardadas).
   // Ela costuma ser uma das mudanças MEDIDAS: o segundo dito pela IA vai para a mudança mais perto (até 0,35 s).
   // Fora da lista (a prova nem sempre é um corte, e pode ser só fala), vale o segundo que a IA apontou, marcado como aproximado.
-  let first = seen(f.primeira_mudanca_s);
+  let first = calc ? (proof?.s ?? null) : seen(f.primeira_mudanca_s);
   let approx = false;
   if (first !== null) {
     const near = m.mudancas.length ? m.mudancas.reduce((a, b) => (Math.abs(b.s - first!) < Math.abs(a.s - first!) ? b : a)) : null;
-    if (near && Math.abs(near.s - first) <= 0.35) first = near.s;
+    if (near && Math.abs(near.s - first) <= NEAR_CHANGE) first = near.s;
     else {
       approx = true;
       limites.push(`A primeira prova (${secText(first)}) foi apontada pela IA fora das mudanças medidas, pelos quadros ou pela fala: o segundo é aproximado.`);
+    }
+  }
+  if (calc && proof) {
+    proof.s = first;
+    if (first !== null && proof.tipo && proof.hook_tipo) {
+      if (calc.tempo) {
+        const limit = calc.tempo.limite_s[proof.hook_tipo];
+        computed.set(calc.tempo.codigo, { nota: first <= limit + 1e-9 ? calc.tempo.dentro : calc.tempo.acima, segundo: first, motivo: `A primeira prova entra aos ${secText(first)}. O hook é ${proof.hook_tipo === 'so_visual' ? 'só visual' : 'com frase'}: o limite é ${secText(limit)}. Nota calculada pelo Diretor.` });
+      }
+      if (calc.tipo) {
+        const shown = proof.candidatas.find((c) => c.sim && Math.abs(c.segundo - (proof.troca?.para_s ?? first!)) <= NEAR_CHANGE)?.o_que_aparece;
+        computed.set(calc.tipo.codigo, {
+          nota: calc.tipo.nota[proof.tipo],
+          segundo: first,
+          motivo: `${proof.tipo === 'imagem' ? `A primeira prova é uma imagem${shown ? `: ${shown.replace(/[.\s]+$/, '')}` : ''}.` : 'A primeira prova é só fala: nenhuma imagem nova mostra ali o que o hook promete.'} Nota calculada pelo Diretor.`,
+        });
+      }
+      // O bloco da primeira prova começa onde ela entra, e pode se sobrepor ao do hook.
+      const code = calc.tipo?.codigo ?? calc.tempo?.codigo;
+      const blockId = spec.criterios.find((c) => c.codigo === code)?.bloco;
+      const def = blockId ? blockOf(spec, blockId) : undefined;
+      if (def?.tem_tempo) {
+        const mine = blocos.find((b) => b.bloco === def.id);
+        if (mine) Object.assign(mine, { inicio_s: first, fim_s: Math.max(mine.fim_s, first) });
+        else {
+          blocos.push({ bloco: def.id, nome: def.nome, inicio_s: first, fim_s: first });
+          blocos.sort((x, y) => spec.blocos.findIndex((b) => b.id === x.bloco) - spec.blocos.findIndex((b) => b.id === y.bloco));
+        }
+      }
+    }
+    for (const c of criterios) {
+      if (!c.calculada) continue;
+      const got = computed.get(c.codigo);
+      const note = got ? noteOf(got.nota) : undefined;
+      if (got && note) Object.assign(c, { nota: note.id, nota_nome: note.nome, segundo: got.segundo, motivo: got.motivo });
+      else {
+        // Sem a primeira prova não há o que calcular: fica "não observado", como toda nota que a IA deixa sem valor.
+        const why = `a IA deixou a primeira prova ${proofWhy || 'sem o que o Diretor precisa para calcular'}, nas duas tentativas`;
+        delete c.calculada;
+        delete c.faltam;
+        c.motivo = `${why[0].toUpperCase()}${why.slice(1)}.`;
+        limites.push(`${c.codigo}: ${why}.`);
+      }
     }
   }
   for (const l of pre.limited) {
@@ -881,6 +1050,7 @@ export function parseAnswer(spec: FilterSpec, answer: string, m: MeasuredFacts, 
       fim_da_frase_do_hook_s: seen(f.fim_da_frase_do_hook_s),
       primeira_mudanca_s: first,
       primeira_mudanca_aproximada: approx,
+      ...(proof ? { primeira_prova: proof } : {}),
       texto_inicial: line(f.texto_inicial, 300) || m.textos?.[0]?.texto || '',
       textos_lidos: textos,
       blocos,
@@ -942,7 +1112,7 @@ export interface Evaluation {
   versao_filtro: string;
   origem: { tipo: SourceKind; titulo: string; url?: string };
   video: { duracao_s: number; largura: number; altura: number; formato: string; formato_nome: string; formato_confianca: 'alta' | 'media' | 'baixa'; publico_informado: string | null; objetivo_informado: string | null; formato_pretendido: string | null };
-  fatos: { fim_da_frase_do_hook_s: number | null; primeira_mudanca_s: number | null; primeira_mudanca_aproximada: boolean; texto_inicial: string; audio_analisado: boolean; textos_lidos: AiReading['textos_lidos']; medidos: MeasuredFacts };
+  fatos: { fim_da_frase_do_hook_s: number | null; primeira_mudanca_s: number | null; primeira_mudanca_aproximada: boolean; primeira_prova?: FirstProof; texto_inicial: string; audio_analisado: boolean; textos_lidos: AiReading['textos_lidos']; medidos: MeasuredFacts };
   blocos: AiReading['blocos'];
   criterios: RatedCriterion[];
   /** Em que ordem mostrar as notas (as que pesam no veredito primeiro). */
@@ -979,7 +1149,7 @@ export function buildEvaluation(spec: FilterSpec, o: { id: string; at: number; t
     versao_filtro: spec.versao,
     origem: { tipo: m.origem, titulo: o.title.slice(0, 300), ...(o.url ? { url: o.url } : {}) },
     video: { duracao_s: r2(m.duracao_s), largura: m.largura, altura: m.altura, formato: o.reading.formato, formato_nome: o.reading.formato_nome, formato_confianca: o.reading.formato_confianca, publico_informado: m.publico || null, objetivo_informado: m.objetivo || null, formato_pretendido: m.formato_pretendido || null },
-    fatos: { fim_da_frase_do_hook_s: o.reading.fim_da_frase_do_hook_s, primeira_mudanca_s: o.reading.primeira_mudanca_s, primeira_mudanca_aproximada: o.reading.primeira_mudanca_aproximada, texto_inicial: o.reading.texto_inicial, audio_analisado: m.fala !== null, textos_lidos: o.reading.textos_lidos, medidos: m },
+    fatos: { fim_da_frase_do_hook_s: o.reading.fim_da_frase_do_hook_s, primeira_mudanca_s: o.reading.primeira_mudanca_s, primeira_mudanca_aproximada: o.reading.primeira_mudanca_aproximada, ...(o.reading.primeira_prova ? { primeira_prova: o.reading.primeira_prova } : {}), texto_inicial: o.reading.texto_inicial, audio_analisado: m.fala !== null, textos_lidos: o.reading.textos_lidos, medidos: m },
     blocos: o.reading.blocos,
     criterios: markWeight(spec, o.reading.criterios),
     ordem_das_notas: noteOrder(spec),
@@ -1045,6 +1215,19 @@ export function parsePostResult(v: unknown): PostResult {
 }
 
 /** Uma avaliação lida do disco, com tudo conferido (null: não é uma avaliação). Não depende do arquivo de critérios de hoje. */
+/** A primeira prova de uma avaliação guardada (só as feitas com "primeira_prova_calculada"). */
+function parseProof(v: unknown): FirstProof | null {
+  if (!isObj(v)) return null;
+  const troca = obj(v.troca);
+  return {
+    s: num(v.s),
+    tipo: v.tipo === 'imagem' || v.tipo === 'fala' ? v.tipo : null,
+    hook_tipo: v.hook_tipo === 'so_visual' || v.hook_tipo === 'com_frase' ? v.hook_tipo : null,
+    candidatas: list(v.candidatas).flatMap((c) => (num(obj(c).segundo) !== null ? [{ segundo: num(obj(c).segundo)!, o_que_aparece: line(obj(c).o_que_aparece, 200), sim: obj(c).sim === true }] : [])).slice(0, 12),
+    ...(num(troca.de_s) !== null && num(troca.para_s) !== null ? { troca: { de_s: num(troca.de_s)!, para_s: num(troca.para_s)! } } : {}),
+  };
+}
+
 export function parseEvaluation(v: unknown): Evaluation | null {
   const s = obj(v);
   if (s.v !== 1 || typeof s.id !== 'string' || !EVALUATION_ID.test(s.id) || !line(s.versao_filtro, 20) || !Array.isArray(s.criterios)) return null;
@@ -1063,12 +1246,12 @@ export function parseEvaluation(v: unknown): Evaluation | null {
     versao_filtro: line(s.versao_filtro, 20),
     origem: { tipo: origem.tipo === 'projeto' || origem.tipo === 'link' ? origem.tipo : 'midia', titulo: line(origem.titulo, 300), ...(/^https?:\/\//i.test(url) ? { url } : {}) },
     video: { duracao_s: num(video.duracao_s) ?? 0, largura: num(video.largura) ?? 1080, altura: num(video.altura) ?? 1920, formato: str(video.formato, 40), formato_nome: line(video.formato_nome, 80), formato_confianca: conf === 'alta' || conf === 'media' ? conf : 'baixa', publico_informado: line(video.publico_informado, 300) || null, objetivo_informado: line(video.objetivo_informado, 120) || null, formato_pretendido: str(video.formato_pretendido, 40) || null },
-    fatos: { fim_da_frase_do_hook_s: num(fatos.fim_da_frase_do_hook_s), primeira_mudanca_s: num(fatos.primeira_mudanca_s), primeira_mudanca_aproximada: fatos.primeira_mudanca_aproximada === true, texto_inicial: line(fatos.texto_inicial, 300), audio_analisado: fatos.audio_analisado === true, textos_lidos: list(fatos.textos_lidos).map((t) => ({ de_s: num(obj(t).de_s) ?? 0, ate_s: num(obj(t).ate_s) ?? 0, texto: line(obj(t).texto, 300) })), medidos: parseFacts(fatos.medidos) },
+    fatos: { fim_da_frase_do_hook_s: num(fatos.fim_da_frase_do_hook_s), primeira_mudanca_s: num(fatos.primeira_mudanca_s), primeira_mudanca_aproximada: fatos.primeira_mudanca_aproximada === true, ...(parseProof(fatos.primeira_prova) ? { primeira_prova: parseProof(fatos.primeira_prova)! } : {}), texto_inicial: line(fatos.texto_inicial, 300), audio_analisado: fatos.audio_analisado === true, textos_lidos: list(fatos.textos_lidos).map((t) => ({ de_s: num(obj(t).de_s) ?? 0, ate_s: num(obj(t).ate_s) ?? 0, texto: line(obj(t).texto, 300) })), medidos: parseFacts(fatos.medidos) },
     blocos: list(s.blocos).flatMap((b) => (str(obj(b).bloco, 40) ? [{ bloco: str(obj(b).bloco, 40), nome: line(obj(b).nome, 60), inicio_s: num(obj(b).inicio_s) ?? 0, fim_s: num(obj(b).fim_s) ?? 0 }] : [])),
     criterios: s.criterios.flatMap((c) => {
       const x = obj(c);
       const faltam = strings(x.faltam, 40);
-      return str(x.codigo, 12) ? [{ codigo: str(x.codigo, 12), bloco: str(x.bloco, 40), bloco_nome: line(x.bloco_nome, 60), tipo: str(x.tipo, 40), tipo_nome: line(x.tipo_nome, 40), criterio: line(x.criterio, 200), nota: str(x.nota, 40), nota_nome: line(x.nota_nome, 40), segundo: sec(x.segundo), motivo: line(x.motivo, 600), criterio_inicial: x.criterio_inicial === true, ...(str(x.nota_da_ia, 40) ? { nota_da_ia: str(x.nota_da_ia, 40) } : {}), ...(faltam.length ? { faltam } : {}), ...(typeof x.pesa_no_veredito === 'boolean' ? { pesa_no_veredito: x.pesa_no_veredito } : {}) }] : [];
+      return str(x.codigo, 12) ? [{ codigo: str(x.codigo, 12), bloco: str(x.bloco, 40), bloco_nome: line(x.bloco_nome, 60), tipo: str(x.tipo, 40), tipo_nome: line(x.tipo_nome, 40), criterio: line(x.criterio, 200), nota: str(x.nota, 40), nota_nome: line(x.nota_nome, 40), segundo: sec(x.segundo), motivo: line(x.motivo, 600), criterio_inicial: x.criterio_inicial === true, ...(str(x.nota_da_ia, 40) ? { nota_da_ia: str(x.nota_da_ia, 40) } : {}), ...(faltam.length ? { faltam } : {}), ...(typeof x.pesa_no_veredito === 'boolean' ? { pesa_no_veredito: x.pesa_no_veredito } : {}), ...(x.calculada === true ? { calculada: true } : {}) }] : [];
     }),
     ordem_das_notas: strings(s.ordem_das_notas, 40),
     notas_sem_segundo: strings(s.notas_sem_segundo, 40),
@@ -1112,6 +1295,19 @@ export const criterionSecond = (e: Pick<Evaluation, 'notas_sem_segundo'>, c: Pic
 export const SOURCE_WORDS: Record<SourceKind, string> = { projeto: 'Projeto', midia: 'Vídeo da Mídia', link: 'Link' };
 
 /** O relatório para o criador (seção 8.1 do estudo), em texto simples para copiar. */
+/** Hook só visual ou com frase, por extenso. */
+export const HOOK_WORDS: Record<HookKind, string> = { so_visual: 'só visual', com_frase: 'com frase' };
+
+/** A primeira prova que a IA apontou e as imagens que ela pesou, em linhas (vazio nas avaliações sem isso). */
+export function proofLines(e: Pick<Evaluation, 'fatos'>): string[] {
+  const p = e.fatos.primeira_prova;
+  if (!p) return [];
+  return [
+    `PRIMEIRA PROVA: ${p.s === null ? 'a IA não apontou' : `${secText(p.s)}${e.fatos.primeira_mudanca_aproximada ? ' (aproximado)' : ''}`}${p.tipo ? `, ${p.tipo}` : ''}${p.hook_tipo ? `; hook ${HOOK_WORDS[p.hook_tipo]}` : ''}${p.troca ? `; a IA tinha apontado ${secText(p.troca.de_s)}` : ''}`,
+    ...p.candidatas.map((c) => `- ${secText(c.segundo)}: ${c.o_que_aparece.replace(/[.\s]+$/, '') || 'sem descrição'}. Mostra o que o hook promete? ${c.sim ? 'Sim' : 'Não'}.`),
+  ];
+}
+
 export function reportText(e: Evaluation): string {
   const out = [
     `FILTRO DE VÍDEOS CURTOS, versão ${e.versao_filtro}`,
@@ -1124,6 +1320,7 @@ export function reportText(e: Evaluation): string {
     '',
     `FORMATO: ${e.video.formato_nome} (confiança ${e.video.formato_confianca === 'media' ? 'média' : e.video.formato_confianca})`,
     ...(e.blocos.length ? ['BLOCOS:', ...e.blocos.map((b) => `- ${b.nome}: ${secText(b.inicio_s)} a ${secText(b.fim_s)}`)] : []),
+    ...proofLines(e),
     ...(e.suposicoes ? [`SUPOSIÇÕES: ${e.suposicoes}`] : []),
     '',
     'NOTAS (bloco | código | nota | segundo | motivo)',
@@ -1145,7 +1342,7 @@ export function evaluationJson(e: Evaluation): Record<string, unknown> {
   return {
     versao_filtro: e.versao_filtro,
     video: { duracao_s: e.video.duracao_s, formato: e.video.formato || null, formato_confianca: e.video.formato_confianca, publico_informado: e.video.publico_informado, objetivo_informado: e.video.objetivo_informado },
-    fatos: { fim_da_frase_do_hook_s: e.fatos.fim_da_frase_do_hook_s, primeira_mudanca_s: e.fatos.primeira_mudanca_s, primeira_mudanca_aproximada: e.fatos.primeira_mudanca_aproximada, texto_inicial: e.fatos.texto_inicial, audio_analisado: e.fatos.audio_analisado, mudancas_medidas_s: e.fatos.medidos.mudancas.map((c) => c.s), cortes: e.fatos.medidos.cortes.length },
+    fatos: { fim_da_frase_do_hook_s: e.fatos.fim_da_frase_do_hook_s, primeira_mudanca_s: e.fatos.primeira_mudanca_s, primeira_mudanca_aproximada: e.fatos.primeira_mudanca_aproximada, ...(e.fatos.primeira_prova ? { primeira_prova: e.fatos.primeira_prova } : {}), texto_inicial: e.fatos.texto_inicial, audio_analisado: e.fatos.audio_analisado, mudancas_medidas_s: e.fatos.medidos.mudancas.map((c) => c.s), cortes: e.fatos.medidos.cortes.length },
     blocos: e.blocos.map((b) => ({ bloco: b.bloco, inicio_s: b.inicio_s, fim_s: b.fim_s })),
     criterios: e.criterios.map((c) => ({ codigo: c.codigo, bloco: c.bloco, tipo: c.tipo, nota: c.nota, ...(c.nota_da_ia ? { nota_da_ia: c.nota_da_ia } : {}), segundo: c.segundo, motivo: c.motivo, criterio_inicial: c.criterio_inicial, ...(c.pesa_no_veredito !== undefined ? { pesa_no_veredito: c.pesa_no_veredito } : {}) })),
     veredito: e.veredito,
