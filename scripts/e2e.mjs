@@ -17580,6 +17580,185 @@ await app.close();
   writeFileSync(join(out, 'resultado.json'), JSON.stringify(results, null, 2));
 }
 
+// ---------- O Diretor no celular: ligar a conta, o QR code, pedir, a IA editar sozinha, o vídeo leve e a volta ----------
+// A Cloudflare é de mentira (scripts/caixa-simulada.mjs), mas roda o programa que o Diretor manda de verdade para ela.
+{
+  const { fakeCloudflare } = await import('./caixa-simulada.mjs');
+  const nuvem = await fakeCloudflare({ r2: false });
+  const dados = join(out, 'celular-perfil');
+  const pasta = join(out, 'celular-projetos');
+  const iaCel = join(out, 'celular-ia.jsonl');
+  const envC = { ...appEnv, DIRETOR_BRIDGE_FILE: join(out, 'celular-ponte.json'), DIRETOR_USER_DATA: dados, DIRETOR_PROJECTS_DIR: pasta, DIRETOR_IA_LOG: iaCel, DIRETOR_CELULAR_API: nuvem.apiUrl, DIRETOR_CELULAR_CAIXA: nuvem.boxUrl, DIRETOR_CELULAR_MS: '500' };
+  const token = 'token-de-teste-com-tamanho-certo';
+  nuvem.state.token = token;
+  const abrir = async () => {
+    const a = await _electron.launch({
+      executablePath: installed ?? electronPath,
+      args: [...(installed ? [] : ['dist/main/main.cjs']), ...(process.platform === 'linux' ? ['--no-sandbox'] : []), '--disable-gpu', '--enable-unsafe-swiftshader'],
+      env: envC,
+    });
+    const p = await a.firstWindow();
+    await p.waitForFunction(() => !!window.__diretor?.phoneStudio?.get().info);
+    // Ninguém espera dois minutos no teste.
+    await p.evaluate(() => Object.assign(window.__diretor.phoneTimes, { sameProject: 300, otherProject: 300, retryLimit: 1500, retryHiccup: 1000 }));
+    return [a, p];
+  };
+  let [appC, pc] = await abrir();
+  const novo = async (name) => {
+    await pc.evaluate(() => window.__diretor.createNew({ id: '9x16', label: 'x', hint: '', width: 360, height: 640 }, 30));
+    const r = await pc.evaluate(
+      ([path, name]) =>
+        window.__diretor.session.dispatch([
+          { op: 'renameProject', name },
+          { op: 'addMedia', media: { id: 'v', path, name: 'video.mp4', duration: 6, width: 1280, height: 720, hasAudio: true } },
+          { op: 'addClip', clip: { kind: 'video', id: 'v1', mediaId: 'v', start: 0, duration: 3, in: 0 } },
+        ]),
+      [src, name],
+    );
+    if (!r.ok) throw new Error(JSON.stringify(r));
+    await pc.evaluate(() => window.__diretor.flushProjects());
+    await pc.evaluate(() => window.__diretor.updateThumb(true));
+  };
+  await novo('Primeiro');
+  await novo('Segundo');
+  await pc.evaluate(() => window.__diretor.showProjects());
+
+  // Ligar a conta: o R2 ainda desligado diz o que falta; depois liga.
+  await pc.getByTestId('phone-open').click();
+  await pc.getByTestId('phone-token').fill(token);
+  await pc.getByTestId('phone-connect').click();
+  const semR2 = await pc.getByTestId('phone-error').textContent({ timeout: 15_000 });
+  await pc.screenshot({ path: join(out, 'celular-1-ligar.png') });
+  nuvem.state.r2 = true;
+  await pc.getByTestId('phone-connect').click();
+  await pc.getByTestId('phone-alone').waitFor({ timeout: 30_000 });
+  const cfg = readFileSync(join(dados, 'celular', 'config.json'), 'utf8');
+  check('celular: a conta liga, e sem o R2 diz o que falta', /R2/.test(semR2) && nuvem.state.uploads === 1 && nuvem.state.enabled && /^diretor-/.test(nuvem.state.subdomain ?? ''), JSON.stringify({ semR2, uploads: nuvem.state.uploads, sub: nuvem.state.subdomain, cfg: cfg.length }));
+  const regioes = await pc.getByTestId('phone-dialog').evaluate((d) => [d, ...d.querySelectorAll('button')].map((el) => getComputedStyle(el).getPropertyValue('-webkit-app-region')));
+  await pc.getByTestId('phone-pair').click();
+  const link = await pc.getByTestId('phone-qr').getAttribute('data-url');
+  await pc.screenshot({ path: join(out, 'celular-2-qr.png') });
+
+  // O celular: uma janela à parte, do tamanho da tela do A03, só com o site.
+  const abrirCelular = async (url) => {
+    const quando = appC.waitForEvent('window');
+    await appC.evaluate(({ BrowserWindow }, u) => void new BrowserWindow({ width: 360, height: 720, useContentSize: true, webPreferences: { partition: 'persist:celular', sandbox: true, backgroundThrottling: false } }).loadURL(u), url);
+    return quando;
+  };
+  let cel = await abrirCelular(link);
+  await cel.getByTestId('phone-project').first().waitFor({ timeout: 20_000 });
+  // O QR code some quando o celular entra.
+  const entrou = await pc.getByTestId('phone-qr').waitFor({ state: 'detached', timeout: 15_000 }).then(() => true, () => false);
+  await pc.getByTestId('phone-alone').click();
+  await pc.waitForFunction(() => window.__diretor.phoneStudio.get().info.alone);
+  await pc.screenshot({ path: join(out, 'celular-3-ligado.png') });
+  await pc.getByTestId('phone-close').click();
+  const nomes = await cel.evaluate(() => [...document.querySelectorAll('[data-testid=phone-project] b')].map((b) => b.textContent));
+  check('celular: o QR code liga o celular, que mostra os projetos', entrou && nomes.includes('Primeiro') && nomes.includes('Segundo') && regioes.every((r) => r === 'no-drag'), JSON.stringify({ entrou, nomes, regioes: [...new Set(regioes)] }));
+
+  const naTela = (texto, ms = 90_000) => cel.getByTestId('phone-result').filter({ hasText: texto }).waitFor({ timeout: ms }).then(() => true, () => false);
+  const marcar = async (at, text) => {
+    await cel.evaluate((t) => void (document.querySelector('video').currentTime = t), at);
+    await cel.waitForFunction((t) => Math.abs(document.querySelector('video').currentTime - t) < 0.05, at);
+    await cel.getByTestId('phone-mark').click();
+    await cel.getByTestId('phone-mark-text').fill(text);
+    await cel.getByTestId('phone-mark-save').click();
+  };
+  const estado = () => pc.evaluate(() => ({ nome: window.__diretor.session.project.name, aberto: window.__diretor.projects.isOpen(), titulos: window.__diretor.session.project.clips.filter((c) => c.kind === 'title').map((c) => [c.text, Math.round(c.start * 10) / 10]), etiquetas: (window.__diretor.session.project.tags ?? []).length, suja: window.__diretor.session.dirty }));
+  const primeiro = () => cel.getByTestId('phone-project').filter({ hasText: 'Primeiro' });
+
+  // Sem vídeo ainda: o celular pede, e o Diretor gera sem trocar o projeto que está aberto.
+  await primeiro().click();
+  await cel.getByTestId('phone-make-video').click();
+  await cel.getByTestId('phone-work').waitFor();
+  const gerou = await naTela('Versão 1 pronta');
+  const antes = await estado();
+  await cel.getByTestId('phone-more').click();
+  await cel.getByTestId('phone-video').waitFor();
+  const leve = await cel.waitForFunction(() => document.querySelector('video').videoWidth && { w: document.querySelector('video').videoWidth, h: document.querySelector('video').videoHeight, d: document.querySelector('video').duration }, null, { timeout: 15_000 }).then((h) => h.jsonValue());
+  check('celular: o vídeo leve é gerado sem abrir o projeto e toca no celular', gerou && antes.nome === 'Segundo' && leve.w === 360 && leve.h === 640 && Math.abs(leve.d - 3) < 0.2, JSON.stringify({ gerou, antes, leve }));
+
+  // Duas marcações e um pedido geral: a IA abre o projeto, edita e manda a versão nova, sem ninguém aceitar nada.
+  await marcar(2, 'impossível de fazer');
+  await marcar(1, 'põe um título aqui');
+  await cel.getByTestId('phone-general').click();
+  await cel.getByTestId('phone-general-text').fill('Deixa mais rápido');
+  await cel.getByTestId('phone-general-save').click();
+  await cel.screenshot({ path: join(out, 'celular-4-marcas.png') });
+  await cel.getByTestId('phone-send').click();
+  await pc.getByTestId('phone-pill').waitFor({ timeout: 20_000 });
+  await pc.screenshot({ path: join(out, 'celular-5-editando.png') });
+  const pronta = await naTela('Versão 2 pronta');
+  const respostas = await cel.getByTestId('phone-result').innerText();
+  const depois = await estado();
+  await cel.screenshot({ path: join(out, 'celular-6-pronto.png') });
+  const ia = readFileSync(iaCel, 'utf8').trim().split('\n').map((l) => JSON.parse(l));
+  const feito = ia.find((l) => l.celular);
+  check(
+    'celular: a IA edita sozinha, sem cartão nem roteiro, e responde marcação por marcação',
+    pronta && depois.nome === 'Primeiro' && JSON.stringify(depois.titulos) === '[["PEDIDO 1",1]]' && depois.etiquetas === 0 && feito?.roteiro === 'skipped' && feito.etiquetas?.length === 2 && /Pus o título PEDIDO 1/.test(respostas) && /Não deu: isso faz parte do vídeo gravado/i.test(respostas) && /Deixei como está/.test(respostas),
+    JSON.stringify({ pronta, depois, feito, respostas }),
+  );
+
+  // Um toque volta para a versão de antes.
+  await cel.getByTestId('phone-back-version').click();
+  const voltou = await naTela('Versão 1 pronta');
+  const v1 = await estado();
+  check('celular: um toque volta para a versão de antes', voltou && v1.nome === 'Primeiro' && v1.titulos.length === 0 && !v1.suja, JSON.stringify({ voltou, v1 }));
+  await cel.getByTestId('phone-more').click();
+
+  // O uso do Claude acaba no meio: o projeto volta ao de antes, o celular avisa, e a fila continua lá depois de reabrir o Diretor.
+  await cel.getByTestId('phone-video').waitFor();
+  await marcar(1, 'limite-teste');
+  await pc.evaluate(() => void (window.__diretor.phoneTimes.retryLimit = 3_600_000));
+  await cel.getByTestId('phone-send').click();
+  const avisou = await cel.getByTestId('phone-work').filter({ hasText: 'O uso do Claude acabou' }).waitFor({ timeout: 60_000 }).then(() => true, () => false);
+  const limpo = await estado();
+  const metade = JSON.parse(readFileSync(iaCel, 'utf8').trim().split('\n').pop()).celular?.steps?.[0]?.status;
+  await cel.close();
+  await appC.close();
+  [appC, pc] = await abrir();
+  const fila = await pc.evaluate(() => window.__diretor.phoneStudio.get().info.tasks.map((t) => [t.projectName, t.job.step]));
+  await pc.getByTestId('phone-open').click();
+  await pc.screenshot({ path: join(out, 'celular-7-fila.png') });
+  await pc.getByTestId('phone-queue').getByText('Tirar').click();
+  await pc.waitForFunction(() => !window.__diretor.phoneStudio.get().info.tasks.length);
+  check('celular: sem uso do Claude, nada fica pela metade e o pedido espera na fila, mesmo reabrindo o Diretor', metade === 'accepted' && avisou && limpo.titulos.length === 0 && JSON.stringify(fila) === '[["Primeiro","limit"]]', JSON.stringify({ metade, avisou, limpo, fila }));
+
+  // Parar no computador: o projeto fica como era.
+  await pc.getByTestId('phone-close').click();
+  cel = await abrirCelular(nuvem.boxUrl);
+  await primeiro().click();
+  await cel.getByTestId('phone-more').click({ timeout: 10_000 });
+  await cel.getByTestId('phone-video').waitFor();
+  await marcar(1, 'devagar-teste');
+  await cel.getByTestId('phone-send').click();
+  await pc.getByTestId('phone-pill').filter({ hasText: 'A IA está editando' }).waitFor({ timeout: 30_000 });
+  // O computador desliga no meio da edição: ao voltar, o pedido começa de novo sozinho, sem ninguém pedir.
+  appC.process().kill('SIGKILL');
+  [appC, pc] = await abrir();
+  const retomou = await pc.getByTestId('phone-pill').filter({ hasText: 'A IA está editando' }).waitFor({ timeout: 30_000 }).then(() => true, () => false);
+  cel = await abrirCelular(nuvem.boxUrl);
+  await primeiro().click();
+  check('celular: desligado no meio de um pedido, o Diretor recomeça ele sozinho ao abrir', retomou);
+  await pc.getByTestId('phone-stop').click();
+  const parou = await naTela('O pedido não deu certo', 30_000);
+  const parado = await estado();
+  check('celular: Parar no computador encerra o pedido e nada muda no projeto', parou && parado.titulos.length === 0 && parado.etiquetas === 0, JSON.stringify({ parou, parado }));
+
+  // Desligar: a nuvem fica vazia, e o celular não entra mais.
+  await pc.evaluate(() => window.__diretor.showProjects());
+  await pc.getByTestId('phone-open').click();
+  await pc.getByTestId('phone-off').click();
+  await pc.getByTestId('phone-off-ok').click();
+  await pc.getByTestId('phone-token').waitFor({ timeout: 15_000 });
+  check('celular: desligar apaga tudo da nuvem', nuvem.bucket.files.size === 0 && !nuvem.state.bucketMade && !nuvem.state.script, JSON.stringify({ sobra: [...nuvem.bucket.files.keys()] }));
+  await cel.close();
+  await appC.close();
+  nuvem.close();
+  writeFileSync(join(out, 'resultado.json'), JSON.stringify(results, null, 2));
+}
+
 const failed = results.filter((r) => !r.ok);
 console.log(`\n${results.length - failed.length}/${results.length} verificações passaram.${skipped.length ? ` ${skipped.length} pulada(s) neste sistema: ${skipped.join('; ')}.` : ''}`);
 process.exit(failed.length ? 1 : 0);

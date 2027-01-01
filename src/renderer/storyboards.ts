@@ -4,6 +4,7 @@ import { useSyncExternalStore } from 'react';
 import { aiFpsChange, applyOps, OpValidationError, USER_ONLY_OPS, type Op } from '../core/operations';
 import { MAX_SHOTS, normalizeScenes, type PreviewStep, previewSig, type Storyboard, type StoryScene, sceneWarnings, storyDuration } from '../core/storyboard';
 import { type BoardOwner, chatRooms } from './chatRooms';
+import { autonomy } from './autonomy';
 import { session } from './store';
 
 type Owner = BoardOwner;
@@ -164,6 +165,8 @@ export const storyboards = {
     const edit = readSteps(params);
     if (edit && 'error' in edit) return edit;
     const p = session.project;
+    // Num pedido do celular ninguém está aqui para aprovar: o roteiro não segura a edição.
+    const on = state.on && !(autonomy.working && client === 'claude');
     const sb: Storyboard = {
       id: `rot_${Date.now().toString(36)}`,
       title,
@@ -173,16 +176,16 @@ export const storyboards = {
       width: p.settings.width,
       height: p.settings.height,
       scenes: r.scenes,
-      status: state.on ? 'pending' : 'approved',
+      status: on ? 'pending' : 'approved',
       createdAt: Date.now(),
-      ...(state.on ? {} : { approvedAt: Date.now() }),
-      ...(edit && state.on ? { preview: { baseRevision: edit.baseRevision, steps: edit.steps, sig: previewSig(r.scenes) } } : {}),
+      ...(on ? {} : { approvedAt: Date.now() }),
+      ...(edit && on ? { preview: { baseRevision: edit.baseRevision, steps: edit.steps, sig: previewSig(r.scenes) } } : {}),
     };
     state.boards[ownerKey(sb.owner)] = sb;
     changed();
     const warnings = Object.values(sceneWarnings(sb.scenes));
     const base = { id: sb.id, duration: storyDuration(sb.scenes), scenes: sb.scenes.length, ...(warnings.length ? { warnings } : {}) };
-    if (!state.on) {
+    if (!on) {
       if (!edit) return { ...base, status: 'skipped', next: 'O usuário desligou o "Roteiro antes de montar": monte agora com propose_edit, seguindo este roteiro, uma etapa por trecho.' };
       // Sem roteiro antes, as etapas que vieram junto entram como uma edição comum (rascunho ou direto, como o usuário escolheu).
       const applied = session.propose({ baseRevision: edit.baseRevision, title, summary: sb.summary ?? '', steps: edit.steps as unknown as { label: string; summary?: string; ops: Op[] }[] });

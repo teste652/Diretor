@@ -37,6 +37,8 @@ export interface QueueItem {
   result?: ExportResult;
   /** Pedido pela IA no chat (ou null: pela tela). */
   by?: 'claude' | 'codex' | null;
+  /** O vídeo leve do celular: sem aviso na tela quando termina. */
+  quiet?: boolean;
 }
 
 const SETTINGS_KEY = 'diretor.exportar.ajustes';
@@ -225,12 +227,12 @@ async function run(it: QueueItem): Promise<void> {
     if (r.frames && r.seconds && r.seconds > 0.5) write(SPEED_KEY, String(blendSpeed(exportQueue.speed(), (r.frames * it.output.width * it.output.height) / 1e6 / r.seconds)));
     const total = items.find((x) => x.id === it.id)?.total ?? it.total;
     update(it.id, { state: 'done', phase: undefined, frame: total, total, result: r, outPath: r.outPath ?? it.outPath });
-    showToast(r.warning ? `Pronto: ${name}. ${r.warning}` : `Pronto: ${name}`, !!r.warning);
+    if (!it.quiet) showToast(r.warning ? `Pronto: ${name}. ${r.warning}` : `Pronto: ${name}`, !!r.warning);
   } else if (r.cancelled || signal.cancelled) {
     update(it.id, { state: 'cancelled', phase: undefined, result: r });
   } else {
     update(it.id, { state: 'failed', phase: undefined, result: r });
-    showToast(`Falha ao exportar ${name}: ${r.error ?? 'erro desconhecido'}`, true);
+    if (!it.quiet) showToast(`Falha ao exportar ${name}: ${r.error ?? 'erro desconhecido'}`, true);
   }
 }
 

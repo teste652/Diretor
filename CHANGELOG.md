@@ -4,6 +4,12 @@ Este arquivo registra mudanças para quem usa o Diretor e para continuar o traba
 
 ## Ainda não publicado
 
+- **Diretor no celular** (tela Projetos › **Celular**): de qualquer lugar, veja os projetos, assista ao vídeo como está e marque o que mudar. A IA edita no computador e o vídeo novo volta para o celular. No celular é um site leve, sem nada para instalar e sem edição.
+  - **Pedidos:** **Marcar aqui** põe uma marcação numerada no segundo em que o vídeo está; **Pedido geral** vale para o vídeo todo, com um estilo guardado se quiser. A resposta vem marcação por marcação, com o que não deu para fazer.
+  - **Editar sozinho:** ligado, a IA faz os pedidos sem cartão, roteiro nem pergunta, quando ninguém está mexendo no Diretor. Desligado, eles esperam o **Fazer agora**. Com ele ligado, o Claude de fora também abre projetos sem perguntar quando o Diretor está parado há 2 minutos.
+  - **Versões:** o projeto é guardado antes e depois de cada pedido, e um toque no celular volta para uma versão anterior. Se a edição para no meio (o uso do Claude acabou, o computador desligou), o projeto volta ao de antes e o pedido continua na fila.
+  - **Computador sempre pronto:** com o Editar sozinho, o Diretor não deixa o computador dormir na tomada e abre junto com o Windows. Uma atualização espera o pedido terminar.
+  - **Por onde passa:** por uma conta da própria pessoa na Cloudflare (Workers e R2, plano grátis), que o Diretor configura sozinho com um código. O computador só faz conexões de saída, e o celular entra por um QR code que vale uma vez. Os vídeos leves somam no máximo 8 GB (o grátis vai até 10): os mais antigos saem sozinhos.
 - **Vídeo novo começa por duas perguntas,** no resumo do pedido (Completar pedido): **qual estilo usar** e se você quer **fazer o título e a thumb antes**.
   - **Estilo:** aparecem os estilos guardados em Mídia › Estilos. Os que você marcar com **Já vir marcado nos vídeos novos** (na janela Estilos) já vêm escolhidos; dá para trocar, juntar ou ficar sem estilo na hora, e escolher só algumas partes.
   - **Título e thumb:** “Fazer antes” abre a tela Título e thumb e guarda o pedido no chat; “Depois” manda direto. Com o título já escolhido, a pergunta some e o título vai no resumo, para o vídeo cumprir o que ele promete. Não pergunta quando o pedido já fala da thumb.

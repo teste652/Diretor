@@ -21,6 +21,7 @@ import { isExporting } from './exporter';
 import { exportQueue } from './exportQueue';
 import { newProjectModal } from './FormatPicker';
 import { type PageId, PAGES, pages } from './pages';
+import { phoneStudio } from './phoneStudio';
 import { openProject, projects } from './projects';
 import { solving } from './solving';
 import { playback, session } from './store';
@@ -62,6 +63,7 @@ function untouched(): boolean {
 
 /** O que um reinício agora interromperia ou perderia (null: nada). */
 export async function busyReason(): Promise<string | null> {
+  if (phoneStudio.get().current) return 'Fazendo um pedido do celular';
   if (isExporting() || exportQueue.busy()) return 'Exportando um vídeo';
   if (pendingCount()) return 'Baixando vídeos';
   if (autoCaptions.busy()) return 'Legendando pela fala';

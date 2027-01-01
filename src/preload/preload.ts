@@ -1,3 +1,5 @@
+import type { PhoneInfo } from '../main/phone';
+import type { PhoneJob } from '../shared/phone';
 import { contextBridge, ipcRenderer, webUtils } from 'electron';
 import type { CoverResult } from '../main/cover';
 import type { StylePiece, StyleTimes } from '../main/styles';
@@ -437,6 +439,33 @@ const api = {
     const h = (_e: unknown, e: import('../main/cutouts').CutoutEvent) => fn(e);
     ipcRenderer.on('cutout:event', h);
     return () => ipcRenderer.removeListener('cutout:event', h);
+  },
+
+  // ---------- o Diretor no celular ----------
+  phoneInfo: (): Promise<PhoneInfo> => ipcRenderer.invoke('phone:info'),
+  /** Liga a conta Cloudflare (token colado pela pessoa). `accounts`: há mais de uma, falta escolher. */
+  phoneConnect: (token: string, accountId?: string): Promise<{ ok: true } | { accounts: { id: string; name: string }[] } | { error: string; fix?: 'token' | 'r2' }> => ipcRenderer.invoke('phone:connect', token, accountId),
+  /** O endereço do QR code: vale uma vez, por 10 minutos. */
+  phonePair: (): Promise<{ url: string; until: number } | { error: string }> => ipcRenderer.invoke('phone:pair'),
+  phonePhones: (): Promise<PhoneInfo> => ipcRenderer.invoke('phone:phones'),
+  phoneForget: (): Promise<{ ok: true } | { error: string }> => ipcRenderer.invoke('phone:forget'),
+  phoneOff: (): Promise<{ ok: true } | { error: string }> => ipcRenderer.invoke('phone:off'),
+  phoneAlone: (on: boolean): Promise<PhoneInfo> => ipcRenderer.invoke('phone:alone', on),
+  phoneCancel: (id: string): Promise<{ ok: true }> => ipcRenderer.invoke('phone:cancel', id),
+  phoneStep: (id: string, patch: Partial<Pick<PhoneJob, 'step' | 'percent' | 'from' | 'version' | 'retryAt' | 'answers' | 'note'>>): Promise<{ ok: true } | { error: string }> => ipcRenderer.invoke('phone:step', id, patch),
+  /** Guarda o projeto como a versão de agora (igual à de agora: devolve o mesmo número). */
+  phoneKeep: (project: string, json: unknown, label: string): Promise<{ n: number; isNew: boolean } | { error: string }> => ipcRenderer.invoke('phone:keep', project, json, label),
+  /** Uma versão guardada (0: o projeto como está no arquivo). */
+  phoneVersion: (project: string, n: number): Promise<unknown> => ipcRenderer.invoke('phone:version', project, n),
+  phoneCurrent: (project: string, n: number): Promise<{ ok: true } | { error: string }> => ipcRenderer.invoke('phone:current', project, n),
+  phoneHasVideo: (project: string, n: number): Promise<boolean> => ipcRenderer.invoke('phone:hasVideo', project, n),
+  /** Onde exportar o vídeo leve; `phoneSend` manda esse arquivo para a caixa. */
+  phoneTemp: (): Promise<string> => ipcRenderer.invoke('phone:temp'),
+  phoneSend: (project: string, n: number): Promise<{ ok: true } | { error: string }> => ipcRenderer.invoke('phone:send', project, n),
+  onPhone: (fn: (i: PhoneInfo) => void) => {
+    const h = (_e: unknown, i: PhoneInfo) => fn(i);
+    ipcRenderer.on('phone:changed', h);
+    return () => ipcRenderer.removeListener('phone:changed', h);
   },
 
   // ---------- vídeo de referência (receita para a IA) ----------

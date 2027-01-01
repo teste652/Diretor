@@ -1,0 +1,235 @@
+// A caixa do celular, na conta Cloudflare da pessoa (Workers + R2): guarda os vídeos leves, o estado dos projetos e os
+// pedidos. Quem põe isto lá é o próprio Diretor (src/main/phoneCloud.ts).
+//
+// Duas portas: /api (o celular, com um cookie ganho ao ler o QR code) e /pc (o Diretor, com uma chave que só ele tem).
+// Nenhuma chave fica guardada aqui: só o resumo SHA-256 de cada uma.
+import { cleanPhoneRequest, PHONE_ID, PHONE_MAX_INBOX, type PhoneRequest, type PhoneState, type PhoneView } from '../shared/phone';
+
+/** O pedaço do R2 que a caixa usa (os testes têm um de mentira). */
+export interface Bucket {
+  head(key: string): Promise<{ size: number } | null>;
+  get(key: string, o?: { range?: { offset: number; length: number } }): Promise<{ size: number; body: ReadableStream | null; text(): Promise<string> } | null>;
+  put(key: string, value: ReadableStream | ArrayBuffer | string | null): Promise<unknown>;
+  delete(key: string | string[]): Promise<void>;
+  list(o: { prefix?: string; cursor?: string; limit?: number }): Promise<{ objects: { key: string; size: number }[]; truncated: boolean; cursor?: string }>;
+}
+
+export interface Env {
+  BUCKET: Bucket;
+  /** SHA-256 da chave do Diretor. */
+  PC_HASH: string;
+}
+
+export type Site = Record<string, { type: string; body: string | ArrayBuffer }>;
+
+interface Auth {
+  /** O código do QR code que vale agora (um uso só, por poucos minutos). */
+  pair?: { hash: string; until: number };
+  phones: { hash: string; at: number; name: string }[];
+}
+
+const AUTH = 'auth.json';
+const STATE = 'state.json';
+const INBOX = 'inbox/';
+const COOKIE = 'diretor';
+const YEAR = 365 * 24 * 3600;
+const MAX_JSON = 2_000_000;
+const MAX_PHONES = 5;
+
+const SAFE: Record<string, string> = {
+  'x-content-type-options': 'nosniff',
+  'referrer-policy': 'no-referrer',
+  'x-frame-options': 'DENY',
+  'x-robots-tag': 'noindex, nofollow',
+};
+const CSP = "default-src 'none'; script-src 'self'; style-src 'self'; img-src 'self' data:; media-src 'self'; connect-src 'self'; manifest-src 'self'; worker-src 'self'; base-uri 'none'; form-action 'none'; frame-ancestors 'none'";
+
+const json = (body: unknown, status = 200, extra: Record<string, string> = {}): Response =>
+  new Response(JSON.stringify(body), { status, headers: { ...SAFE, 'content-type': 'application/json; charset=utf-8', 'cache-control': 'no-store', ...extra } });
+const fail = (status: number, error: string): Response => json({ error }, status);
+
+export async function sha256(text: string): Promise<string> {
+  const d = await crypto.subtle.digest('SHA-256', new TextEncoder().encode(text));
+  return [...new Uint8Array(d)].map((b) => b.toString(16).padStart(2, '0')).join('');
+}
+
+const randomKey = (): string => [...crypto.getRandomValues(new Uint8Array(32))].map((b) => b.toString(16).padStart(2, '0')).join('');
+
+async function readJson<T>(b: Bucket, key: string, none: T): Promise<T> {
+  const o = await b.get(key);
+  if (!o) return none;
+  try {
+    return JSON.parse(await o.text()) as T;
+  } catch {
+    return none;
+  }
+}
+
+/** O corpo em JSON, com teto de tamanho. undefined: não é JSON ou passou do teto. */
+async function bodyOf(req: Request, max: number): Promise<unknown> {
+  if (Number(req.headers.get('content-length') ?? 0) > max) return undefined;
+  const t = await req.text();
+  if (t.length > max) return undefined;
+  try {
+    return JSON.parse(t);
+  } catch {
+    return undefined;
+  }
+}
+
+async function everything(b: Bucket, prefix: string): Promise<{ key: string; size: number }[]> {
+  const out: { key: string; size: number }[] = [];
+  let cursor: string | undefined;
+  do {
+    const r = await b.list({ prefix, cursor, limit: 1000 });
+    out.push(...r.objects);
+    cursor = r.truncated ? r.cursor : undefined;
+  } while (cursor);
+  return out;
+}
+
+/** Um arquivo, inteiro ou só o pedaço pedido (o celular toca o vídeo por pedaços). */
+async function sendFile(req: Request, b: Bucket, key: string, type: string): Promise<Response> {
+  const headers: Record<string, string> = { ...SAFE, 'content-type': type, 'accept-ranges': 'bytes', 'cache-control': 'private, max-age=31536000, immutable' };
+  const range = /^bytes=(\d*)-(\d*)$/.exec(req.headers.get('range') ?? '');
+  if (range && (range[1] || range[2])) {
+    const h = await b.head(key);
+    if (!h) return fail(404, 'not_found');
+    const start = range[1] ? Number(range[1]) : Math.max(0, h.size - Number(range[2]));
+    const end = range[1] && range[2] ? Math.min(h.size - 1, Number(range[2])) : h.size - 1;
+    if (start > end) return new Response(null, { status: 416, headers: { ...SAFE, 'content-range': `bytes */${h.size}` } });
+    const o = await b.get(key, { range: { offset: start, length: end - start + 1 } });
+    if (!o) return fail(404, 'not_found');
+    return new Response(o.body, { status: 206, headers: { ...headers, 'content-range': `bytes ${start}-${end}/${h.size}`, 'content-length': String(end - start + 1) } });
+  }
+  const o = await b.get(key);
+  if (!o) return fail(404, 'not_found');
+  return new Response(o.body, { headers: { ...headers, 'content-length': String(o.size) } });
+}
+
+const cookieOf = (req: Request): string | null => new RegExp(`(?:^|;\\s*)${COOKIE}=([0-9a-f]{64})(?:;|$)`).exec(req.headers.get('cookie') ?? '')?.[1] ?? null;
+
+/** "Android", "iPhone"... só para a pessoa reconhecer o aparelho na lista. */
+function phoneName(ua: string): string {
+  const model = /Android [\d.]+; ([^;)]+)/.exec(ua)?.[1]?.replace(/ Build.*/, '').trim();
+  if (/Android/.test(ua)) return model && model !== 'K' ? model.slice(0, 40) : 'Android';
+  return /iPhone/.test(ua) ? 'iPhone' : /iPad/.test(ua) ? 'iPad' : 'Navegador';
+}
+
+// ---------- o celular ----------
+async function phoneApi(req: Request, env: Env, path: string, now: number): Promise<Response> {
+  const b = env.BUCKET;
+  const auth = await readJson<Auth>(b, AUTH, { phones: [] });
+  if (path === '/api/pair' && req.method === 'POST') {
+    const code = ((await bodyOf(req, 1000)) as { code?: unknown } | undefined)?.code;
+    if (typeof code !== 'string' || !auth.pair || now > auth.pair.until || (await sha256(code)) !== auth.pair.hash) return fail(403, 'pair');
+    const key = randomKey();
+    const phones = [...auth.phones, { hash: await sha256(key), at: now, name: phoneName(req.headers.get('user-agent') ?? '') }].slice(-MAX_PHONES);
+    await b.put(AUTH, JSON.stringify({ phones } satisfies Auth));
+    return json({ ok: true }, 200, { 'set-cookie': `${COOKIE}=${key}; Max-Age=${YEAR}; Path=/; HttpOnly; Secure; SameSite=Strict` });
+  }
+  const key = cookieOf(req);
+  const hash = key && (await sha256(key));
+  if (!hash || !auth.phones.some((p) => p.hash === hash)) return fail(401, 'login');
+
+  if (path === '/api/state' && req.method === 'GET') {
+    const [state, waiting] = await Promise.all([readJson<PhoneState>(b, STATE, { at: 0, alone: false, styles: [], projects: [] }), b.list({ prefix: INBOX, limit: PHONE_MAX_INBOX })]);
+    // O nome do arquivo já diz o bastante para a lista: inbox/<hora>.<projeto>.<tipo>.<id>.json
+    const inbox = waiting.objects.flatMap((o) => {
+      const [at, project, kind, id] = o.key.slice(INBOX.length).split('.');
+      return id ? [{ id, project, kind: kind as PhoneRequest['kind'], at: Number(at) }] : [];
+    });
+    return json({ ...state, now, inbox } satisfies PhoneView);
+  }
+  if (path === '/api/requests' && req.method === 'POST') {
+    // Só JSON mandado por esta página: um formulário de outro site não consegue este tipo.
+    if (!/^application\/json/.test(req.headers.get('content-type') ?? '')) return fail(415, 'json');
+    const r = cleanPhoneRequest(await bodyOf(req, 200_000), now);
+    if (!r) return fail(400, 'invalid');
+    const waiting = await b.list({ prefix: INBOX, limit: PHONE_MAX_INBOX });
+    // O celular repetiu o envio (a resposta se perdeu no caminho): é o mesmo pedido.
+    if (waiting.objects.some((o) => o.key.endsWith(`.${r.id}.json`))) return json({ ok: true });
+    if (waiting.objects.length >= PHONE_MAX_INBOX) return fail(429, 'full');
+    await b.put(`${INBOX}${now}.${r.project}.${r.kind}.${r.id}.json`, JSON.stringify(r));
+    return json({ ok: true });
+  }
+  const video = /^\/api\/video\/([\w-]+)\/(\d+)\.mp4$/.exec(path);
+  if (video && PHONE_ID.test(video[1]) && req.method === 'GET') return sendFile(req, b, `video/${video[1]}/${video[2]}.mp4`, 'video/mp4');
+  const thumb = /^\/api\/thumb\/([\w-]+)\.jpg$/.exec(path);
+  if (thumb && PHONE_ID.test(thumb[1]) && req.method === 'GET') return sendFile(req, b, `thumb/${thumb[1]}.jpg`, 'image/jpeg');
+  return fail(404, 'not_found');
+}
+
+// ---------- o Diretor ----------
+async function pcApi(req: Request, env: Env, path: string, now: number): Promise<Response> {
+  const key = /^Bearer ([0-9a-f]{64})$/.exec(req.headers.get('authorization') ?? '')?.[1];
+  if (!key || (await sha256(key)) !== env.PC_HASH) return fail(401, 'key');
+  const b = env.BUCKET;
+  const m = req.method;
+  if (path === '/pc/ping') return json({ ok: true });
+  if (path === '/pc/state' && m === 'PUT') {
+    const s = (await bodyOf(req, MAX_JSON)) as PhoneState | undefined;
+    if (!s || !Array.isArray(s.projects)) return fail(400, 'invalid');
+    await b.put(STATE, JSON.stringify({ ...s, at: now }));
+    return json({ ok: true });
+  }
+  if (path === '/pc/inbox' && m === 'GET') {
+    const list = await b.list({ prefix: INBOX, limit: PHONE_MAX_INBOX });
+    const items = await Promise.all(list.objects.map(async (o) => ({ key: o.key, request: await readJson<PhoneRequest | null>(b, o.key, null) })));
+    return json({ items });
+  }
+  if (path === '/pc/inbox' && m === 'DELETE') {
+    const k = new URL(req.url).searchParams.get('key') ?? '';
+    if (!k.startsWith(INBOX)) return fail(400, 'invalid');
+    await b.delete(k);
+    return json({ ok: true });
+  }
+  const file = /^\/pc\/(video\/[\w-]+\/\d+\.mp4|thumb\/[\w-]+\.jpg)$/.exec(path);
+  if (file && m === 'PUT') {
+    if (!req.body) return fail(400, 'invalid');
+    await b.put(file[1], req.body);
+    return json({ ok: true });
+  }
+  if (file && m === 'DELETE') {
+    await b.delete(file[1]);
+    return json({ ok: true });
+  }
+  // O projeto foi excluído no computador: o que era dele sai daqui também.
+  const project = /^\/pc\/project\/([\w-]+)$/.exec(path);
+  if (project && m === 'DELETE') {
+    const keys = [...(await everything(b, `video/${project[1]}/`)).map((o) => o.key), `thumb/${project[1]}.jpg`];
+    for (let i = 0; i < keys.length; i += 1000) await b.delete(keys.slice(i, i + 1000));
+    return json({ ok: true });
+  }
+  if (path === '/pc/pair' && m === 'POST') {
+    const r = (await bodyOf(req, 1000)) as { hash?: unknown; minutes?: unknown } | undefined;
+    if (typeof r?.hash !== 'string' || !/^[0-9a-f]{64}$/.test(r.hash)) return fail(400, 'invalid');
+    const auth = await readJson<Auth>(b, AUTH, { phones: [] });
+    await b.put(AUTH, JSON.stringify({ phones: auth.phones, pair: { hash: r.hash, until: now + Math.min(60, Number(r.minutes) || 10) * 60_000 } } satisfies Auth));
+    return json({ ok: true });
+  }
+  if (path === '/pc/phones' && m === 'GET') return json({ phones: (await readJson<Auth>(b, AUTH, { phones: [] })).phones.map(({ at, name }) => ({ at, name })) });
+  if (path === '/pc/phones' && m === 'DELETE') {
+    await b.delete(AUTH);
+    return json({ ok: true });
+  }
+  if (path === '/pc/everything' && m === 'DELETE') {
+    const keys = (await everything(b, '')).map((o) => o.key);
+    for (let i = 0; i < keys.length; i += 1000) await b.delete(keys.slice(i, i + 1000));
+    return json({ ok: true, deleted: keys.length });
+  }
+  return fail(404, 'not_found');
+}
+
+export async function handle(req: Request, env: Env, site: Site, now = Date.now()): Promise<Response> {
+  const { pathname } = new URL(req.url);
+  try {
+    if (pathname.startsWith('/api/')) return await phoneApi(req, env, pathname, now);
+    if (pathname.startsWith('/pc/')) return await pcApi(req, env, pathname, now);
+  } catch {
+    return fail(500, 'internal');
+  }
+  const f = site[pathname === '/' ? '/index.html' : pathname];
+  if (!f || (req.method !== 'GET' && req.method !== 'HEAD')) return fail(404, 'not_found');
+  return new Response(f.body, { headers: { ...SAFE, 'content-type': f.type, 'content-security-policy': CSP, 'cache-control': 'no-cache' } });
+}
