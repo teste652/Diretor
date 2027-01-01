@@ -1,0 +1,25 @@
+name: diag-celular
+on:
+  push:
+    branches: [claude/project-thread-kezrbt]
+permissions:
+  contents: read
+jobs:
+  diag:
+    runs-on: windows-latest
+    timeout-minutes: 15
+    env:
+      DIRETOR_SEM_ATUALIZAR: '1'
+    steps:
+      - uses: actions/checkout@v5
+      - uses: actions/setup-node@v5
+        with:
+          node-version: 22
+          cache: npm
+      - run: npm ci
+      - run: npm run build
+      - shell: pwsh
+        run: |
+          Invoke-WebRequest https://live.sysinternals.com/handle64.exe -OutFile handle64.exe
+          $env:PATH = "$PWD;$env:PATH"
+          node scripts/cel-diag.mjs
