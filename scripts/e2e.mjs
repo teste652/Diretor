@@ -8717,6 +8717,42 @@ check('o título escolhido tem as 4 alças de tamanho, a de giro e o campo Giro 
   const jh = existsSync(jpg) ? readFileSync(jpg) : Buffer.alloc(2);
   check('salvar quadro em .jpg grava um JPG', !!r2?.path && jh[0] === 0xff && jh[1] === 0xd8, JSON.stringify(r2));
   check('o botão de salvar quadro está na barra da prévia', await ev(() => !!document.querySelector('[data-testid=save-frame]:not([disabled])')));
+  // A frase da prévia (Cópia leve 42%...) não pode ficar cortada com a prévia estreita: desce para baixo do tempo, sem a barra crescer.
+  const phrase = await ev(async () => {
+    const d = window.__diretor;
+    const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
+    const pv = document.querySelector('.main > .preview');
+    const own = Object.hasOwn(d.proxies, 'summary');
+    const { summary } = d.proxies;
+    const was = { enabled: d.proxies.enabled(), time: d.playback.get().time, width: pv.style.width };
+    const out = [];
+    try {
+      d.proxies.setEnabled(true);
+      for (const width of [1200, 800, 560, 480]) {
+        pv.style.width = `${width}px`;
+        const bar = pv.querySelector('.transport');
+        d.proxies.summary = (p) => ({ ...summary.call(d.proxies, p), working: 0 });
+        d.playback.seek(0.5);
+        await sleep(250);
+        const before = bar.offsetHeight;
+        d.proxies.summary = (p) => ({ ...summary.call(d.proxies, p), working: 1, progress: 0.42 });
+        d.playback.seek(1);
+        await sleep(250);
+        const b = bar.querySelector('[data-testid=preview-status]');
+        const r = b?.getBoundingClientRect();
+        const left = bar.querySelector('.transport-left').getBoundingClientRect();
+        out.push({ width, text: b?.textContent, whole: !!b && b.scrollWidth <= b.clientWidth && r.right <= left.right + 0.5 && r.bottom <= left.bottom + 0.5, grew: bar.offsetHeight - before });
+      }
+    } finally {
+      if (own) d.proxies.summary = summary;
+      else delete d.proxies.summary;
+      d.proxies.setEnabled(was.enabled);
+      pv.style.width = was.width;
+      d.playback.seek(was.time);
+    }
+    return out;
+  });
+  check('prévia estreita: a frase de como ela está aparece inteira, sem a barra crescer', phrase.length === 4 && phrase.every((x) => x.text && x.whole && x.grew === 0), JSON.stringify(phrase));
   await ev((on) => window.__diretor.proxies.setEnabled(on), proxyWas);
 }
 
