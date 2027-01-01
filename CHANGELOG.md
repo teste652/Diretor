@@ -4,6 +4,8 @@ Este arquivo registra mudanças para quem usa o Diretor e para continuar o traba
 
 ## Ainda não publicado
 
+- **Diretor no celular, desligar:** se um envio para a nuvem ainda estava a caminho na hora de desligar, ele chegava depois da limpeza e deixava um arquivo lá (e a Cloudflare não apaga um depósito com arquivo dentro). Agora o Diretor para de mandar e espera o envio acabar antes de apagar tudo.
+
 - **Filtro de Vídeos Curtos, pergunta ao criador:** quando o arquivo de critérios traz um critério essencial que só o criador responde (a fala clara e natural), a IA não dá nota a ele e a tela da avaliação pergunta: **Ouviu o vídeo inteiro? A fala soa natural?**
   - Sem resposta, o veredito vale e aparece **falta ouvir** ao lado dele (não conta como avaliação parcial). **Não** vale "faltou" e mostra **Não poste antes de corrigir a fala**; **Sim** vale "passou". Num vídeo em que ninguém fala, o critério não se aplica.
   - **Segundos para ouvir com atenção** (avisos, não notas): corte que cai no meio da fala sem pausa, imagem parada por mais de 0,2 s no meio de uma cena e silêncio total no meio do vídeo. Avaliando o projeto aberto, valem os cortes da própria fala. Num vídeo já exportado, a lista (mesmo vazia) diz: **Aqui só vejo cortes de imagem. Cortes só na fala não aparecem.**

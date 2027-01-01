@@ -11,7 +11,7 @@ export function memoryBucket() {
   const files = new Map();
   const uploads = new Map();
   const bytes = async (v) => (v == null ? new Uint8Array() : new Uint8Array(await new Response(v).arrayBuffer()));
-  return {
+  const bucket = {
     files,
     head: async (k) => (files.has(k) ? { size: files.get(k).length } : null),
     get: async (k, o) => {
@@ -20,7 +20,13 @@ export function memoryBucket() {
       const part = o?.range ? f.subarray(o.range.offset, o.range.offset + o.range.length) : f;
       return { size: f.length, body: new Response(part).body, text: async () => new TextDecoder().decode(part) };
     },
-    put: async (k, v) => void files.set(k, await bytes(v)),
+    // slow = { key, ms }: a gravação desse arquivo demora (para o teste de um envio que ainda está a caminho).
+    slow: null,
+    put: async (k, v) => {
+      const data = await bytes(v);
+      if (bucket.slow?.key === k) await new Promise((ok) => setTimeout(ok, bucket.slow.ms));
+      files.set(k, data);
+    },
     createMultipartUpload: async (key) => {
       const uploadId = `envio${uploads.size + 1}`;
       uploads.set(uploadId, { key, parts: new Map() });
@@ -48,6 +54,7 @@ export function memoryBucket() {
       return { objects: keys.slice(0, limit).map((key) => ({ key, size: files.get(key).length })), truncated: keys.length > limit, cursor: '' };
     },
   };
+  return bucket;
 }
 
 const bodyOf = async (req) => {

@@ -18307,13 +18307,20 @@ await app.close();
     JSON.stringify({ aviso: aviso.phoneMarks, lidas, abriu: abriu.state, prop: propC.status ?? propC, mandou, recado, falado, guardadas, sobrou }),
   );
 
-  // Desligar: a nuvem fica vazia, e o celular não entra mais.
+  // Desligar: a nuvem fica vazia, e o celular não entra mais. Mesmo com um estado ainda a caminho na hora de desligar
+  // (a nuvem demora a gravar): o Diretor espera esse envio acabar antes de apagar, senão ele ficaria lá.
   await pc.evaluate(() => window.__diretor.showProjects());
   await pc.getByTestId('phone-open').click();
   await pc.getByTestId('phone-off').click();
+  nuvem.bucket.slow = { key: 'state.json', ms: 700 };
+  const sozinho = await pc.evaluate(() => window.__diretor.phoneStudio.get().info.alone);
+  await pc.evaluate((on) => window.diretor.phoneAlone(on), !sozinho);
+  await pc.waitForTimeout(150);
   await pc.getByTestId('phone-off-ok').click();
   await pc.getByTestId('phone-token').waitFor({ timeout: 15_000 });
-  check('celular: desligar apaga tudo da nuvem', nuvem.bucket.files.size === 0 && !nuvem.state.bucketMade && !nuvem.state.script, JSON.stringify({ sobra: [...nuvem.bucket.files.keys()] }));
+  await pc.waitForTimeout(900);
+  nuvem.bucket.slow = null;
+  check('celular: desligar apaga tudo da nuvem, mesmo com um envio a caminho', nuvem.bucket.files.size === 0 && !nuvem.state.bucketMade && !nuvem.state.script, JSON.stringify({ sobra: [...nuvem.bucket.files.keys()], deposito: nuvem.state.bucketMade }));
   await cel.close();
   await aparelho.close();
   await appC.close();
