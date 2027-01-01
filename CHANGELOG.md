@@ -4,6 +4,11 @@ Este arquivo registra mudanças para quem usa o Diretor e para continuar o traba
 
 ## Ainda não publicado
 
+- **Grupos um em cima do outro não se misturam mais.** O texto do grupo de trás saía por cima do cartão da frente. Agora as camadas de um grupo novo ficam seguidas na ordem.
+  - Os grupos que já existem continuam como estão. Para juntar um deles, em Propriedades › **Grupo como peça só**, ligue **Juntas na ordem**. Pela IA: `setGroupLook` com `together`.
+- **Cor só em algumas letras:** em Propriedades › **Palavras**, escolha uma palavra e depois as letras em **Só estas letras**. Serve para um pedaço da palavra ou para a vírgula ficar de fora. Pela IA: `letters` em `words`.
+- **Cor de destaque com ◆:** a cor das palavras em destaque de um título muda ao longo do tempo. O botão **Destaque**, nas Palavras, põe ou tira a palavra do destaque. Pela IA: `accentColor`.
+- **Peso 500 em Inter, Montserrat e Poppins,** entre o normal e o meio grosso. Os textos que já existem não mudam de espessura.
 - **Linhas sem serrilhado no Instagram:** em vídeo em pé, o quadriculado e as linhas nascem com 3 px ou mais, também quando a IA cria. Mais finas que isso, elas se perdem quando a rede comprime o vídeo.
   - Linha mais fina mostra um aviso nas Propriedades e na tela Exportar, mais forte se ela anda ou tem zoom, com o botão **Engrossar**. Os projetos que já existem não mudam sozinhos.
 - **Janela "Espaço usado" voltou a aceitar cliques.** Aberta pela tela Projetos, nenhum botão dela respondia (nem Apagar tudo, nem Fechar). A janela também explica melhor o que os botões não apagam, e por que o total pode passar do teto.

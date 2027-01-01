@@ -508,6 +508,12 @@ function GroupPieceSection({ clip: c, time: t }: { clip: ShapeClip; time: number
         </select>
       </div>
       <div className="field">
+        <label title="As camadas do grupo ficam seguidas: o texto de um cartão não aparece por cima do cartão da frente. Desligado, cada camada fica na ordem da faixa dela (os textos por cima das formas).">Juntas na ordem</label>
+        <button className={`btn small ${g.together ? 'on' : ''}`} aria-pressed={!!g.together} style={{ justifySelf: 'start' }} onClick={() => look({ together: !g.together }, g.together ? 'Soltar na ordem' : 'Juntar na ordem')} data-testid="group-together">
+          {g.together ? 'Sim' : 'Não'}
+        </button>
+      </div>
+      <div className="field">
         <label title="Toca no quadro em que o grupo aparece, pela faixa Sons">Som ao aparecer</label>
         <div className="row">
           <select className="input" value={g.sound?.id ?? ''} onChange={(e) => look({ sound: e.target.value ? { ...g.sound, id: e.target.value } : null }, 'Som do grupo')} data-testid="group-sound">
@@ -1240,6 +1246,9 @@ function StyleSection({ clip: c, time: t, set }: { clip: Extract<Clip, { kind: '
         </div>
       </div>
       {c.kind === 'title' && <LookRow clip={c} prop="textColor" time={t} label="Cor no tempo" help="A cor do texto mudando: ponha um ◆ em cada instante e escolha a cor dele." testId="look-textColor" />}
+      {c.kind === 'title' && (!!c.emphasis?.length || !!c.props.accentColor?.keyframes.length) && (
+        <LookRow clip={c} prop="accentColor" time={t} label="Cor de destaque" help="A cor das palavras em destaque. Com ◆, ela muda no tempo." testId="look-accentColor" />
+      )}
       <NeonFields clip={c} time={t} style={style} set={set} />
       {accentOn && (
         <div className="field">

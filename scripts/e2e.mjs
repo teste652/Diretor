@@ -16847,6 +16847,86 @@ await app.close();
   writeFileSync(join(out, 'resultado.json'), JSON.stringify(results, null, 2));
 }
 
+// ---------- Grupo junto na ordem, cor de algumas letras, cor de destaque com keyframe e peso 500 ----------
+{
+  const appG = await _electron.launch({
+    executablePath: installed ?? electronPath,
+    args: [...(installed ? [] : ['dist/main/main.cjs']), ...(process.platform === 'linux' ? ['--no-sandbox'] : []), '--disable-gpu', '--enable-unsafe-swiftshader'],
+    env: { ...appEnv, DIRETOR_BRIDGE_FILE: join(out, 'grupos-ponte.json'), DIRETOR_USER_DATA: join(out, 'grupos-perfil'), DIRETOR_PROJECTS_DIR: join(out, 'grupos-projetos') },
+  });
+  const pageG = await appG.firstWindow();
+  await appG.evaluate(({ BrowserWindow }) => BrowserWindow.getAllWindows()[0].setContentSize(1536, 820));
+  await pageG.waitForFunction(() => !!window.__diretor);
+  await pageG.evaluate(() => window.__diretor.createNew({ id: '16x9', label: 'x', hint: '', width: 1280, height: 720 }, 30));
+  await pageG.waitForFunction(() => window.__diretor.projects.isOpen() && !window.__diretor.projects.isHome());
+  const T = (id) => pageG.getByTestId(id);
+  const ops = (list) => pageG.evaluate((list) => window.__diretor.session.dispatch(list, 'teste').ok, list);
+  const clipG = (id) => pageG.evaluate((id) => window.__diretor.session.project.clips.find((c) => c.id === id), id);
+  const select = (id) => pageG.evaluate((id) => window.__diretor.session.setSelection({ clipIds: [id] }), id);
+  /** Quantos pontos do quadro têm cada cor (vermelho, verde, azul, com folga). */
+  const count = async (time, colors) => {
+    await pageG.evaluate((time) => window.__diretor.playback.set({ time, playing: false }), time);
+    await pageG.waitForTimeout(500);
+    return pageG.evaluate((colors) => {
+      const c = document.querySelector('[data-testid=preview-canvas]');
+      const t = document.createElement('canvas');
+      t.width = c.width;
+      t.height = c.height;
+      const g = t.getContext('2d');
+      g.drawImage(c, 0, 0);
+      const d = g.getImageData(0, 0, c.width, c.height).data;
+      return colors.map(([r, gr, b]) => {
+        let n = 0;
+        for (let i = 0; i < d.length; i += 4) if (Math.abs(d[i] - r) < 30 && Math.abs(d[i + 1] - gr) < 30 && Math.abs(d[i + 2] - b) < 30) n++;
+        return n;
+      });
+    }, colors);
+  };
+  const card = (id, color) => ({ op: 'addClip', clip: { kind: 'shape', id, start: 0, duration: 4, shape: { type: 'rect', width: 600, height: 300, color } } });
+  const text = (id, words, color, start = 0) => ({ op: 'addClip', clip: { kind: 'title', id, text: words, start, duration: 4, style: { fontSize: 120, fontWeight: 600, color, shadow: false } } });
+  // Dois cartões com texto, um em cima do outro: o texto do cartão de trás fica atrás do cartão da frente.
+  await ops([card('g_a', '#d02020'), card('g_b', '#2040d0'), text('g_ta', 'ATRÁS', '#00ff00'), text('g_tb', 'FRENTE', '#ffff00'), { op: 'group', clipIds: ['g_a', 'g_ta'], id: 'g_1' }, { op: 'group', clipIds: ['g_b', 'g_tb'], id: 'g_2' }]);
+  const green = [0, 255, 0];
+  const yellow = [255, 255, 0];
+  const [behind, front] = await count(1, [green, yellow]);
+  await select('g_1');
+  await T('group-together').click();
+  await select('g_2');
+  await T('group-together').click();
+  const [loose] = await count(1, [green]);
+  check('grupos um em cima do outro: o texto do de trás não passa na frente, e "Juntas na ordem" desliga isso', behind === 0 && front > 200 && loose > 100 && !(await clipG('g_1')).group.together, JSON.stringify({ behind, front, loose }));
+  await pageG.screenshot({ path: join(out, 'grupos-1.png') });
+  // Só algumas letras de uma palavra, pela tela: escolhe a palavra e as letras do parêntese.
+  await ops([text('g_l', 'Map(IA) pronto', '#ffffff', 5)]);
+  await pageG.evaluate(() => window.__diretor.playback.set({ time: 6, playing: false }));
+  await select('g_l');
+  await T('title-word-0').click();
+  for (const i of [3, 4, 5, 6]) await T(`title-letter-${i}`).click();
+  await T('title-letters').scrollIntoViewIfNeeded();
+  await pageG.screenshot({ path: join(out, 'grupos-2-letras.png') });
+  const chosen = await pageG.locator('[data-testid^="title-letter-"].on').count();
+  await ops([{ op: 'updateClip', clipId: 'g_l', set: { words: [{ i: 0, letters: [{ from: 3, to: 6, color: '#00ff00' }] }] } }]);
+  const [part, white] = await count(6, [green, [255, 255, 255]]);
+  check('cor de algumas letras: só o pedaço escolhido da palavra muda de cor', chosen === 4 && part > 200 && white > part, JSON.stringify({ chosen, part, white }));
+  // Cor de destaque mudando com ◆.
+  await ops([text('g_d', 'tema escuro', '#ffffff', 10), { op: 'updateClip', clipId: 'g_d', set: { emphasis: [1], style: { accent: '#ff0000' } } }, { op: 'setKeyframe', clipId: 'g_d', prop: 'accentColor', t: 0.5, v: '#ff0000' }, { op: 'setKeyframe', clipId: 'g_d', prop: 'accentColor', t: 2, v: '#00ff00' }]);
+  await select('g_d');
+  const red = [255, 0, 0];
+  const [r1, g1] = await count(10.2, [red, green]);
+  const [r2, g2] = await count(12.5, [red, green]);
+  check('cor de destaque com ◆: a palavra em destaque muda de cor no tempo, e a linha aparece nas Propriedades', r1 > 200 && g1 === 0 && r2 === 0 && g2 > 200 && (await T('look-accentColor').count()) === 1, JSON.stringify({ r1, g1, r2, g2 }));
+  // O peso 500 é uma espessura própria: entre a 400 e a 600.
+  const ink = [];
+  for (const [i, w] of [400, 500, 600].entries()) {
+    await ops([{ op: 'addClip', clip: { kind: 'title', id: `g_w${w}`, text: 'Montserrat', start: 15 + i * 2, duration: 2, style: { fontFamily: 'Montserrat', fontSize: 140, fontWeight: w, color: '#ffffff', shadow: false } } }]);
+    ink.push((await count(16 + i * 2, [[255, 255, 255]]))[0]);
+  }
+  check('peso 500 da Montserrat: mais grosso que o 400 e mais fino que o 600', ink[0] < ink[1] && ink[1] < ink[2], JSON.stringify(ink));
+  await pageG.evaluate(() => window.__diretor.flushProjects());
+  await appG.close();
+  writeFileSync(join(out, 'resultado.json'), JSON.stringify(results, null, 2));
+}
+
 // ---------- Exportar com a janela minimizada, cancelar no preparo e o quadro do corte ----------
 {
   const color = (name, args) => {

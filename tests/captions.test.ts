@@ -37,7 +37,8 @@ describe('fontes embutidas', () => {
 
   it('o peso cai no mais perto que existe (sem negrito falso) e o CSS põe aspas e a Inter de reserva', () => {
     expect(fontWeight('Anton', 800)).toBe(400);
-    expect(fontWeight('Montserrat', 500)).toBe(600);
+    expect(fontWeight('Montserrat', 500)).toBe(500);
+    expect(fontWeight('Montserrat', 550)).toBe(600);
     expect(fontWeight('Oswald', 900)).toBe(700);
     expect(fontWeight('Segoe UI, Arial', 650)).toBe(650);
     expect(cssFont({ fontFamily: 'Bebas Neue', fontWeight: 800, fontSize: 60 })).toBe('400 60px "Bebas Neue", "Inter", sans-serif');

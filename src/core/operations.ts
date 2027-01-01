@@ -651,7 +651,7 @@ export type NewClipSpec = {
   /** Segue esta camada 3D ou câmera. */
   parentId?: string;
   /** Só na forma: é um grupo (invisível), com o ponto do meio (px, a partir do meio do quadro). Use a operação group. */
-  group?: { x: number; y: number; map?: MapInfo; chat?: ChatInfo };
+  group?: { x: number; y: number; together?: boolean; map?: MapInfo; chat?: ChatInfo };
   /** Só na forma: é uma Onda em círculo (src/core/waveSpec.ts), a transição entre duas camadas ou grupos. */
   wave?: Partial<WaveSpec>;
   /** Volume (título, forma e imagem 3D). */
@@ -999,7 +999,7 @@ export type Op =
    * no grupo e não aparecia ("on" liga, "drop" apaga). Máscara, molde, sombra, desfoque (shape.blur), mistura, efeito
    * de vídeo e rastro do grupo são os mesmos campos de qualquer camada (updateClip, setMatte...).
    */
-  | { op: 'setGroupLook'; clipId: string; clipBy?: string | null; restore?: 'on' | 'drop'; sound?: GroupSound | null }
+  | { op: 'setGroupLook'; clipId: string; clipBy?: string | null; restore?: 'on' | 'drop'; sound?: GroupSound | null; together?: boolean }
   /** Menos keyframes para o mesmo movimento (erro até `tolerance` px, padrão 0,5) e, com `smooth` (0 a 100), mais macio. */
   | { op: 'simplifyKeyframes'; clipId: string; props?: string[]; tolerance?: number; smooth?: number }
   /** Soma `by` ao valor fixo ou a todos os keyframes da propriedade, sem mudar as curvas (o caminho inteiro anda). */
@@ -1251,7 +1251,7 @@ const OP_KEYS: Record<Op['op'], string[]> = {
   setWordStarts: ['mediaId', 'words'],
   group: ['clipIds', 'id', 'name'],
   ungroup: ['clipId'],
-  setGroupLook: ['clipId', 'clipBy', 'restore', 'sound'],
+  setGroupLook: ['clipId', 'clipBy', 'restore', 'sound', 'together'],
   simplifyKeyframes: ['clipId', 'props', 'tolerance', 'smooth'],
   offsetProperty: ['clipId', 'prop', 'by'],
   freezeFrame: ['clipId', 'at', 'duration', 'push'],
@@ -3105,9 +3105,10 @@ export function validateOp(p: Project, o: Op, index = 0): OpError[] {
         push('invalid_param', 'Esta camada não é um grupo.');
         break;
       }
-      for (const k of Object.keys(o)) if (!['op', 'clipId', 'clipBy', 'restore', 'sound'].includes(k)) push('invalid_param', `Campo desconhecido: ${k} (use clipBy, sound e restore).`);
+      for (const k of Object.keys(o)) if (!['op', 'clipId', 'clipBy', 'restore', 'sound', 'together'].includes(k)) push('invalid_param', `Campo desconhecido: ${k} (use clipBy, sound, together e restore).`);
+      if (o.together !== undefined && typeof o.together !== 'boolean') push('invalid_param', 'together deve ser true (as camadas do grupo ficam seguidas na ordem) ou false.');
       if (o.sound !== undefined && o.sound !== null && !readGroupSound(o.sound)) push('invalid_param', `sound: {"id","volume"?(dB)} com um dos sons prontos (${READY_SOUNDS.map((x) => x.id).join(', ')}), ou null.`);
-      if (o.clipBy === undefined && o.restore === undefined && o.sound === undefined) push('invalid_param', 'Diga o que mudar: clipBy (o id de uma forma de dentro do grupo, ou null), sound ou restore ("on" ou "drop").');
+      if (o.clipBy === undefined && o.restore === undefined && o.sound === undefined && o.together === undefined) push('invalid_param', 'Diga o que mudar: clipBy (o id de uma forma de dentro do grupo, ou null), sound, together ou restore ("on" ou "drop").');
       if (o.clipBy !== undefined && o.clipBy !== null) {
         const by = isStr(o.clipBy) ? findClip(p, o.clipBy) : undefined;
         if (!by) push('target_not_found', `Camada "${String(o.clipBy)}" não existe.`);
@@ -4854,7 +4855,7 @@ function applyPrimitive(p: Project, o: Op): void {
           duration: wave && s.duration === undefined ? WAVE_DURATION : dur(),
           ...(wave ? { wave } : {}),
           shape: roundShape(normalizeShape(look)),
-          ...(s.group ? { group: { x: s.group.x, y: s.group.y, ...(readMapInfo(s.group.map) ? { map: readMapInfo(s.group.map)! } : {}), ...(readChatInfo(s.group.chat) ? { chat: readChatInfo(s.group.chat)! } : {}) } } : {}),
+          ...(s.group ? { group: { x: s.group.x, y: s.group.y, ...(s.group.together ? { together: true as const } : {}), ...(readMapInfo(s.group.map) ? { map: readMapInfo(s.group.map)! } : {}), ...(readChatInfo(s.group.chat) ? { chat: readChatInfo(s.group.chat)! } : {}) } } : {}),
           ...(s.anchor && !s.group && look.type !== 'path' ? { anchor: s.anchor } : {}),
           ...l3d,
           ...(s.solid ? { solid: roundSolid(normalizeSolid({ ...DEFAULT_SOLID, ...s.solid })!) } : {}),
@@ -5569,6 +5570,10 @@ function applyPrimitive(p: Project, o: Op): void {
         if (sound) g.sound = sound;
         else delete g.sound;
       }
+      if (o.together !== undefined) {
+        if (o.together) g.together = true;
+        else delete g.together;
+      }
       const kept = o.restore ? g.unused : undefined;
       if (o.restore) delete g.unused;
       c.group = g;
@@ -5924,7 +5929,7 @@ export function describeOp(o: Op): string {
     case 'ungroup':
       return 'Desagrupar';
     case 'setGroupLook':
-      return o.restore === 'on' ? 'Ligar o visual do grupo' : o.restore === 'drop' ? 'Apagar o visual antigo do grupo' : o.clipBy ? 'Recortar pela forma' : 'Tirar o recorte pela forma';
+      return o.together !== undefined ? (o.together ? 'Juntar na ordem' : 'Soltar na ordem') : o.restore === 'on' ? 'Ligar o visual do grupo' : o.restore === 'drop' ? 'Apagar o visual antigo do grupo' : o.clipBy ? 'Recortar pela forma' : 'Tirar o recorte pela forma';
     case 'simplifyKeyframes':
       return 'Simplificar keyframes';
     case 'offsetProperty':

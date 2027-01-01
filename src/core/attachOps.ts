@@ -356,8 +356,11 @@ export function groupOps(p: Project, o: GroupOp): Op[] {
   const id = o.id ?? newId('grp');
   const parentId = (list[0] as Layer3DFields).parentId;
   const n = p.clips.filter(isGroup).length + 1;
+  // As camadas do grupo ficam seguidas na ordem. Com um vídeo "na frente das imagens" passando na mesma hora, não: o
+  // texto, que estava por cima dele, desceria para trás.
+  const together = !p.clips.some((v) => v.kind === 'video' && v.front && list.some((c) => c.start < v.start + v.duration && v.start < c.start + c.duration));
   return [
-    { op: 'addClip', clip: { kind: 'shape', id, name: o.name ?? `Grupo ${n}`, start: round(start), duration: round(end - start), group: middleOf(p, list), ...(parentId ? { parentId } : {}), ...(list.every(is3D) ? { threeD: true } : {}) } },
+    { op: 'addClip', clip: { kind: 'shape', id, name: o.name ?? `Grupo ${n}`, start: round(start), duration: round(end - start), group: { ...middleOf(p, list), ...(together ? { together: true as const } : {}) }, ...(parentId ? { parentId } : {}), ...(list.every(is3D) ? { threeD: true } : {}) } },
     ...list.map((c): Op => ({ op: 'updateClip', clipId: c.id, set: { parentId: id } })),
   ];
 }
