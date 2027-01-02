@@ -189,7 +189,7 @@ export function compactClip(c: Clip, economy: boolean, p?: Project, letters = fa
 
 export interface ContextParams {
   knownRevision?: number;
-  include?: ('timeline' | 'media' | 'letters')[];
+  include?: ('timeline' | 'media' | 'letters' | 'roteiro')[];
   range?: { start: number; end: number };
   allowLarger?: boolean;
 }
@@ -240,6 +240,8 @@ export function buildContext(s: EditorSession, params: ContextParams = {}): Reco
   // O título e a thumb que o vídeo tem de cumprir (tela Título e thumb).
   const cover = coverForContext(p.cover);
   if (cover) ctx.capa = cover;
+  // O roteiro do vídeo curto (tela Roteiro): inteiro só quando pedido, para caber no modo econômico.
+  if (p.shortPlan) ctx.roteiro = params.include?.includes('roteiro') ? p.shortPlan : { linhas: p.shortPlan.rows?.length ?? 0, ler: 'include:["roteiro"]' };
   if (notes) ctx.userNotes = notes;
   // As fontes que o usuário adicionou (pasta Fontes dele): valem pelo nome, como as embutidas.
   const userFonts = userFontList();

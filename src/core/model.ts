@@ -3,6 +3,7 @@
 
 import { type FigureInfo, type FollowSpec, type JointInfo, readFigure, readFollow, readJoint } from './figureInfo';
 import { type Cover, normalizeCover } from './cover';
+import { normalizeShortPlan, type ShortPlan } from './shortPlan';
 import { normalizeWords, type WordStyle } from './words';
 import { type ClipGlue, normalizeGlue } from './glue';
 import { type ClipPin, normalizePin } from './attach';
@@ -979,6 +980,8 @@ export interface Project {
   tags?: TimelineTag[];
   /** O título e a thumb do vídeo (tela Título e thumb). */
   cover?: Cover;
+  /** O roteiro do vídeo curto, antes de montar (tela Roteiro). */
+  shortPlan?: ShortPlan;
 }
 
 /**
@@ -1381,6 +1384,8 @@ export function parseProject(json: unknown): Project {
   if (tags.length) project.tags = tags;
   const cover = normalizeCover(p.cover);
   if (cover) project.cover = cover;
+  const shortPlan = normalizeShortPlan(p.shortPlan);
+  if (shortPlan) project.shortPlan = shortPlan;
   // Um vão de menos de meio quadro entre dois vídeos (arredondamento de versões antigas) fecha: nele cabia um quadro preto.
   closeSavedSeams(project);
   // Uma transição só existe numa emenda: a que ficou sem o vídeo do outro lado sai.

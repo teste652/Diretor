@@ -2,6 +2,7 @@
 // exatamente estas operações: o editor valida alvo, parâmetros e intervalo antes
 // de aplicar qualquer uma delas.
 
+import { isPlanBlock, normalizeShortPlan, PLAN_BLOCKS, PLAN_MAX_ROWS, type ShortPlan } from './shortPlan';
 import { type Cover, normalizeCover } from './cover';
 import { type ClipGlue, type GlueMark, normalizeGlue } from './glue';
 import { type ClipPin, groupMembers, isGroup, normalizePin } from './attach';
@@ -800,6 +801,8 @@ export type Op =
   | { op: 'renameProject'; name: string }
   /** O título e a thumb do vídeo: os campos em `set` trocam os de agora (null tira). */
   | { op: 'setCover'; set: { [K in keyof Cover]?: Cover[K] | null } }
+  /** O roteiro do vídeo curto (tela Roteiro): os campos em `set` trocam os de agora (null tira). Não muda a linha do tempo. */
+  | { op: 'setShortPlan'; set: { [K in keyof ShortPlan]?: ShortPlan[K] | null } }
   | { op: 'setCanvas'; width: number; height: number; fps?: number; /** O formato foi escolha da pessoa: o primeiro vídeo importado não o troca. */ chosen?: boolean }
   | { op: 'setTimelineFps'; fps: 30 | 60 }
   /**
@@ -1237,6 +1240,7 @@ const OP_KEYS: Record<Op['op'], string[]> = {
   setAudio: ['set'],
   renameProject: ['name'],
   setCover: ['set'],
+  setShortPlan: ['set'],
   setCanvas: ['width', 'height', 'fps', 'chosen'],
   setTimelineFps: ['fps'],
   setFormat: ['width', 'height', 'fit'],
@@ -3620,6 +3624,18 @@ export function validateOp(p: Project, o: Op, index = 0): OpError[] {
     case 'setCover':
       if (!isObj(o.set) || !Object.keys(o.set).length) push('invalid_param', 'set deve ter algum campo.');
       break;
+    case 'setShortPlan': {
+      const keys = ['question', 'answer', 'missing', 'rows'];
+      if (!isObj(o.set) || !Object.keys(o.set).length || Object.keys(o.set).some((k) => !keys.includes(k))) {
+        push('invalid_param', `set deve ter um ou mais destes campos: ${keys.join(', ')}.`);
+        break;
+      }
+      const rows = o.set.rows as unknown;
+      if (rows === undefined || rows === null) break;
+      if (!Array.isArray(rows) || rows.length > PLAN_MAX_ROWS) push('invalid_param', `rows: uma lista de até ${PLAN_MAX_ROWS} linhas.`);
+      else if (rows.some((r) => !isObj(r) || !isPlanBlock(r.block))) push('invalid_param', `rows: cada linha precisa de block: ${PLAN_BLOCKS.map((b) => b.id).join(', ')}.`);
+      break;
+    }
     case 'renameProject':
       if (!isStr(o.name) || !o.name.trim() || o.name.length > 200) push('invalid_param', 'Nome vazio.');
       break;
@@ -5787,6 +5803,12 @@ function applyPrimitive(p: Project, o: Op): void {
       else delete p.cover;
       return;
     }
+    case 'setShortPlan': {
+      const plan = normalizeShortPlan({ ...p.shortPlan, ...o.set });
+      if (plan) p.shortPlan = plan;
+      else delete p.shortPlan;
+      return;
+    }
     case 'renameProject':
       p.name = o.name.trim();
       return;
@@ -6154,6 +6176,8 @@ export function describeOp(o: Op): string {
       return 'Numerar as etiquetas';
     case 'setCover':
       return 'Título e thumb';
+    case 'setShortPlan':
+      return 'Roteiro do vídeo';
     case 'renameProject':
       return 'Renomear projeto';
     case 'setCanvas':

@@ -15876,6 +15876,99 @@ await app.close();
 }
 
 // @parte 5 sem-app
+// ---------- Tela Roteiro (Shift+7 no vídeo curto): escrever, a IA escrever, desfazer e conferir no filtro ----------
+{
+  const ponteZ = join(out, 'roteiro-ponte.json');
+  const appZ = await _electron.launch({
+    executablePath: installed ?? electronPath,
+    args: [...(installed ? [] : ['dist/main/main.cjs']), ...(process.platform === 'linux' ? ['--no-sandbox'] : []), '--disable-gpu', '--enable-unsafe-swiftshader', ...(process.env.DIRETOR_TESTE_FOTOS ? ['--force-device-scale-factor=2'] : [])],
+    env: { ...appEnv, DIRETOR_BRIDGE_FILE: ponteZ, DIRETOR_USER_DATA: join(out, 'roteiro-perfil'), DIRETOR_PROJECTS_DIR: join(out, 'roteiro-projetos') },
+  });
+  const pageZ = await appZ.firstWindow();
+  await appZ.evaluate(({ BrowserWindow }) => BrowserWindow.getAllWindows()[0].setContentSize(1536, 820));
+  await pageZ.waitForFunction(() => !!window.__diretor);
+  const Z = (id) => pageZ.getByTestId(id);
+  const foto = (name) => pageZ.screenshot({ path: join(out, `roteiro-${name}.png`) });
+  const plano = () => pageZ.evaluate(() => window.__diretor.session.project.shortPlan ?? null);
+  await Z('projects-new').click();
+  await Z('new-kind-curto').click();
+  await Z('new-project').getByTestId('format-9x16').click();
+  await pageZ.waitForFunction(() => !window.__diretor.projects.isHome() && !!window.__diretor.session.filePath, null, { timeout: 10_000 });
+  const abas = [await Z('page-roteiro').count(), await Z('page-capa').count()];
+  await pageZ.keyboard.press('Shift+Digit7');
+  await Z('plan-page').waitFor();
+  const partes = await pageZ.locator('.pl-row[data-block]').evaluateAll((l) => l.map((e) => e.dataset.block));
+  check('projeto curto: o Roteiro fica no lugar do Título e thumb, com os 5 blocos, e Shift+7 abre', abas.join() === '1,0' && partes.join() === 'hook,prova,desenvolvimento,resposta,fecho' && (await Z('plan-check').isDisabled()), JSON.stringify({ abas, partes }));
+  await foto('1-vazio');
+
+  await Z('plan-say-hook').fill('Quanto vale um por cento de uma empresa?');
+  await Z('plan-say-hook').press('Enter');
+  const escrito = await plano();
+  const tempo = await pageZ.locator('.pl-row[data-block=hook] .pl-part').innerText();
+  check('Roteiro: escrever na linha vazia cria a linha, com o tempo estimado pela fala', escrito?.rows?.length === 1 && escrito.rows[0].block === 'hook' && /cerca de 0 a 3 s/.test(tempo), JSON.stringify({ escrito, tempo }));
+
+  // A IA escreve o roteiro inteiro, com a origem de uma gravação da Mídia.
+  const gravacao = join(out, 'roteiro-gravacao.mp4');
+  execFileSync(FFMPEG, ['-y', '-loglevel', 'error', '-f', 'lavfi', '-i', 'testsrc=size=640x360:rate=30:duration=30', '-pix_fmt', 'yuv420p', gravacao]);
+  await pageZ.evaluate((f) => window.__diretor.importPaths([f]), gravacao);
+  await pageZ.waitForFunction(() => window.__diretor.session.project.media.length === 1, null, { timeout: 20_000 });
+  const cliZ = new Client({ name: 'e2e-roteiro', version: '1' });
+  await cliZ.connect(new StdioClientTransport({ command: process.execPath, args: [resolve('dist/mcp/server.cjs')], env: { ...process.env, DIRETOR_BRIDGE_FILE: ponteZ } }));
+  const toolZ = async (name, args = {}) => JSON.parse((await cliZ.callTool({ name, arguments: args })).content[0].text);
+  const antes = await pageZ.evaluate(() => ({ rev: window.__diretor.session.project.revision, media: window.__diretor.session.project.media[0].id, clips: JSON.stringify(window.__diretor.session.project.clips) }));
+  const rowsZ = [
+    { id: 'hook', block: 'hook', say: 'Porque você imagina, o cara quando disse que vai empreender, os amigos no grupo de WhatsApp já brinca, nosso amigo agora é o Elon Musk, não é?', show: 'Grupo de WhatsApp aberto em cima desde o primeiro quadro, ele embaixo', text: 'QUANDO VOCÊ CONTA QUE VAI EMPREENDER', media: antes.media, from: 2, to: 11, why: 'O público reconhece a cena antes de ouvir' },
+    { id: 'prova', block: 'prova', show: 'Chega a primeira mensagem no grupo', text: '“Nosso amigo agora é o Elon Musk 😂”', enters: 3 },
+    { id: 'aposta', block: 'desenvolvimento', say: 'Alguns fazem até aposta, quanto tempo vai quebrar?', show: 'Chega a segunda mensagem', text: '“Quanto tempo até quebrar?”', media: antes.media, from: 12, to: 14.5 },
+    { id: 'virada', block: 'resposta', say: 'E depois que dá certo, aí todo mundo dá tapinha nas costas e fala, sempre acreditei nesse cara.', show: 'O mesmo amigo que zombou escreve de novo', text: '“Sempre acreditei nesse cara 👏”', media: antes.media, from: 18, to: 24 },
+    { id: 'fim', block: 'fecho', say: 'Sempre assim.', show: 'O grupo com as três mensagens e ele' },
+  ];
+  const errado = await toolZ('propose_edit', { requestId: 'rz0', baseRevision: antes.rev, title: 'Roteiro', steps: [{ label: 'Roteiro', ops: [{ op: 'setShortPlan', set: { rows: [{ block: 'meio', say: 'x' }] } }] }] });
+  const proposto = await toolZ('propose_edit', { requestId: 'rz1', baseRevision: antes.rev, title: 'Roteiro', steps: [{ label: 'Roteiro', ops: [{ op: 'setShortPlan', set: { question: 'Por que quem zomba de você depois diz que sempre acreditou?', answer: 'Porque deu certo: quem zombou é quem elogia.', missing: 'O grupo de WhatsApp com 3 mensagens.', rows: rowsZ } }] }] });
+  await Z('plan-say-virada').waitFor({ timeout: 10_000 });
+  await pageZ.waitForFunction(() => document.querySelectorAll('.pl-origin img').length === 3, null, { timeout: 20_000 }).catch(() => undefined);
+  const lido = (await toolZ('get_context', { include: ['roteiro'] })).roteiro;
+  const resumo = (await toolZ('get_context')).roteiro;
+  const naTela = await pageZ.evaluate(() => ({ tempos: [...document.querySelectorAll('.pl-row[data-block] .pl-part > span:not(.pl-origin)')].map((e) => e.textContent), imagens: document.querySelectorAll('.pl-origin img').length, clips: JSON.stringify(window.__diretor.session.project.clips), pagina: window.__diretor.pages.get() }));
+  await foto('2-da-ia');
+  check(
+    'Roteiro pela IA (setShortPlan): bloco errado é recusado, o plano aparece com o tempo e a imagem de cada trecho, a linha do tempo não muda e o get_context devolve',
+    !!errado.error && !proposto.error && lido?.rows?.length === 5 && resumo?.linhas === 5 && !resumo.rows && naTela.imagens === 3 && naTela.clips === antes.clips && naTela.pagina === 'roteiro' && naTela.tempos.join('|') === '0 a 9 s|entra aos 3 s|9 a 12 s|12 a 18 s|cerca de 18 a 19 s',
+    JSON.stringify({ errado, proposto, resumo, ...naTela }),
+  );
+
+  await Z('plan-text-aposta').fill('FAÇAM SUAS APOSTAS');
+  await Z('plan-text-aposta').press('Enter');
+  const mudado = (await plano())?.rows;
+  await pageZ.keyboard.press('Control+z');
+  const desfeito = (await plano())?.rows;
+  check('Roteiro: clicar num texto muda só ele, e Ctrl+Z desfaz', mudado?.length === 5 && mudado[2].text === 'FAÇAM SUAS APOSTAS' && mudado[2].say === rowsZ[2].say && desfeito?.[2].text === rowsZ[2].text, JSON.stringify({ mudado: mudado?.[2], desfeito: desfeito?.[2] }));
+
+  await Z('plan-check').click();
+  const levado = await Z('filter-script').inputValue();
+  const lidas = await Z('filter-script-read').innerText();
+  await foto('3-conferir');
+  check('Roteiro › Conferir abre o filtro com o roteiro escrito, e a prova começa no segundo em que entra', levado.split('\n').length === 5 && /\| 3$/.test(levado.split('\n')[0]) && /primeira mensagem/.test(levado.split('\n')[1]) && /\| 6$/.test(levado.split('\n')[1]) && /^5 linhas · cerca de/.test(lidas), JSON.stringify({ levado, lidas }));
+  await pageZ.keyboard.press('Escape');
+  await Z('filter-dialog').waitFor({ state: 'detached', timeout: 5000 });
+
+  // Janela estreita: nada sai para o lado. E no longo, a aba volta a ser Título e thumb.
+  await appZ.evaluate(({ BrowserWindow }) => BrowserWindow.getAllWindows()[0].setContentSize(960, 780));
+  await pageZ.waitForTimeout(500);
+  await foto('4-estreita');
+  await Z('compact-chat').click();
+  const comChat = [await Z('plan-page').isVisible(), await pageZ.locator('.chat-panel').isVisible()].join();
+  await Z('compact-chat').click();
+  const sobraZ = await pageZ.evaluate(() => [...document.querySelectorAll('.plan-page, .plan-page .scroll')].map((e) => e.scrollWidth - e.clientWidth));
+  await pageZ.evaluate(() => window.__diretor.session.dispatch([{ op: 'setVideoKind', kind: 'longo' }]));
+  await Z('page-capa').waitFor({ timeout: 5000 });
+  const noLongo = { aba: await Z('page-roteiro').count(), pagina: await pageZ.evaluate(() => window.__diretor.pages.get()), linhas: (await plano())?.rows?.length };
+  check('Roteiro: cabe em meia tela, e ao trocar para Longo a aba volta a ser Título e thumb sem perder o roteiro', sobraZ.every((n) => n <= 1) && comChat === 'false,true' && noLongo.aba === 0 && noLongo.pagina === 'editar' && noLongo.linhas === 5, JSON.stringify({ sobraZ, comChat, noLongo }));
+  await cliZ.close();
+  await pageZ.evaluate(() => window.__diretor.flushProjects());
+  await appZ.close();
+}
+
 // ---------- Tela Título e thumb (Shift+7): títulos, ideias, imagens pelo Codex, recorte e a thumb editável ----------
 {
   // O cenário que o "Codex" entrega, e uma pessoa que o modelo de mentira reconhece (o que é vermelho é pessoa).

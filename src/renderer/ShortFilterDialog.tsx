@@ -163,11 +163,11 @@ function NewOne() {
   const project = useSession().project;
   const media = project.media.filter((m) => mediaKind(m) === 'video');
   const hasProject = project.clips.length > 0;
-  const [source, setSource] = useState<Source>(s.preset && media.some((m) => m.id === s.preset) ? 'midia' : hasProject ? 'projeto' : media.length ? 'midia' : 'link');
+  const [source, setSource] = useState<Source>(s.script ? 'roteiro' : s.preset && media.some((m) => m.id === s.preset) ? 'midia' : hasProject ? 'projeto' : media.length ? 'midia' : 'link');
   const [mediaId, setMediaId] = useState(s.preset ?? media[0]?.id ?? '');
   const [link, setLink] = useState('');
-  const [script, setScript] = useState('');
-  const [scriptTitle, setScriptTitle] = useState('');
+  const [script, setScript] = useState(s.script?.text ?? '');
+  const [scriptTitle, setScriptTitle] = useState(s.script?.title ?? '');
   const written = useMemo(() => parseScriptText(script), [script]);
   const timed = useMemo(() => timeScript(written, s.spec.roteiro_escrito?.palavras_por_segundo ?? 3), [written, s.spec]);
   const picked = media.find((m) => m.id === mediaId);
