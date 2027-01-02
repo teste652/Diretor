@@ -5,7 +5,7 @@
 //
 // As medidas são as de uma tela de celular com 1000 de largura. O desenho é próprio, sem marca de aplicativo nenhum.
 
-import { CHAT_KEYS, type ChatChanges, type ChatInfo, type ChatMessage, chatInfo, EMPTY_CHAT, EXAMPLE_MESSAGES, mergeChat } from './chatInfo';
+import { CHAT_KEYS, type ChatChanges, type ChatInfo, type ChatMessage, chatInfo, chatStatus, EMPTY_CHAT, EXAMPLE_MESSAGES, mergeChat } from './chatInfo';
 import { keyboardHeight, type KeyboardSpec } from './keyboard';
 import { freshName } from './kit';
 import { type AnimProp, type Clip, createProject, type Easing, findClip, type Keyframe, newId, type Project, type ShapeClip, type TextStyle, type TitleClip } from './model';
@@ -44,6 +44,11 @@ const PILL = { x: 82, w: 774, h: 112 };
 const SIDE = 26;
 const BUBBLE = { max: 780, font: 58, padX: 32, padY: 22, radius: 34, tail: 26 };
 const HOUR = 30;
+/** O nome de quem mandou, num grupo, e o lugar dele em cima do texto. */
+const FROM = { font: 46, h: 62 };
+const NOTICE = { font: 42, padX: 30, padY: 16, radius: 26, max: 860 };
+/** No cartão o topo não tem a hora nem a bateria do celular. */
+const CARD = { cut: 116, radius: 44, wide: 0.9, min: 360 };
 const PHOTO = 640;
 const SLIDE = 0.35;
 const PUSH = 0.24;
@@ -52,12 +57,12 @@ const EDGE = 22;
 const CORNER = 118;
 const TALL = 2100;
 
-type Theme = { me: string; meText: string; them: string; themText: string; back: string; accent: string; bar: string; barText: string; soft: string; field: string; line: string; tick: string; read: string };
-const LIGHT = { bar: '#fbfaf8', barText: '#111111', soft: '#7a7a7a', field: '#ffffff', line: '#dcd8d2', them: '#ffffff', themText: '#111111' };
-const DARK = { bar: '#1c2226', barText: '#f1f3f4', soft: '#9aa3a9', field: '#2a3238', line: '#2d353a', them: '#262e33', themText: '#f1f3f4' };
+type Theme = { me: string; meText: string; them: string; themText: string; back: string; accent: string; bar: string; barText: string; soft: string; field: string; line: string; tick: string; read: string; notice: string; noticeText: string };
+const LIGHT = { bar: '#fbfaf8', barText: '#111111', soft: '#7a7a7a', field: '#ffffff', line: '#dcd8d2', them: '#ffffff', themText: '#111111', notice: '#e1e4e9', noticeText: '#4b5563' };
+const DARK = { bar: '#1c2226', barText: '#f1f3f4', soft: '#9aa3a9', field: '#2a3238', line: '#2d353a', them: '#262e33', themText: '#f1f3f4', notice: '#2b333a', noticeText: '#b6bec4' };
 const THEMES: Record<ChatInfo['look'], [Theme, Theme]> = {
   green: [
-    { ...LIGHT, me: '#d9fdd3', meText: '#111111', back: '#efe7de', accent: '#1fa855', tick: '#8fa08d', read: '#53bdeb' },
+    { ...LIGHT, notice: '#d3e9f3', noticeText: '#3d5561', me: '#d9fdd3', meText: '#111111', back: '#efe7de', accent: '#1fa855', tick: '#8fa08d', read: '#53bdeb' },
     { ...DARK, me: '#0b5c4b', meText: '#f1f3f4', back: '#0f1518', accent: '#21c063', tick: '#8fb5a9', read: '#53bdeb' },
   ],
   blue: [
@@ -85,6 +90,10 @@ function screenOf(c: ChatInfo): { s: number; h: number } {
   const { w: W, h: H, scale } = c.place;
   if (c.frame) return { s: Math.min((0.9 * H) / (TALL + EDGE * 2), (0.86 * W) / (1000 + EDGE * 2)) * scale, h: TALL };
   const wide = Math.min(W, H * 0.5625);
+  if (c.height) {
+    const s = ((wide * CARD.wide) / 1000) * scale;
+    return { s, h: Math.max(CARD.min, c.height / s) };
+  }
   return { s: (wide / 1000) * scale, h: (H / wide) * 1000 };
 }
 
@@ -97,7 +106,7 @@ type Ramp = { t: number; dur: number; d: number; ease: Easing };
 /** Os pontos de uma soma de mudanças, uma depois da outra (a que ainda anda quando a próxima começa termina ali). */
 function rampKeys(ramps: Ramp[], from = 0): Point[] {
   const list = ramps.filter((r) => Math.abs(r.d) > 0.01).sort((a, b) => a.t - b.t);
-  if (!list.length) return [];
+  if (!list.length) return from ? [[0, from, 'hold']] : [];
   const out: Point[] = [[0, from, 'hold']];
   let v = from;
   for (let i = 0; i < list.length; i++) {
@@ -155,8 +164,15 @@ function typings(messages: ChatMessage[]): Typing[] {
 function readTime(c: ChatInfo, i: number): number | null {
   const m = c.messages[i];
   if (m.read !== undefined) return m.read === null ? null : Math.max(m.at, m.read);
+  if (m.shown) return m.at;
   const next = c.messages.slice(i + 1).find((x) => x.who === 'them');
   return round(next ? Math.min(m.at + 0.45, Math.max(m.at, next.at - next.dots)) : m.at + 0.8);
+}
+
+/** Quanto os três pontinhos ficam antes desta mensagem. */
+function dotsOf(c: ChatInfo, i: number): number {
+  const m = c.messages[i];
+  return m.who === 'them' && !m.shown ? Math.min(m.dots, m.at - (c.messages[i - 1]?.at ?? 0)) : 0;
 }
 
 /** Quanto a conversa dura. */
@@ -215,7 +231,7 @@ class Build {
     this.add(key, name, parent, from, to, x, y, { kind: 'shape', shape: { type: o.round ? 'ellipse' : 'rect', width: Math.max(1, this.px(w)), height: Math.max(1, this.px(h)), radius: this.px(o.r ?? 0), color, ...(o.stroke ? { stroke: o.stroke, strokeWidth: this.px(o.line ?? 2) } : {}) }, ...o.spec }, o.level);
   }
   icon(key: string, name: string, parent: string, from: number, to: number, x: number, y: number, w: number, h: number, d: string, color: string, line = 0, level = 2): void {
-    this.add(key, name, parent, from, to, x, y, { kind: 'shape', shape: { type: 'path', d, width: Math.max(1, this.px(w)), height: Math.max(1, this.px(h)), ...(line ? { stroke: color, strokeWidth: this.px(line), hollow: true } : { color }) } }, level);
+    this.add(key, name, parent, from, to, x, y, { kind: 'shape', shape: { type: 'path', d, radius: 0, width: Math.max(1, this.px(w)), height: Math.max(1, this.px(h)), ...(line ? { stroke: color, strokeWidth: this.px(line), hollow: true } : { color }) } }, level);
   }
   style(size: number, color: string, more: Partial<TextStyle> = {}): Partial<TextStyle> {
     return { fontFamily: 'Inter', fontWeight: 400, color, background: '', shadow: false, wrap: false, align: 'left', ...more, fontSize: Math.min(400, Math.max(6, this.px(size))) };
@@ -251,20 +267,24 @@ function blank(p: Project): Project {
 
 function build(p: Project, c: ChatInfo, start: number, idOf: (key: string) => string, apply: Apply): Map<string, Clip> {
   const b = new Build(p, c, start, idOf, apply);
+  const status = chatStatus(c);
   const { theme: k, h: H, dur: D } = b;
   const media = (id: string | undefined) => (id ? p.media.find((m) => m.id === id && !!m.still) : undefined);
   const HOME = '';
+  const card = !!c.height;
+  const cut = card ? CARD.cut : 0;
 
   if (c.frame) b.rect('corpo', 'Celular', HOME, 0, D, 500, H / 2, 1000 + EDGE * 2, H + EDGE * 2, '#0b0b0f', { r: CORNER + EDGE, stroke: '#3f3f46', line: 4, spec: { shadow: { x: 0, y: b.px(16), blur: b.px(46), power: 32 } } });
+  if (card) b.rect('corpo', 'Cartão', HOME, 0, D, 500, H / 2, 1000, H, k.back, { r: CARD.radius, spec: { shadow: { x: 0, y: b.px(12), blur: b.px(36), power: 30 } } });
   b.group('tela', 'Tela', HOME, 0, D, 500, H / 2, 2);
-  b.rect('papel', 'Fundo da conversa', 'tela', 0, D, 500, H / 2, 1000, H, k.back, { r: c.frame ? CORNER : 0 });
+  b.rect('papel', 'Fundo da conversa', 'tela', 0, D, 500, H / 2, 1000, H, k.back, { r: c.frame ? CORNER : card ? CARD.radius : 0 });
   b.ops.push({ op: 'setGroupLook', clipId: idOf('tela'), clipBy: idOf('papel') });
 
   // Embaixo da barra do topo: as mensagens e o campo, que sobem juntos com o teclado.
-  const typed = typings(c.messages);
+  const typed = card ? [] : typings(c.messages);
   const kbH = (keyboardHeight(1000, 'iphone', false) * 1000) / 1000;
   const lift = kbH - 24;
-  b.group('baixo', 'Mensagens e campo', 'tela', 0, D, 500, H / 2, 2);
+  b.group('baixo', card ? 'Mensagens' : 'Mensagens e campo', 'tela', 0, D, 500, H / 2, 2);
   const lifts: Ramp[] = [];
   let up = false;
   for (const t of typed) {
@@ -279,17 +299,19 @@ function build(p: Project, c: ChatInfo, start: number, idOf: (key: string) => st
   const barTop = H - BAR;
   const pillY = barTop + 20 + PILL.h / 2;
   const pillBottom = pillY + PILL.h / 2;
-  b.group('campo', 'Campo de mensagem', 'baixo', 0, D, 500, pillY, 3);
-  b.rect('campo_barra', 'Barra de baixo', 'campo', 0, D, 500, H, 1000, BAR, k.bar, { spec: { anchor: 'bottom' } });
-  b.rect('campo_caixa', 'Caixa de escrever', 'campo', 0, D, PILL.x + PILL.w / 2, pillY, PILL.w, PILL.h, k.field, { r: 44, stroke: k.line, line: 2, level: 2 });
-  b.icon('campo_mais', 'Mais', 'campo', 0, D, 42, pillY, 34, 34, 'M12 2 L12 22 M2 12 L22 12', k.barText, 4);
-  b.rect('enviar', 'Botão de enviar', 'campo', 0, D, 928, pillY, 104, 104, k.accent, { round: true, level: 2 });
-  b.icon('enviar_seta', 'Seta de enviar', 'campo', 0, D, 931, pillY, 50, 45, ICON.send, '#ffffff', 0, 3);
-  const press = typed.flatMap(({ m }): Point[] => [[m.at - 0.16, 1, 'easeOut'], [m.at - 0.05, 0.8, 'easeOut'], [m.at + 0.14, 1]]);
-  b.anim('enviar', 'scale', press);
-  b.anim('enviar_seta', 'scale', press);
-  b.text('campo_dica', 'Mensagem (dica)', 'campo', 0, D, PILL.x + BUBBLE.padX, pillY, 'Mensagem', b.style(48, k.soft), { anchor: 'left', level: 3 });
-  if (typed.length) b.anim('campo_dica', 'opacity', [[0, typed[0].from <= 0.05 ? 0 : 1, 'hold'], ...typed.flatMap(({ m, from }): Point[] => [[from, 0, 'hold'], [m.at, 1, 'hold']])]);
+  if (!card) {
+    b.group('campo', 'Campo de mensagem', 'baixo', 0, D, 500, pillY, 3);
+    b.rect('campo_barra', 'Barra de baixo', 'campo', 0, D, 500, H, 1000, BAR, k.bar, { spec: { anchor: 'bottom' } });
+    b.rect('campo_caixa', 'Caixa de escrever', 'campo', 0, D, PILL.x + PILL.w / 2, pillY, PILL.w, PILL.h, k.field, { r: 44, stroke: k.line, line: 2, level: 2 });
+    b.icon('campo_mais', 'Mais', 'campo', 0, D, 42, pillY, 34, 34, 'M12 2 L12 22 M2 12 L22 12', k.barText, 4);
+    b.rect('enviar', 'Botão de enviar', 'campo', 0, D, 928, pillY, 104, 104, k.accent, { round: true, level: 2 });
+    b.icon('enviar_seta', 'Seta de enviar', 'campo', 0, D, 931, pillY, 50, 45, ICON.send, '#ffffff', 0, 3);
+    const press = typed.flatMap(({ m }): Point[] => [[m.at - 0.16, 1, 'easeOut'], [m.at - 0.05, 0.8, 'easeOut'], [m.at + 0.14, 1]]);
+    b.anim('enviar', 'scale', press);
+    b.anim('enviar_seta', 'scale', press);
+    b.text('campo_dica', 'Mensagem (dica)', 'campo', 0, D, PILL.x + BUBBLE.padX, pillY, 'Mensagem', b.style(48, k.soft), { anchor: 'left', level: 3 });
+    if (typed.length) b.anim('campo_dica', 'opacity', [[0, typed[0].from <= 0.05 ? 0 : 1, 'hold'], ...typed.flatMap(({ m, from }): Point[] => [[from, 0, 'hold'], [m.at, 1, 'hold']])]);
+  }
   const growth: Ramp[] = [];
   typed.forEach((t) => {
     const key = `escrita_${t.m.id}`;
@@ -314,27 +336,44 @@ function build(p: Project, c: ChatInfo, start: number, idOf: (key: string) => st
     b.add(`teclado_${t.m.id}`, 'Teclado', 'tela', t.up, t.down, 500, H - kbH / 2, { kind: 'shape', shape: { type: 'rect', width: b.px(1000), height: b.px(kbH), radius: 0, keyboard: { from: idOf(key), look: 'iphone', theme: c.dark ? 'dark' : 'light', press: 'bubble', hold: 0.09, slide: SLIDE, ...(t.only ? { only: t.only } : {}) } } }, 3);
   });
   const grown = rampKeys(growth);
-  b.anim('campo_barra', 'shapeHeight', grown.map(([t, v, e]) => [t, (BAR + v) * b.s, e]));
+  if (!card) b.anim('campo_barra', 'shapeHeight', grown.map(([t, v, e]) => [t, (BAR + v) * b.s, e]));
 
   // As mensagens: cada uma embaixo da anterior; a lista sobe quando uma chega.
   b.group('lista', 'Lista de mensagens', 'baixo', 0, D, 500, H / 2, 1);
-  const base = barTop - 24;
+  const base = card ? H - 30 : barTop - 24;
   const pushes: Ramp[] = growth.map((g) => ({ ...g, d: -g.d }));
   const push = c.enter === 'none' ? 0 : PUSH;
+  // O quanto a lista já subiu com as mensagens que começam na tela.
+  let held = 0;
+  const arrive = (m: ChatMessage, d: number) => (m.shown ? (held -= d) : pushes.push({ t: m.at, dur: push, d: -d, ease: 'easeOut' }));
   let y = base;
   c.messages.forEach((m, i) => {
     const prev = c.messages[i - 1];
-    const gap = !prev ? 0 : prev.who === m.who ? 14 : 34;
+    const again = prev?.who === m.who && prev.from === m.from;
+    const gap = !prev ? 0 : again ? 14 : 34;
     const n = i + 1;
     const me = m.who === 'me';
-    const first = prev?.who !== m.who;
-    const dots = m.who === 'them' ? Math.min(m.dots, m.at - (prev?.at ?? 0)) : 0;
+    const first = !again;
+    const dots = dotsOf(c, i);
     const top = y + gap;
+    const g = `msg_${m.id}`;
+    const still = c.enter === 'none' || !!m.shown;
+    if (m.who === 'notice') {
+      const look = b.style(NOTICE.font, k.noticeText, { fontWeight: 500, align: 'center', background: k.notice, lineHeight: 1.22, box: { padX: b.px(NOTICE.padX), padY: b.px(NOTICE.padY), radius: b.px(NOTICE.radius), maxWidth: b.px(NOTICE.max) } });
+      const h = b.measure(m.text || ' ', look)[1];
+      b.group(g, `Aviso ${n}`, 'lista', m.at, D, 500, top + h / 2, 2);
+      b.text(`${g}_balao`, `Aviso: ${short(m.text)}`, g, m.at, D, 500, top + h / 2, m.text || ' ', look, { level: 1 });
+      if (!still) b.anim(g, 'opacity', [[0, 0, 'linear'], [0.2, 1]]);
+      arrive(m, gap + h);
+      y = top + h;
+      return;
+    }
     // Os três pontinhos, no lugar em que a resposta vai aparecer.
     let shown = 0;
     if (dots >= 0.1) {
       const from = round(m.at - dots);
       const g = `pontinhos_${m.id}`;
+      const said = m.from ? `${m.from.length > 14 ? `${m.from.slice(0, 13)}…` : m.from} está digitando...` : 'digitando...';
       b.group(g, `Pontinhos ${n}`, 'lista', from, m.at, SIDE, top);
       b.rect(`${g}_balao`, 'Balão', g, from, m.at, SIDE + 88, top + 52, 176, 104, k.them, { r: BUBBLE.radius, spec: { shadow: soft(b) } });
       [44, 88, 132].forEach((x, j) => {
@@ -348,35 +387,39 @@ function build(p: Project, c: ChatInfo, start: number, idOf: (key: string) => st
       if (c.enter !== 'none') b.anim(g, 'scale', [[0, 0.4, 'easeOut'], [Math.min(0.16, dots / 2), 1]]);
       shown = 104 + gap;
       pushes.push({ t: from, dur: Math.min(push, dots), d: -shown, ease: 'easeOut' });
-      b.text(`digitando_${m.id}`, 'digitando...', 'topo', from, m.at, 226, c.status ? 212 : 216, 'digitando...', b.style(34, k.accent), { anchor: 'left' });
+      b.text(`digitando_${m.id}`, 'digitando...', 'topo', from, m.at, 226, (status ? 212 : 216) - cut, said, b.style(34, k.accent), { anchor: 'left' });
     }
-    const g = `msg_${m.id}`;
     const time = m.time ?? c.clock;
     const ticks = me ? m.ticks : 0;
     const hourW = time ? b.measure(time, b.style(HOUR, k.soft))[0] : 0;
     const photo = media(m.photo);
+    // O nome de quem mandou, no primeiro balão de cada vez que a pessoa fala.
+    const nameStyle = first && m.from ? b.style(FROM.font, c.people?.[m.from] ?? k.accent, { fontWeight: 600 }) : undefined;
+    const nameW = nameStyle ? b.measure(m.from!, nameStyle)[0] : 0;
+    const head = nameStyle ? FROM.h : 0;
     const corner = (time ? hourW + 18 : 0) + (ticks ? 50 : 0) + (time || ticks ? 6 : 0);
     const style = b.style(BUBBLE.font, me ? k.meText : k.themText, {
       background: me ? k.me : k.them,
       lineHeight: 1.22,
-      box: { padX: b.px(BUBBLE.padX), padY: b.px(BUBBLE.padY), radius: b.px(BUBBLE.radius), maxWidth: b.px(BUBBLE.max), grow: 'down', shadow: soft(b), ...(corner ? { corner: b.px(corner) } : {}), ...(first ? { tail: { side: me ? 'right' : 'left', at: 'top', size: b.px(BUBBLE.tail) } } : {}) },
+      box: { padX: b.px(BUBBLE.padX), padY: b.px(BUBBLE.padY), radius: b.px(BUBBLE.radius), maxWidth: b.px(BUBBLE.max), grow: 'down', shadow: soft(b), ...(corner ? { corner: b.px(corner) } : {}), ...(head ? { head: b.px(head), minWidth: b.px(nameW + BUBBLE.padX * 2) } : {}), ...(first ? { tail: { side: me ? 'right' : 'left', at: 'top', size: Math.max(4, b.px(BUBBLE.tail)) } } : {}) },
     });
     // A foto mostra a proporção dela, até um limite para cima e para os lados.
     const ratio = photo && photo.width > 0 ? photo.height / photo.width : 1;
     const tall = PHOTO * Math.min(1.3, Math.max(0.55, ratio));
-    const [w, h] = photo ? [PHOTO + 16, tall + 16] : b.measure(m.text || ' ', style);
+    const [w, h] = photo ? [PHOTO + 16, tall + 16 + (head ? head + 14 : 0)] : b.measure(m.text || ' ', style);
     const [left, right] = me ? [1000 - SIDE - w, 1000 - SIDE] : [SIDE, SIDE + w];
-    b.group(g, `Mensagem ${n}`, 'lista', m.at, D, me ? right : left, me ? top + h : top, 2, c.sounds ? (me ? 'enviada' : 'pop') : undefined);
+    b.group(g, `Mensagem ${n}`, 'lista', m.at, D, me ? right : left, me ? top + h : top, 2, c.sounds && !m.shown ? (me ? 'enviada' : 'pop') : undefined);
     const ink = photo ? '#ffffff' : fade(me ? k.meText : k.themText);
     if (photo) {
       const fits = ratio * PHOTO;
       const wide = fits < tall ? (fits / tall) * 100 : 100;
       b.rect(`${g}_balao`, 'Balão', g, m.at, D, (left + right) / 2, top + h / 2, w, h, me ? k.me : k.them, { r: BUBBLE.radius, spec: { shadow: soft(b) } });
-      b.add(`${g}_foto`, 'Foto', g, m.at, D, (left + right) / 2, top + h / 2, { kind: 'image', mediaId: photo.id, fit: 'original', mask: { shape: 'rect' } }, 2);
+      b.add(`${g}_foto`, 'Foto', g, m.at, D, (left + right) / 2, top + h - 8 - tall / 2, { kind: 'image', mediaId: photo.id, fit: 'original', mask: { shape: 'rect' } }, 2);
       const scale = (b.px(PHOTO) / imageFit(p, photo).w) * (100 / wide);
       const set = { scale: Math.round(scale * 1e5) / 1e5, maskW: Math.round(wide * 10) / 10, maskH: Math.round(Math.min(100, (tall / fits) * wide) * 10) / 10, maskRadius: 4.5 };
       for (const [prop, value] of Object.entries(set)) b.ops.push({ op: 'setProperty', clipId: idOf(`${g}_foto`), prop, value });
     } else b.text(`${g}_balao`, `Balão: ${short(m.text)}`, g, m.at, D, me ? right : left, top, m.text || ' ', style, { anchor: me ? 'right' : 'left', level: 1 });
+    if (nameStyle) b.text(`${g}_nome`, 'Nome de quem mandou', g, m.at, D, left + BUBBLE.padX, top + BUBBLE.padY + 27, m.from!, nameStyle, { anchor: 'left', level: 3 });
     const foot = top + h - (photo ? 34 : 30);
     const inner = right - (photo ? 30 : 24);
     if (time) b.text(`${g}_hora`, 'Hora', g, m.at, D, inner - (ticks ? 50 : 0), foot, time, b.style(HOUR, ink), { anchor: 'right', level: 3 });
@@ -388,43 +431,47 @@ function build(p: Project, c: ChatInfo, start: number, idOf: (key: string) => st
         else for (const [t, v] of [[0, k.tick], [round(read - m.at), k.read]] as const) b.ops.push({ op: 'setKeyframe', clipId: idOf(`${g}_visto`), prop: 'strokeColor', t, v: colorToNum(v)!, ease: 'hold' });
       }
     }
-    if (c.enter === 'spring') b.anim(g, 'scale', [[0, me ? 0.6 : 0.4, 'spring'], [0.5, 1]]);
-    if (c.enter === 'rise') b.anim(g, 'y', [[0, 90 * b.s, 'easeOut'], [0.3, 0]]);
-    if (c.enter !== 'none') b.anim(g, 'opacity', [[0, 0, 'linear'], [0.08, 1]]);
-    pushes.push({ t: m.at, dur: push, d: -(gap + h - shown), ease: 'easeOut' });
+    if (c.enter === 'spring' && !still) b.anim(g, 'scale', [[0, me ? 0.6 : 0.4, 'spring'], [0.5, 1]]);
+    if (c.enter === 'rise' && !still) b.anim(g, 'y', [[0, 90 * b.s, 'easeOut'], [0.3, 0]]);
+    if (!still) b.anim(g, 'opacity', [[0, 0, 'linear'], [0.08, 1]]);
+    arrive(m, gap + h - shown);
     y = top + h;
   });
-  b.anim('lista', 'y', rampKeys(pushes).map(([t, v, e]) => [t, v * b.s, e]));
+  b.anim('lista', 'y', rampKeys(pushes, held).map(([t, v, e]) => [t, v * b.s, e]));
 
   // A barra do topo, por cima das mensagens.
-  b.group('topo', 'Barra do topo', 'tela', 0, D, 500, TOP / 2, 4);
-  b.rect('topo_fundo', 'Fundo do topo', 'topo', 0, D, 500, TOP / 2, 1000, TOP, k.bar);
-  b.rect('topo_linha', 'Linha do topo', 'topo', 0, D, 500, TOP, 1000, 2, k.line, { level: 2 });
-  b.text('topo_hora', 'Hora do celular', 'topo', 0, D, 78, 76, c.clock || ' ', b.style(42, k.barText, { fontWeight: 600 }), { anchor: 'left' });
-  if (c.frame) b.rect('topo_camera', 'Câmera', 'topo', 0, D, 500, 66, 230, 62, '#0b0b0f', { r: 31, level: 2 });
-  [14, 21, 28, 35].forEach((h, i) => b.rect(`topo_sinal${i + 1}`, `Sinal ${i + 1}`, 'topo', 0, D, 786 + i * 13, 93 - h / 2, 8, h, k.barText, { r: 3, level: 2 }));
-  b.rect('topo_bateria', 'Bateria', 'topo', 0, D, 888, 76, 62, 30, k.bar, { r: 9, stroke: k.barText, line: 3, level: 2 });
-  b.rect('topo_carga', 'Carga da bateria', 'topo', 0, D, 885, 76, 46, 19, k.barText, { r: 5, level: 3 });
-  b.icon('topo_voltar', 'Voltar', 'topo', 0, D, 46, 190, 22, 40, ICON.back, k.barText, 5);
+  const top = TOP - cut;
+  const row = 190 - cut;
+  b.group('topo', 'Barra do topo', 'tela', 0, D, 500, top / 2, 4);
+  b.rect('topo_fundo', 'Fundo do topo', 'topo', 0, D, 500, top / 2, 1000, top, k.bar);
+  b.rect('topo_linha', 'Linha do topo', 'topo', 0, D, 500, top, 1000, 2, k.line, { level: 2 });
+  if (!card) {
+    b.text('topo_hora', 'Hora do celular', 'topo', 0, D, 78, 76, c.clock || ' ', b.style(42, k.barText, { fontWeight: 600 }), { anchor: 'left' });
+    if (c.frame) b.rect('topo_camera', 'Câmera', 'topo', 0, D, 500, 66, 230, 62, '#0b0b0f', { r: 31, level: 2 });
+    [14, 21, 28, 35].forEach((h, i) => b.rect(`topo_sinal${i + 1}`, `Sinal ${i + 1}`, 'topo', 0, D, 786 + i * 13, 93 - h / 2, 8, h, k.barText, { r: 3, level: 2 }));
+    b.rect('topo_bateria', 'Bateria', 'topo', 0, D, 888, 76, 62, 30, k.bar, { r: 9, stroke: k.barText, line: 3, level: 2 });
+    b.rect('topo_carga', 'Carga da bateria', 'topo', 0, D, 885, 76, 46, 19, k.barText, { r: 5, level: 3 });
+  }
+  b.icon('topo_voltar', 'Voltar', 'topo', 0, D, 46, row, 22, 40, ICON.back, k.barText, 5);
   const face = media(c.photo);
   if (face && face.width > 0) {
     const small = Math.min(face.width, face.height);
     const size = b.px(104) / (small * (imageFit(p, face).w / face.width));
-    b.add('topo_foto', 'Foto do contato', 'topo', 0, D, 142, 190, { kind: 'image', mediaId: face.id, fit: 'original', mask: { shape: 'ellipse' } }, 2);
+    b.add('topo_foto', 'Foto do contato', 'topo', 0, D, 142, row, { kind: 'image', mediaId: face.id, fit: 'original', mask: { shape: 'ellipse' } }, 2);
     const set = { scale: Math.round(size * 1e5) / 1e5, maskW: Math.round((small / face.width) * 1000) / 10, maskH: Math.round((small / face.height) * 1000) / 10 };
     for (const [prop, value] of Object.entries(set)) b.ops.push({ op: 'setProperty', clipId: idOf('topo_foto'), prop, value });
   } else {
-    b.rect('topo_foto', 'Foto do contato', 'topo', 0, D, 142, 190, 104, 104, k.accent, { round: true, level: 2 });
-    b.text('topo_letra', 'Letra do contato', 'topo', 0, D, 142, 190, ([...c.name.trim()][0] ?? '?').toLocaleUpperCase('pt-BR'), b.style(52, '#ffffff', { fontWeight: 600 }), { level: 3 });
+    b.rect('topo_foto', 'Foto do contato', 'topo', 0, D, 142, row, 104, 104, k.accent, { round: true, level: 2 });
+    b.text('topo_letra', 'Letra do contato', 'topo', 0, D, 142, row, ([...c.name.trim()][0] ?? '?').toLocaleUpperCase('pt-BR'), b.style(52, '#ffffff', { fontWeight: 600 }), { level: 3 });
   }
-  b.text('topo_nome', 'Nome do contato', 'topo', 0, D, 226, c.status ? 168 : 190, c.name || ' ', b.style(45, k.barText, { fontWeight: 600 }), { anchor: 'left' });
-  if (c.status) {
-    b.text('topo_status', 'Online', 'topo', 0, D, 226, 216, c.status, b.style(34, k.soft), { anchor: 'left' });
-    const off = c.messages.filter((m, i) => m.who === 'them' && Math.min(m.dots, m.at - (c.messages[i - 1]?.at ?? 0)) >= 0.1);
+  b.text('topo_nome', 'Nome do contato', 'topo', 0, D, 226, status ? row - 22 : row, c.name || ' ', b.style(45, k.barText, { fontWeight: 600 }), { anchor: 'left' });
+  if (status) {
+    b.text('topo_status', 'Online', 'topo', 0, D, 226, 216 - cut, status, b.style(34, k.soft), { anchor: 'left' });
+    const off = c.messages.filter((_m, i) => dotsOf(c, i) >= 0.1);
     if (off.length) b.anim('topo_status', 'opacity', [[0, 1, 'hold'], ...off.flatMap((m): Point[] => [[m.at - Math.min(m.dots, m.at), 0, 'hold'], [m.at, 1, 'hold']])]);
   }
-  b.icon('topo_video', 'Vídeo', 'topo', 0, D, 812, 190, 58, 40, ICON.video, k.barText, 5);
-  b.icon('topo_ligar', 'Ligar', 'topo', 0, D, 922, 190, 44, 44, ICON.phone, k.barText, 5);
+  b.icon('topo_video', 'Vídeo', 'topo', 0, D, 812, row, 58, 40, ICON.video, k.barText, 5);
+  b.icon('topo_ligar', 'Ligar', 'topo', 0, D, 922, row, 44, 44, ICON.phone, k.barText, 5);
 
   // Os donos primeiro: a barra do topo é citada por pedaços criados antes dela.
   const groups = new Set(['tela', 'baixo', 'campo', 'lista', 'topo'].map(idOf));
@@ -529,7 +576,7 @@ export function planChat(p: Project, o: SetChatSpec, apply: Apply): ChatPlan {
   const conflicts: ChatConflict[] = [];
   const label = (c: Clip) => {
     const parent = findClip(p, (c as { parentId?: string }).parentId ?? '');
-    return parent && parent.id !== home.id && /^(Mensagem|Pontinhos) /.test(parent.name) ? `${parent.name} › ${c.name}` : c.name;
+    return parent && parent.id !== home.id && /^(Mensagem|Pontinhos|Aviso) /.test(parent.name) ? `${parent.name} › ${c.name}` : c.name;
   };
   const change = (cur: Clip, was: Clip, will: Clip) => {
     if (cur.kind !== will.kind) return void ops.push({ op: 'removeClip', clipId: cur.id }, { op: 'insertClip', clip: will });

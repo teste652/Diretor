@@ -3,8 +3,8 @@
 // cima de um ajuste, pergunta qual dos dois fica.
 
 import { useState } from 'react';
-import { chatColor, type ChatConflict, planChat } from '../core/chat';
-import { CHAT_ENTERS, CHAT_LOOKS, CHAT_MAX, type ChatChanges, type ChatColors, type ChatMessage, type ChatMessageSpec } from '../core/chatInfo';
+import { chatColor, type ChatConflict, chatHalf, planChat } from '../core/chat';
+import { CHAT_ENTERS, CHAT_HEIGHT, CHAT_LOOKS, CHAT_MAX, type ChatChanges, type ChatColors, type ChatMessage, type ChatMessageSpec, chatStatus } from '../core/chatInfo';
 import type { MediaItem, ShapeClip } from '../core/model';
 import { applyOps, type Op } from '../core/operations';
 import { round } from '../core/time';
@@ -69,11 +69,31 @@ export function ConversationSection({ clip: c }: { clip: ShapeClip }) {
   const show = (m: ChatMessage) => playback.seek(round(c.start + m.at + 0.6));
   const list = (patch: (m: ChatMessage) => ChatMessageSpec | null): ChatMessageSpec[] => chat.messages.flatMap((m) => patch(m) ?? []);
   const edit = (id: string, ch: ChatMessageSpec, label: string) => save({ messages: list((m) => (m.id === id ? { id, ...ch } : { id: m.id })) }, label);
+  const people = Object.keys(chat.people ?? {});
+  /** O nome de uma pessoa do grupo muda em todas as mensagens dela, com a mesma cor. */
+  const rename = (from: string, raw: string) => {
+    const name = raw.trim();
+    if (!name) return showToast('Escreva o nome, ou troque quem fala.');
+    if (name === from) return;
+    save({ messages: list((m) => (m.from === from ? { id: m.id, from: name } : { id: m.id })), ...(people.includes(name) ? {} : { people: { [name]: chat.people![from] } }) }, 'Nome de quem mandou');
+  };
+  const speak = (m: ChatMessage, v: string) => {
+    if (v === '+') {
+      let n = 1;
+      while (people.includes(`Pessoa ${n}`)) n++;
+      setOpen(m.id);
+      return edit(m.id, { who: 'them', from: `Pessoa ${n}` }, 'Nova pessoa');
+    }
+    edit(m.id, v.startsWith('p:') ? { who: 'them', from: v.slice(2) } : { who: v as ChatMessage['who'], from: null, ...(v === 'notice' && !m.text ? { text: 'Hoje' } : {}) }, 'Quem fala');
+  };
   const add = () => {
     const last = chat.messages[chat.messages.length - 1];
     const at = round((last?.at ?? 0) + 2);
-    const who = last?.who === 'me' ? 'them' : 'me';
-    save({ messages: [...list((m) => ({ id: m.id })), { who, text: who === 'me' ? 'Nova mensagem' : 'Nova resposta', at }] }, 'Adicionar mensagem');
+    const who = last?.who === 'me' || people.length ? 'them' : 'me';
+    // Num grupo, fala a próxima pessoa.
+    const spoke = [...chat.messages].reverse().find((m) => m.from)?.from;
+    const from = people.length ? people[(people.indexOf(spoke ?? '') + 1) % people.length] : undefined;
+    save({ messages: [...list((m) => ({ id: m.id })), { who, ...(from ? { from } : {}), text: who === 'me' ? 'Nova mensagem' : 'Nova resposta', at }] }, 'Adicionar mensagem');
     playback.seek(round(c.start + at + 0.6));
   };
   const pick = <T extends string>(label: string, items: { id: T; label: string }[], value: T, onPick: (v: T) => void, id: string) => (
@@ -108,27 +128,46 @@ export function ConversationSection({ clip: c }: { clip: ShapeClip }) {
   const row = (m: ChatMessage, i: number) => (
     <div className="chat-row" key={m.id} data-testid={`chat-row-${i + 1}`}>
       <div className="row">
-        <button className="btn small" title="Trocar quem fala" onClick={() => edit(m.id, { who: m.who === 'me' ? 'them' : 'me' }, 'Quem fala')} data-testid={`chat-who-${i + 1}`}>
-          {m.who === 'me' ? 'Eu →' : '← Contato'}
-        </button>
-        <span className="grow" />
+        <select className="input grow" title="Quem fala" value={m.from ? `p:${m.from}` : m.who} onChange={(e) => speak(m, e.target.value)} data-testid={`chat-who-${i + 1}`}>
+          <option value="me">Eu →</option>
+          <option value="them">← Contato</option>
+          {people.map((name) => (
+            <option key={name} value={`p:${name}`}>
+              ← {name}
+            </option>
+          ))}
+          <option value="+">← Nova pessoa...</option>
+          <option value="notice">Aviso no meio</option>
+        </select>
         <button className="btn small icon" title="Ver no vídeo" onClick={() => show(m)}>
           {Icon.play}
         </button>
-        <button className={`btn small ${open === m.id ? 'on' : ''}`} title="Pontinhos, digitação, hora e vistos" aria-expanded={open === m.id} onClick={() => setOpen(open === m.id ? null : m.id)} data-testid={`chat-more-${i + 1}`}>
-          Mais
-        </button>
+        {m.who !== 'notice' && (
+          <button className={`btn small ${open === m.id ? 'on' : ''}`} title="Nome, pontinhos, digitação, hora e vistos" aria-expanded={open === m.id} onClick={() => setOpen(open === m.id ? null : m.id)} data-testid={`chat-more-${i + 1}`}>
+            Mais
+          </button>
+        )}
         <button className="btn small icon" title="Tirar a mensagem" disabled={chat.messages.length < 2} onClick={() => save({ messages: list((x) => (x.id === m.id ? null : { id: x.id })) }, 'Tirar mensagem')} data-testid={`chat-remove-${i + 1}`}>
           {Icon.trash}
         </button>
       </div>
       {num('Aparece em', 'O segundo da conversa em que a mensagem aparece', m.at, 0, 3600, (at) => edit(m.id, { at }, 'Segundo da mensagem'), `at-${i + 1}`)}
+      {m.at === 0 && yes('Já na tela', !!m.shown, (shown) => edit(m.id, { shown }, 'Já na tela'), `shown-${i + 1}`, 'A conversa começa com ela na tela, sem animação nem som')}
       {!m.photo && <TextField multiline value={m.text} onCommit={(v) => (v.trim() ? edit(m.id, { text: v.trim() }, 'Texto da mensagem') : showToast('Escreva algo, ou tire a mensagem na lixeira.'))} testId={`chat-text-${i + 1}`} />}
-      {(m.photo || open === m.id) && <PhotoPick value={m.photo} none={m.photo ? 'Voltar para texto' : 'Só texto (sem foto)'} onPick={(photo) => edit(m.id, { photo, ...(photo || m.text ? {} : { text: 'Mensagem' }) }, 'Foto da mensagem')} testId={`chat-photo-${i + 1}`} />}
-      {open === m.id && (
+      {m.from && open === m.id && (
+        <div className="field" title="O nome e a cor valem para todas as mensagens desta pessoa">
+          <label>Nome</label>
+          <div className="row">
+            <ColorField value={chat.people![m.from]} title="Cor do nome" onCommit={(v) => save({ people: { [m.from!]: v } }, 'Cor do nome')} />
+            <TextField value={m.from} onCommit={(v) => rename(m.from!, v)} testId={`chat-from-${i + 1}`} />
+          </div>
+        </div>
+      )}
+      {(m.photo || open === m.id) && m.who !== 'notice' && <PhotoPick value={m.photo} none={m.photo ? 'Voltar para texto' : 'Só texto (sem foto)'} onPick={(photo) => edit(m.id, { photo, ...(photo || m.text ? {} : { text: 'Mensagem' }) }, 'Foto da mensagem')} testId={`chat-photo-${i + 1}`} />}
+      {open === m.id && m.who !== 'notice' && (
         <>
-          {m.who === 'them' && num('Pontinhos', 'Quanto os três pontinhos aparecem antes dela. 0: sem pontinhos.', m.dots, 0, 20, (dots) => edit(m.id, { dots }, 'Pontinhos'), `dots-${i + 1}`)}
-          {m.who === 'me' && !m.photo && yes('Digitada antes', m.typed, (typed) => edit(m.id, { typed }, 'Digitada no campo'), `typed-${i + 1}`, 'Aparece sendo escrita no campo, com o teclado, antes de enviar')}
+          {m.who === 'them' && !m.shown && num('Pontinhos', 'Quanto os três pontinhos aparecem antes dela. 0: sem pontinhos.', m.dots, 0, 20, (dots) => edit(m.id, { dots }, 'Pontinhos'), `dots-${i + 1}`)}
+          {m.who === 'me' && !m.photo && !m.shown && !chat.height && yes('Digitada antes', m.typed, (typed) => edit(m.id, { typed }, 'Digitada no campo'), `typed-${i + 1}`, 'Aparece sendo escrita no campo, com o teclado, antes de enviar')}
           <div className="field">
             <label>Hora</label>
             <TextField value={m.time ?? chat.clock} onCommit={(time) => edit(m.id, { time: time.trim() }, 'Hora da mensagem')} testId={`chat-time-${i + 1}`} />
@@ -188,7 +227,7 @@ export function ConversationSection({ clip: c }: { clip: ShapeClip }) {
       </div>
       <div className="field">
         <label title="Embaixo do nome; vira digitando... nos pontinhos. Vazio: sem.">Situação</label>
-        <TextField value={chat.status} onCommit={(status) => save({ status: status.trim() }, 'Situação do contato')} testId="chat-status" />
+        <TextField value={chatStatus(chat)} onCommit={(status) => save({ status: status.trim() }, 'Situação do contato')} testId="chat-status" />
       </div>
       <div className="field">
         <label title="A do celular e a das mensagens">Hora</label>
@@ -219,7 +258,16 @@ export function ConversationSection({ clip: c }: { clip: ShapeClip }) {
         ))}
       {pick('Entrada', CHAT_ENTERS, chat.enter, (enter) => save({ enter }, 'Entrada do balão'), 'enter')}
       {yes('Sons', chat.sounds, (sounds) => save({ sounds }, 'Sons da conversa'), 'sounds', 'Enviar, receber e as teclas')}
-      {yes('Celular em volta', chat.frame, (frame) => save({ frame }, 'Celular em volta'), 'frame')}
+      {pick('Formato', [{ id: 'phone', label: 'Celular' }, { id: 'full', label: 'Só a tela' }, { id: 'card', label: 'Cartão' }], chat.height ? 'card' : chat.frame ? 'phone' : 'full', (v) => save(v === 'card' ? { height: Math.round(chatHalf(chat).h) } : { frame: v === 'phone', height: null }, 'Formato da conversa'), 'format')}
+      {!!chat.height && (
+        <div className="field" title="A altura do cartão">
+          <label>Altura</label>
+          <div className="unit-field">
+            <NumberField value={chat.height} min={CHAT_HEIGHT[0]} max={CHAT_HEIGHT[1]} step={10} digits={0} onCommit={(height) => save({ height }, 'Altura do cartão')} testId="chat-height" />
+            <span>px</span>
+          </div>
+        </div>
+      )}
     </div>
   );
 }

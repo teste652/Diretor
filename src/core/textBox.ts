@@ -41,12 +41,14 @@ export interface TextBox {
   growTime?: number;
   /** Espaço guardado no canto de baixo, à direita, para a hora e o visto (largura em px). */
   corner?: number;
+  /** Espaço guardado em cima do texto, para o nome de quem mandou (altura em px). */
+  head?: number;
 }
 
-export const BOX_KEYS = ['padX', 'padY', 'radius', 'maxWidth', 'minWidth', 'minHeight', 'tail', 'stroke', 'strokeWidth', 'shadow', 'grow', 'typing', 'growTime', 'corner'] as const;
-export const BOX_LIMITS = { padX: [0, 200], padY: [0, 200], radius: [0, 200], maxWidth: [0, 4000], minWidth: [0, 4000], minHeight: [0, 4000], tail: [4, 200], strokeWidth: [0, 40], growTime: [0, 1], corner: [0, 1000] } as const;
+export const BOX_KEYS = ['padX', 'padY', 'radius', 'maxWidth', 'minWidth', 'minHeight', 'tail', 'stroke', 'strokeWidth', 'shadow', 'grow', 'typing', 'growTime', 'corner', 'head'] as const;
+export const BOX_LIMITS = { padX: [0, 200], padY: [0, 200], radius: [0, 200], maxWidth: [0, 4000], minWidth: [0, 4000], minHeight: [0, 4000], tail: [4, 200], strokeWidth: [0, 40], growTime: [0, 1], corner: [0, 1000], head: [0, 1000] } as const;
 /** Os que são só um número (sem os cantos e o rabicho). */
-export const BOX_NUMBERS = ['padX', 'padY', 'maxWidth', 'minWidth', 'minHeight', 'strokeWidth', 'growTime', 'corner'] as const;
+export const BOX_NUMBERS = ['padX', 'padY', 'maxWidth', 'minWidth', 'minHeight', 'strokeWidth', 'growTime', 'corner', 'head'] as const;
 export const GROW_TIME = 0.12;
 export const DEFAULT_BOX_SHADOW: BoxShadow = { color: '#000000', x: 0, y: 3, blur: 10, power: 25 };
 
@@ -63,7 +65,7 @@ export function boxCorners(s: TextStyle): [number, number, number, number] {
   return Array.isArray(r) ? r : [r, r, r, r];
 }
 
-const NO_ZERO = new Set<string>(['maxWidth', 'minWidth', 'minHeight', 'corner']);
+const NO_ZERO = new Set<string>(['maxWidth', 'minWidth', 'minHeight', 'corner', 'head']);
 
 /**
  * A caixa como fica guardada: `raw` por cima de `base` (uma chave em null volta ao padrão). undefined: sem ajuste nenhum,

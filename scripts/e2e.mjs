@@ -17891,6 +17891,26 @@ await app.close();
   await pageR.waitForTimeout(300);
   const chat1 = await chatNow();
   check('Conversa pela tela: texto trocado empurra o balão de baixo, mensagem nova e cor', chat1.texts.length === 3 && chat1.texts[0].includes('julho') && chat1.y[1] > chat0.y[1] + 5 && chat1.look === 'blue', JSON.stringify({ chat0, chat1 }));
+  // Em grupo: uma pessoa nova com nome, um aviso no meio, a primeira já na tela e em cartão com altura.
+  await pageR.locator('[data-testid=chat-who-2]').selectOption('+');
+  await pageR.locator('[data-testid=chat-from-2]').fill('Duda');
+  await pageR.locator('[data-testid=chat-from-2]').press('Tab');
+  await pageR.locator('[data-testid=chat-who-3]').selectOption('notice');
+  await pageR.locator('[data-testid=chat-at-1]').fill('0');
+  await pageR.locator('[data-testid=chat-at-1]').press('Enter');
+  await pageR.locator('[data-testid=chat-format-card]').click();
+  await pageR.locator('[data-testid=chat-height]').fill('700');
+  await pageR.locator('[data-testid=chat-height]').press('Enter');
+  await pageR.waitForSelector('[data-testid=chat-shown-1]');
+  await pageR.waitForTimeout(200);
+  const groupChat = await pageR.evaluate(() => {
+    const p = window.__diretor.session.project;
+    const c = p.clips.find((x) => x.group?.chat);
+    const part = (k) => p.clips.find((x) => x.id === `${c.id}_${k}`);
+    const { messages: m, height } = c.group.chat;
+    return { from: m[1].from, name: part(`msg_${m[1].id}_nome`)?.text, notice: m[2].who, shown: m[0].shown, keys: part(`msg_${m[0].id}`).props.opacity.keyframes.length, height, card: Math.round(part('papel').shape.height), field: !!part('campo') };
+  });
+  check('Conversa em grupo pela tela: nome no balão, aviso no meio, mensagem já na tela e cartão com altura', groupChat.from === 'Duda' && groupChat.name === 'Duda' && groupChat.notice === 'notice' && groupChat.shown && groupChat.keys === 0 && groupChat.height === 700 && Math.abs(groupChat.card - 700) <= 1 && !groupChat.field, JSON.stringify(groupChat));
   await pageR.evaluate((ids) => { const d = window.__diretor; const c = d.session.project.clips.find((x) => x.group?.chat); d.session.dispatch([...ids, c.id].map((clipId) => ({ op: 'removeClip', clipId })), 'limpa'); }, ['dg_txt', keyboardId]);
   // Separar do fundo, pela tela: as duas camadas, o texto entre elas, o pincel e a foto trocada (com o recorte de teste, sem baixar a IA).
   const [photoA, photoB] = [join(out, 'separar-a.png'), join(out, 'separar-b.png')];
