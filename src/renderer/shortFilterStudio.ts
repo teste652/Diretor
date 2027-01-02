@@ -96,6 +96,8 @@ interface FilterState {
   form: FilterForm;
   /** A janela foi aberta por um vídeo da Mídia: ele já vem escolhido (o id dele). */
   preset: string | null;
+  /** A janela foi aberta pela tela Roteiro: o roteiro já vem escrito. */
+  script: { text: string; title: string } | null;
   busy: { since: number; title: string; steps: Record<FilterStep, StepState> } | null;
   error: FilterError | null;
 }
@@ -110,7 +112,7 @@ function savedForm(): FilterForm {
   }
 }
 
-let state: FilterState = { open: false, view: 'nova', entries: [], loaded: false, current: null, spec: builtInSpec(), specFrom: 'diretor', specNote: null, specWarnings: [], voice: null, form: savedForm(), preset: null, busy: null, error: null };
+let state: FilterState = { open: false, view: 'nova', entries: [], loaded: false, current: null, spec: builtInSpec(), specFrom: 'diretor', specNote: null, specWarnings: [], voice: null, form: savedForm(), preset: null, script: null, busy: null, error: null };
 const listeners = new Set<() => void>();
 const set = (patch: Partial<FilterState>) => {
   state = { ...state, ...patch };
@@ -609,8 +611,8 @@ export const shortFilter = {
   },
 
   // ---------- a janela ----------
-  show(view?: 'nova', mediaId?: string): void {
-    set({ open: true, preset: mediaId ?? null, ...(view ? { view, error: state.busy ? state.error : null } : {}) });
+  show(view?: 'nova', mediaId?: string, script?: { text: string; title: string }): void {
+    set({ open: true, preset: mediaId ?? null, script: script ?? null, ...(view ? { view, error: state.busy ? state.error : null } : {}) });
     void studio.check();
     void shortFilter.loadSpec();
     void shortFilter.loadVoice();

@@ -4,6 +4,10 @@ Este arquivo registra mudanças para quem usa o Diretor e para continuar o traba
 
 ## Ainda não publicado
 
+- **Tela Roteiro, nos projetos curtos** (no lugar da aba Título e thumb; a capa continua na tela **Exportar**). O plano do vídeo antes de montar: a dúvida que ele abre, a resposta, e uma linha para Hook, Primeira prova, Desenvolvimento, Resposta e Fecho, com o que se fala, o que aparece e o texto na tela.
+  - Clique em qualquer texto para mudar, ou peça o roteiro no chat. O tempo de cada linha sai do trecho da gravação ou, sem ela, é estimado pela fala. Ctrl+Z desfaz.
+  - **Conferir** passa o roteiro pelo Filtro de Vídeos Curtos. Nada disso mexe na linha do tempo.
+  - Para a IA: a operação `setShortPlan` e `include: ["roteiro"]` no `get_context`.
 - **Novo projeto: Curto ou Longo.** A escolha vem primeiro e mostra os formatos de cada um (**Outros** mostra todos).
   - No **Curto**, o Diretor não pede mais título e thumb: nem no Novo projeto, nem no resumo do chat, nem pela IA de fora. No **Longo**, continua como antes.
   - Projetos que já existem não mudam: em pé, quadrado, retrato e 4:3 contam como curto, e deitado conta como longo. Para trocar, clique no formato, ao lado do nome do projeto.
