@@ -161,6 +161,15 @@ const ev = (fn, arg) => page.evaluate(fn, arg);
 await ev(() => window.__diretor.timelineView.setMap(false));
 const shot = (name) => page.screenshot({ path: join(out, `${name}.png`) });
 const settled = () => page.evaluate(() => window.__diretor.previewSettled());
+/**
+ * A imagem da prévia parada (PNG em base64). Espera e lê no mesmo passo: em dois, com o computador ocupado, o aviso de que
+ * o vídeo abriu chega no meio e refaz o quadro, por um instante, no tamanho rápido (e a comparação dava PSNR NaN).
+ */
+const previewUrl = () =>
+  page.evaluate(async () => {
+    await window.__diretor.previewSettled();
+    return document.querySelector('[data-testid=preview-canvas]').toDataURL('image/png');
+  });
 /** Abre o painel do Adicionar (se estiver fechado) numa área: titulos, formas, desenhos, pecas, vidro, fundos ou mapas. */
 const openAdd = async (area, pg = page) => {
   if (!(await pg.getByTestId('add-panel').count())) await pg.getByTestId('add-menu').click();
@@ -1376,7 +1385,7 @@ const best = (v) => v[1] > v[0] + 3 && v[1] > v[2] + 3;
 for (const f of [2, 3, 5, 8, 18, 36, 44, 60, 101, 117]) {
   await ev((tt) => window.__diretor.playback.seek(tt), f / 30);
   await settled();
-  const dataUrl = await ev(() => document.querySelector('[data-testid=preview-canvas]').toDataURL('image/png'));
+  const dataUrl = await previewUrl();
   const prevPng = join(out, `cmp-previa-q${f}.png`);
   writeFileSync(prevPng, Buffer.from(dataUrl.split(',')[1], 'base64'));
   const expPng = join(out, `cmp-export-q${f}.png`);
@@ -2666,7 +2675,7 @@ let cortesOk = expE1.ok;
 for (const [f, n] of [[89, 89], [90, 105], [95, 110]]) {
   await ev((tt) => window.__diretor.playback.seek(tt), f / 30);
   await settled();
-  const dataUrl = await ev(() => document.querySelector('[data-testid=preview-canvas]').toDataURL('image/png'));
+  const dataUrl = await previewUrl();
   const prevPng = join(out, `cortes-previa-q${f}.png`);
   writeFileSync(prevPng, Buffer.from(dataUrl.split(',')[1], 'base64'));
   const expPng = join(out, `cortes-export-q${f}.png`);
@@ -5470,7 +5479,7 @@ check('Chicote com a direção pelo painel (a duração escolhida fica)', trWhip
 await ev(() => window.__diretor.playback.seek(2.45));
 await settled();
 const prevPng = join(out, 'transicao-previa.png');
-writeFileSync(prevPng, Buffer.from((await ev(() => document.querySelector('[data-testid=preview-canvas]').toDataURL('image/png'))).split(',')[1], 'base64'));
+writeFileSync(prevPng, Buffer.from((await previewUrl()).split(',')[1], 'base64'));
 await shot('transicao-1-chicote');
 
 // O MP4 tem a mesma transição da prévia.
@@ -5480,7 +5489,7 @@ const trExpPng = join(out, 'transicao-exportada.png');
 // 2,45 s está entre os quadros 73 (2,4333) e 74 (2,4667): a prévia parada mostra o instante exato, a exportação o quadro. Usa 2,4667 nos dois.
 await ev(() => window.__diretor.playback.seek(74 / 30));
 await settled();
-writeFileSync(prevPng, Buffer.from((await ev(() => document.querySelector('[data-testid=preview-canvas]').toDataURL('image/png'))).split(',')[1], 'base64'));
+writeFileSync(prevPng, Buffer.from((await previewUrl()).split(',')[1], 'base64'));
 if (trExp?.ok !== false && existsSync(trOut)) frameOf(trOut, 74, trExpPng);
 const trDb = existsSync(trExpPng) ? psnr(trExpPng, prevPng) : 0;
 const trVsA = existsSync(trExpPng) ? psnr(trExpPng, corStill) : 0;
@@ -5583,7 +5592,7 @@ check(
     await settled();
     await page.waitForTimeout(150);
     const png = join(out, `${name}.png`);
-    writeFileSync(png, Buffer.from((await ev(() => document.querySelector('[data-testid=preview-canvas]').toDataURL('image/png'))).split(',')[1], 'base64'));
+    writeFileSync(png, Buffer.from((await previewUrl()).split(',')[1], 'base64'));
     return png;
   };
   const p59 = await prevAt(59, 'rampa-previa-59');
@@ -5750,7 +5759,7 @@ const fxExpPng = join(out, 'efeito-exportado.png');
 const fxPrevPng = join(out, 'efeito-previa.png');
 await ev(() => window.__diretor.playback.seek(66 / 30));
 await settled();
-writeFileSync(fxPrevPng, Buffer.from((await ev(() => document.querySelector('[data-testid=preview-canvas]').toDataURL('image/png'))).split(',')[1], 'base64'));
+writeFileSync(fxPrevPng, Buffer.from((await previewUrl()).split(',')[1], 'base64'));
 if (fxExp?.ok !== false && existsSync(fxOut)) frameOf(fxOut, 66, fxExpPng);
 const fxDb = existsSync(fxExpPng) ? psnr(fxExpPng, fxPrevPng) : 0;
 check('o MP4 sai com o mesmo efeito e os mesmos letreiros da prévia', fxDb > 27, `${fxDb.toFixed(1)} dB`);
@@ -6692,7 +6701,7 @@ await ev(() => window.__diretor.session.dispatch([{ op: 'setMask', clipId: 'mk1'
 await ev(() => window.__diretor.playback.seek(45 / 30));
 await settled();
 const mkPrev = join(out, 'mascara-previa.png');
-writeFileSync(mkPrev, Buffer.from((await ev(() => document.querySelector('[data-testid=preview-canvas]').toDataURL('image/png'))).split(',')[1], 'base64'));
+writeFileSync(mkPrev, Buffer.from((await previewUrl()).split(',')[1], 'base64'));
 const mkOut = join(out, 'mascara exportada.mp4');
 const mkExp = await ev((p) => window.__diretor.exportProject(window.__diretor.session.project, { outPath: p }), mkOut);
 const mkExpPng = join(out, 'mascara-exportada.png');
@@ -6842,7 +6851,7 @@ await ev(() => window.__diretor.playback.seek(1.5));
 await settled();
 const asMid = await asCenter();
 const asPrev = join(out, 'forma-animada-previa.png');
-writeFileSync(asPrev, Buffer.from((await ev(() => document.querySelector('[data-testid=preview-canvas]').toDataURL('image/png'))).split(',')[1], 'base64'));
+writeFileSync(asPrev, Buffer.from((await previewUrl()).split(',')[1], 'base64'));
 const asOut = join(out, 'forma animada exportada.mp4');
 const asExp = await ev((p) => window.__diretor.exportProject(window.__diretor.session.project, { outPath: p }), asOut);
 const asExpPng = join(out, 'forma-animada-exportada.png');
@@ -7007,7 +7016,7 @@ if (bpBoth2) {
   bpDb2 = psnr(glPng, cpuPng);
 }
 const bpPrev = join(out, 'atras-da-pessoa-previa.png');
-writeFileSync(bpPrev, Buffer.from((await ev(() => document.querySelector('[data-testid=preview-canvas]').toDataURL('image/png'))).split(',')[1], 'base64'));
+writeFileSync(bpPrev, Buffer.from((await previewUrl()).split(',')[1], 'base64'));
 const bpOut = join(out, 'atras da pessoa exportado.mp4');
 const bpExp = await ev((p) => window.__diretor.exportProject(window.__diretor.session.project, { outPath: p }), bpOut);
 const bpExpPng = join(out, 'atras-da-pessoa-exportado.png');
@@ -8761,7 +8770,7 @@ check('o título escolhido tem as 4 alças de tamanho, a de giro e o campo Giro 
   await ev(() => window.__diretor.proxies.setEnabled(false));
   await settled();
   const prev = join(out, 'alcas-previa.png');
-  writeFileSync(prev, Buffer.from((await ev(() => document.querySelector('[data-testid=preview-canvas]').toDataURL('image/png'))).split(',')[1], 'base64'));
+  writeFileSync(prev, Buffer.from((await previewUrl()).split(',')[1], 'base64'));
   const png = join(out, 'capa salva.png');
   const r1 = await ev((p) => window.__diretor.saveFrameImage({ path: p }), png);
   const head = existsSync(png) ? readFileSync(png).subarray(0, 24) : Buffer.alloc(24);
@@ -9029,7 +9038,7 @@ for (const [f, n] of [[45, 30], [75, 30], [105, 30], [120, 30], [135, 45], [180,
   await ev((tt) => window.__diretor.playback.seek(tt), f / 30);
   await settled();
   const prevPng = join(out, `congelado-previa-q${f}.png`);
-  writeFileSync(prevPng, Buffer.from((await ev(() => document.querySelector('[data-testid=preview-canvas]').toDataURL('image/png'))).split(',')[1], 'base64'));
+  writeFileSync(prevPng, Buffer.from((await previewUrl()).split(',')[1], 'base64'));
   const expPng = join(out, `congelado-export-q${f}.png`);
   frameOf(freezeMp4, f, expPng);
   const full = psnr(prevPng, expPng);
@@ -9040,7 +9049,7 @@ for (const [f, n] of [[45, 30], [75, 30], [105, 30], [120, 30], [135, 45], [180,
 // Tocando, a imagem fica parada no quadro congelado (o elemento de vídeo segura o quadro 30).
 await ev(() => window.__diretor.playback.seek(1.2));
 await settled();
-const playA = await ev(() => document.querySelector('[data-testid=preview-canvas]').toDataURL('image/png'));
+const playA = await previewUrl();
 await keyAt('Space');
 await page.waitForFunction(() => window.__diretor.playback.get().time > 2.4, null, { timeout: 10_000 }).catch(() => null);
 await page.waitForTimeout(100);
@@ -9525,7 +9534,7 @@ dropIfOk(freezeMp4, results.slice(fzFrom).every((r) => r.ok));
     await ev((tt) => window.__diretor.playback.seek(tt), f / 30);
     await settled();
     const prevPng = join(out, `velocidade-previa-q${f}.png`);
-    writeFileSync(prevPng, Buffer.from((await ev(() => document.querySelector('[data-testid=preview-canvas]').toDataURL('image/png'))).split(',')[1], 'base64'));
+    writeFileSync(prevPng, Buffer.from((await previewUrl()).split(',')[1], 'base64'));
     const pv = [n - 1, n, n + 1].map((k) => psnr(prevPng, srcPng(k), COUNTER));
     check(`2×, prévia no quadro ${f} = quadro ${n} do original`, best(pv), pv.map((v) => v.toFixed(0)).join('/'));
   }
@@ -9562,7 +9571,7 @@ dropIfOk(freezeMp4, results.slice(fzFrom).every((r) => r.ok));
   await settled();
   const playT = await ev(() => window.__diretor.playback.get().time);
   const playPng = join(out, 'velocidade-tocando.png');
-  writeFileSync(playPng, Buffer.from((await ev(() => document.querySelector('[data-testid=preview-canvas]').toDataURL('image/png'))).split(',')[1], 'base64'));
+  writeFileSync(playPng, Buffer.from((await previewUrl()).split(',')[1], 'base64'));
   // Parada fora da borda de um quadro, a prévia mostra o quadro do arquivo que começa antes do tempo (2 × t), como o seekExact.
   // A folga é a do seekExact (1 ms, SHOWN_SLACK): com 0,1 ms, parar a menos de 1 ms da borda de um quadro dava o
   // quadro seguinte na prévia e o anterior na conta (falhava umas 3 vezes em 100).
@@ -9580,7 +9589,7 @@ dropIfOk(freezeMp4, results.slice(fzFrom).every((r) => r.ok));
   await ev(() => window.__diretor.playback.seek(2));
   await settled();
   const halfPng = join(out, 'velocidade-meio-q60.png');
-  writeFileSync(halfPng, Buffer.from((await ev(() => document.querySelector('[data-testid=preview-canvas]').toDataURL('image/png'))).split(',')[1], 'base64'));
+  writeFileSync(halfPng, Buffer.from((await previewUrl()).split(',')[1], 'base64'));
   const ph = [29, 30, 31].map((k) => psnr(halfPng, srcPng(k), COUNTER));
   check('0,5× (câmera lenta): o vídeo vira 12 s e o quadro 60 mostra o 30 do original', vHalf.duration === 12 && best(ph), `${vHalf.duration} s · ${ph.map((v) => v.toFixed(0)).join('/')}`);
   await shot('velocidade-2-camera-lenta');
@@ -10424,7 +10433,7 @@ for (const f of [6, 30, 55, 80, 120]) {
   await ev((tt) => window.__diretor.playback.seek(tt), f / 30);
   await settled();
   const prevPng = join(out, `modelos-previa-q${f}.png`);
-  writeFileSync(prevPng, Buffer.from((await ev(() => document.querySelector('[data-testid=preview-canvas]').toDataURL('image/png'))).split(',')[1], 'base64'));
+  writeFileSync(prevPng, Buffer.from((await previewUrl()).split(',')[1], 'base64'));
   const expPng = join(out, `modelos-export-q${f}.png`);
   frameOf(tplMp4, f, expPng);
   // A faixa de baixo (legenda) e a do título, de perto.
@@ -10562,7 +10571,7 @@ check(
 // Prévia × MP4 com a fonte do usuário.
 await settled();
 const ufPrev = join(out, 'fonte-usuario-previa.png');
-writeFileSync(ufPrev, Buffer.from((await ev(() => document.querySelector('[data-testid=preview-canvas]').toDataURL('image/png'))).split(',')[1], 'base64'));
+writeFileSync(ufPrev, Buffer.from((await previewUrl()).split(',')[1], 'base64'));
 const ufMp4 = join(out, 'fonte-usuario.mp4');
 const ufExp = await ev((p) => window.__diretor.exportProject(window.__diretor.session.project, { outPath: p }), ufMp4);
 let ufDb = 0;
@@ -10751,7 +10760,7 @@ for (const f of [84, 99, 114, 150]) {
   await ev((tt) => window.__diretor.playback.seek(tt), f / 30);
   await settled();
   const prevPng = join(out, `titulos-previa-q${f}.png`);
-  writeFileSync(prevPng, Buffer.from((await ev(() => document.querySelector('[data-testid=preview-canvas]').toDataURL('image/png'))).split(',')[1], 'base64'));
+  writeFileSync(prevPng, Buffer.from((await previewUrl()).split(',')[1], 'base64'));
   prevFrames.push(prevPng);
   const expPng = join(out, `titulos-export-q${f}.png`);
   frameOf(ctMp4, f, expPng);
@@ -10988,7 +10997,7 @@ if (gtaExp.ok) {
     await ev((t) => window.__diretor.playback.seek(t), f / 30);
     await settled();
     const prevPng = join(out, `logo-gta-previa-q${f}.png`);
-    writeFileSync(prevPng, Buffer.from((await ev(() => document.querySelector('[data-testid=preview-canvas]').toDataURL('image/png'))).split(',')[1], 'base64'));
+    writeFileSync(prevPng, Buffer.from((await previewUrl()).split(',')[1], 'base64'));
     const expPng = join(out, `logo-gta-export-q${f}.png`);
     frameOf(gtaMp4, f, expPng);
     const db = psnr(prevPng, expPng, '400:400:440:160');
@@ -11231,7 +11240,7 @@ await ev(() => {
     await ev((x) => window.__diretor.playback.seek(x), t);
     await settled();
     const png = join(out, `${name}.png`);
-    writeFileSync(png, Buffer.from((await ev(() => document.querySelector('[data-testid=preview-canvas]').toDataURL('image/png'))).split(',')[1], 'base64'));
+    writeFileSync(png, Buffer.from((await previewUrl()).split(',')[1], 'base64'));
     return png;
   };
   const typingT = 20 / 30; // no meio da entrada (Lenta: 0,86 s), num quadro exato do MP4
@@ -12972,7 +12981,7 @@ await videoProject('Com vídeo');
       await ev((x) => window.__diretor.playback.seek(x), f / 30);
       await settled();
       const png = join(out, `formas-previa-q${f}.png`);
-      writeFileSync(png, Buffer.from((await ev(() => document.querySelector('[data-testid=preview-canvas]').toDataURL('image/png'))).split(',')[1], 'base64'));
+      writeFileSync(png, Buffer.from((await previewUrl()).split(',')[1], 'base64'));
       const expPng = join(out, `formas-export-q${f}.png`);
       frameOf(motionMp4, f, expPng);
       const db = psnr(png, expPng, null, '1280:720');
