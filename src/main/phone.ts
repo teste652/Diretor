@@ -146,13 +146,15 @@ export function registerPhone(deps: { window: () => BrowserWindow | null; workin
   let talks: PhoneTalk[] = [];
   /** O último projeto pedido no celular que não deu para criar. */
   let createFailed: PhoneJob | null = null;
+  /** De que pedido do celular nasceu cada projeto novo: ele abre sozinho lá, com o que a pessoa já tinha escrito. */
+  let born: [project: string, request: string][] = [];
   let stale: string[] = [];
   /** Quantas vezes cada conteúdo já foi adiantado: o que falha ou é sempre interrompido não fica em laço. */
   const autoTried = new Map<string, number>();
   const files = new PhoneFiles(() => read(filesFile()), (all) => write(filesFile(), all));
   let offline = false;
   let phones: PhoneInfo['phones'] = [];
-  const saveQueue = () => write(queueFile(), { tasks, known, last, sideLast, talks, createFailed });
+  const saveQueue = () => write(queueFile(), { tasks, known, last, sideLast, talks, createFailed, born });
 
   // ---------- a caixa ----------
   /** Desligando: nada mais é mandado para a caixa, só o pedido que a esvazia. */
@@ -260,6 +262,7 @@ export function registerPhone(deps: { window: () => BrowserWindow | null; workin
       const job = mine.find((j) => !PHONE_SIDE.includes(j.kind));
       const side = mine.filter((j) => PHONE_SIDE.includes(j.kind));
       const talk = talks.find((t) => t.project === c.id);
+      const from = born.find((x) => x[0] === c.id)?.[1];
       const now = versions.current(c.id);
       const file = now && fileOf(c);
       return {
@@ -270,6 +273,7 @@ export function registerPhone(deps: { window: () => BrowserWindow | null; workin
         duration: Math.round(c.duration * 100) / 100,
         updatedAt: c.updatedAt,
         thumb: sentThumbs[c.id] ?? 0,
+        ...(from ? { born: from } : {}),
         version: v.current,
         ...(now && file?.hash !== now.hash ? { changed: true } : {}),
         versions: v.versions,
@@ -564,13 +568,14 @@ export function registerPhone(deps: { window: () => BrowserWindow | null; workin
   /** Chamado com o app pronto: retoma a fila e atualiza o programa da caixa se ele mudou. */
   const start = () => {
     config = read<Config>(configFile());
-    const q = read<{ tasks: PhoneTask[]; known: string[]; last: Record<string, PhoneJob>; sideLast?: Record<string, PhoneJob>; talks?: PhoneTalk[]; createFailed?: PhoneJob | null }>(queueFile());
+    const q = read<{ tasks: PhoneTask[]; known: string[]; last: Record<string, PhoneJob>; sideLast?: Record<string, PhoneJob>; talks?: PhoneTalk[]; createFailed?: PhoneJob | null; born?: typeof born }>(queueFile());
     tasks = (q?.tasks ?? []).map((t) => ({ ...t, job: { ...t.job, step: t.job.step === 'limit' ? 'limit' : 'waiting' } }));
     known = q?.known ?? [];
     last = q?.last ?? {};
     sideLast = q?.sideLast ?? {};
     talks = q?.talks ?? [];
     createFailed = q?.createFailed ?? null;
+    born = q?.born ?? [];
     sentThumbs = read<Record<string, number>>(thumbsFile()) ?? {};
     powerMonitor.on('on-ac', keepAwake);
     powerMonitor.on('on-battery', keepAwake);
@@ -787,6 +792,7 @@ export function registerPhone(deps: { window: () => BrowserWindow | null; workin
     const card = cardOf(project);
     const at = Date.now();
     end(t, 'done');
+    born = [[project, taskId] as [string, string], ...born].slice(0, 20);
     const job: PhoneJob = { id: `n${randomBytes(8).toString('hex')}`, project, kind: next ?? 'video', at, step: 'waiting', marks: 0, fresh: true, ...(note ? { note } : {}) };
     if (next) tasks.push({ request: { ...t.request, id: job.id, at, project, kind: next, fresh: true }, job, projectName: card.name, path: card.path });
     else if (note) last[project] = { ...job, step: 'failed', endedAt: at };

@@ -155,7 +155,7 @@ async function runCreate(t: PhoneTask): Promise<void> {
       },
       quit,
     );
-    const asked = !!(t.request.general || t.request.style);
+    const asked = !!t.request.auto;
     const sent = !!(t.request.files?.length || t.request.link);
     // O material não veio: a IA montaria outro vídeo no lugar. O projeto fica, com o recado.
     await ok(api().phoneCreated(id, made.id, asked && !(sent && made.empty) ? 'edit' : made.empty ? null : 'video', made.note));
