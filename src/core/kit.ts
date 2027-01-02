@@ -8,6 +8,7 @@ import { isGroup, settled } from './attach';
 import { type Clip, type Easing, type Layer3DClip, type Layer3DFields, type Project, type ShapeSpec, type TextStyle, type TitleClip, findClip, isLayer3DKind, newId, projectDuration } from './model';
 import type { NewClipSpec, Op } from './operations';
 import { glassFor, glassPreset, scaleGlass } from './glass';
+import { scaleRim } from './rim';
 import { DEFAULT_KEYBOARD, keyboardHeight } from './keyboard';
 import { scaleBox } from './textBox';
 import { typedAt } from './textFx';
@@ -416,6 +417,7 @@ function sized(sh: Partial<ShapeSpec>, k: number, pair: Clip[]): Partial<ShapeSp
   for (const f of ['width', 'height', 'strokeWidth', 'radius', 'blur', 'dash', 'gap', 'dashMove'] as const) if (sh[f] !== undefined) out[f] = px(sh[f]! * k);
   if (sh.points) out.points = sh.points.map(([a, b]) => [px(a * k), px(b * k)]);
   if (sh.glass) out.glass = scaleGlass(sh.glass, k);
+  if (sh.rim) out.rim = scaleRim(sh.rim, k);
   if (pair.length) Object.assign(out, { linkA: { clipId: pair[0].id, side: 'auto' }, linkB: { clipId: pair[1].id, side: 'auto' } });
   return out;
 }

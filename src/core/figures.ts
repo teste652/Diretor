@@ -9,8 +9,9 @@ import { freshName } from './kit';
 import { type Clip, type Project, newId, projectDuration } from './model';
 import type { NewClipSpec, Op } from './operations';
 import { frontLevelAt } from './stack';
+import { type RimSpec, scaleRim } from './rim';
 import { flattenPath, polyBox } from './svgPath';
-import { relight, retint } from './tint';
+import { relight, retint, shadeOf } from './tint';
 import { round } from './time';
 
 /** As medidas do desenho: um quadro de 941 px de altura por 1671 de largura. */
@@ -39,7 +40,7 @@ export const FIGURES: FigureDef[] = [
 ];
 /** Uma pessoa montada de pedaços ("pessoa-longo-barba") também é uma figura. */
 export const figureDef = (id: unknown): FigureDef | undefined => FIGURES.find((f) => f.id === id) ?? (lookOf(id) && !lookErrors(String(id)).length ? { id: String(id), label: lookName(lookOf(id)!), kind: 'personagens', move: 'ouvir' } : undefined);
-export const TINT_LABEL: Record<string, string> = { pele: 'Pele e focinho', cabelo: 'Cabelo e barba', roupa: 'Túnica', manto: 'Manto', couro: 'Cinto e sandália', la: 'Lã', madeira: 'Cajado', ouro: 'Coroa', metal: 'Capacete', tronco: 'Tronco', copa: 'Copa', folhas: 'Folhas', nuvem: 'Nuvem', pedra: 'Pedra', ceu: 'Céu', campo: 'Campo', sombra: 'Sombra' };
+export const TINT_LABEL: Record<string, string> = { pele: 'Pele e focinho', cabelo: 'Cabelo e barba', roupa: 'Túnica', manto: 'Manto', couro: 'Cinto e sandália', la: 'Lã', madeira: 'Cajado', ouro: 'Coroa', metal: 'Capacete', tronco: 'Tronco', copa: 'Copa', folhas: 'Folhas', nuvem: 'Nuvem', pedra: 'Pedra', ceu: 'Céu', campo: 'Campo', sombra: 'Sombra', olhos: 'Olhos', detalhe: 'Faixas e franja', objeto: 'O que leva na mão', papiro: 'Rolo', gemas: 'Pedras' };
 
 const SKY = ['#bde4f7', '#cdebf9'];
 const SHADE = '#0a5f12';
@@ -59,7 +60,7 @@ function litArt(art: FigureArt, flip: boolean | undefined): FigureArt {
   if (!flip || !art.parts.some((q) => q.key === 'corpo')) return art;
   const base = figureTints(art.id);
   const turn = (c: string, tint: string) => relight(c, base[tint] ?? c);
-  return { ...art, parts: art.parts.map((q) => ({ ...q, planes: q.planes.map((pl): Plane => (SIDES.test(pl[0]) ? ([pl[0], pl[1], pl[2], turn(pl[3], pl[1]), ...(pl[4] ? [turn(pl[4], pl[1]), pl[5]] : [])] as Plane) : pl)) })) };
+  return { ...art, parts: art.parts.map((q) => ({ ...q, planes: q.planes.map((pl): Plane => (SIDES.test(pl[0]) ? ([pl[0], pl[1], pl[2], turn(pl[3], pl[1]), ...(pl[4] || pl[6] ? [pl[4] && turn(pl[4], pl[1]), pl[5], pl[6]] : [])] as Plane) : pl)) })) };
 }
 
 // ---- desenho
@@ -127,6 +128,10 @@ export function figureTints(id: string): Record<string, string> {
 
 // ---- montar
 
+/** A camada só com a sombra da beirada não tem cor de dentro. */
+const CLEAR = '#00000000';
+const rimId = (gid: string, i: number) => `${gid}_${i + 1}_beirada`;
+
 export type AddFigureSpec = {
   figure: string;
   at?: number;
@@ -188,10 +193,10 @@ export function figureOps(p: Project, s: AddFigureSpec): Op[] {
   const ops: Op[] = [];
   const add = (clip: Omit<NewClipSpec, 'kind'>) => ops.push({ op: 'addClip', clip: { kind: 'shape', start: at, duration, ...clip } as NewClipSpec });
   add({ id, name: freshName(p, s.name?.trim() || def.label), group: { x: px(x0), y: px(y0), together: true, figure: { id: s.figure, ...(s.flip ? { flip: true } : {}), ...(Object.keys(colors).length ? { colors } : {}) } }, ...(s.inside ? { parentId: s.inside } : {}), ...(level ? { level } : {}) });
-  const plane = (pid: string, parentId: string, [name, tint, pts, color, color2, angle]: Plane, opacity = 1, bends?: FigurePart['with']) => {
+  const plane = (pid: string, parentId: string, [name, tint, pts, color, color2, angle, soft]: Plane, opacity = 1, bends?: FigurePart['with'], rim?: RimSpec) => {
     const { d, box } = planePath(pts, !!s.flip);
     const paint = (c: string) => (colors[tint] && base[tint] ? retint(c, base[tint], colors[tint]) : c);
-    const shape = { type: 'path' as const, radius: 0, d, width: size(box[2] * k), height: size(box[3] * k), color: paint(color), ...(color2 ? { color2: paint(color2), angle: s.flip ? flipAngle(angle ?? 90) : (angle ?? 90) } : {}), ...(bends ? { follow: bends.map(([role, x, y, reach, amount]) => ({ role, at: [X(x), Y(y)] as [number, number], reach: px(reach * k), ...(amount !== undefined ? { amount } : {}) })) } : {}) };
+    const shape = { type: 'path' as const, radius: 0, d, width: size(box[2] * k), height: size(box[3] * k), ...(rim ? { color: CLEAR, rim: scaleRim({ ...rim, color: dusk(paint(color), tint) }, k) } : { color: paint(color) }), ...(soft ? { blur: px(soft * k) } : {}), ...(color2 && !rim ? { color2: paint(color2), angle: s.flip ? flipAngle(angle ?? 90) : (angle ?? 90) } : {}), ...(bends ? { follow: bends.map(([role, x, y, reach, amount]) => ({ role, at: [X(x), Y(y)] as [number, number], reach: px(reach * k), ...(amount !== undefined ? { amount } : {}) })) } : {}) };
     add({ id: pid, name, parentId, shape });
     // A caixa já vem espelhada: volta para o desenho antes de achar o lugar.
     const cx = X(side * (box[0] + box[2] / 2));
@@ -209,7 +214,11 @@ export function figureOps(p: Project, s: AddFigureSpec): Op[] {
       ids.set(part.key, gid);
       add({ id: gid, name: part.name, parentId: home, group: { x: X(part.at[0]), y: Y(part.at[1]), joint: { role: part.key, tip: tipOf(part, k, side) } } });
     }
-    part.planes.forEach((pl, i) => plane(`${gid}_${i + 1}`, part.at ? gid : home, pl, 1, part.with));
+    part.planes.forEach((pl, i) => {
+      plane(`${gid}_${i + 1}`, part.at ? gid : home, pl, 1, part.with);
+      const edge = rimAfter(part.planes, i);
+      if (edge) plane(rimId(gid, i), part.at ? gid : home, [`${edge.base[0]}: beirada`, ...edge.base.slice(1)] as Plane, 1, part.with, edge.rim);
+    });
   }
   return ops;
 }
@@ -281,9 +290,52 @@ export function paintOps(p: Project, s: PaintFigureSpec): Op[] {
     if (color2 && c.shape.color2 === of(color2, had[tint])) set.color2 = of(color2, to);
     if (Object.keys(set).length) ops.push({ op: 'updateClip', clipId: pid, set: { shape: set } });
   }
+  for (const q of art.parts)
+    q.planes.forEach((_, i) => {
+      const edge = rimAfter(q.planes, i);
+      const c = edge && byId.get(rimId(`${root.id}_${q.key}`, i));
+      const to = edge && s.colors[edge.base[1]];
+      if (!to || c?.kind !== 'shape' || !c.shape.rim) return;
+      const [, tint, , color] = edge.base;
+      const of = (by: string | undefined) => dusk(by ? retint(color, base[tint], by) : color, tint);
+      if (c.shape.rim.color === of(had[tint])) ops.push({ op: 'updateClip', clipId: c.id, set: { shape: { rim: { color: of(to) } } } });
+    });
   const shade = byId.get(`${root.id}_sombra`);
   if (s.colors.sombra && shade?.kind === 'shape') ops.push({ op: 'updateClip', clipId: shade.id, set: { shape: { color: s.colors.sombra } } });
   const g = (root as Extract<Clip, { kind: 'shape' }>).group!;
   ops.push({ op: 'writeClip', clip: { ...root, group: { ...g, figure: { ...f, colors: { ...had, ...s.colors } } } } as Clip });
   return ops;
 }
+
+// ---- a sombra suave na beirada
+
+/** A sombra da beirada de cada tinta: a força, o escuro dela (vezes a claridade da cor), até onde entra e para onde pesa. */
+const RIM: Record<string, [power: number, dark: number, size: number, shift: number]> = { cabelo: [0.8, 0.5, 30, -5], pele: [1, 0.8, 30, -14], couro: [0.7, 0.55, 26, -4], manto: [0.4, 0.66, 40, -6], metal: [0.5, 0.6, 32, -6], ouro: [0.45, 0.65, 20, -3], objeto: [0.6, 0.6, 32, -6], madeira: [0.4, 0.6, 20, -3], roupa: [0.35, 0.84, 34, -6], la: [0.3, 0.84, 34, -6], tronco: [0.5, 0.6, 40, -6] };
+const NO_RIM = /^(Sombra|Tira|Sola|Braço|Mão|Dedos|Polegar|Manga|Peito$|Pele|Pescoço|Dobra|Faixa|Listra|Fio|Gola do manto|Corda|Pedra|Sino|Romã|Borla|Punho|Alça|Pães|Barra|Sobrancelha|Olho)/;
+/** A sombra da beirada que entra depois do plano `i`: a da peça que acaba nele ("Cabelo", "Cabelo: luz"...). null: nenhuma. */
+export function rimAfter(planes: readonly Plane[], i: number): { base: Plane; rim: RimSpec } | null {
+  const own = planes[i];
+  if (own[1] === 'manto' && FOLD.test(own[0])) return { base: own, rim: foldRim(own) };
+  if (planes[i + 1]?.[0].includes(':')) return null;
+  let j = i;
+  while (j > 0 && planes[j][0].includes(':')) j--;
+  const base = planes[j];
+  const look = RIM[base[1]];
+  if (!look || NO_RIM.test(base[0]) || (j !== i && !planes[i][0].startsWith(base[0]))) return null;
+  return { base, rim: { color: dusk(base[3], base[1]), size: look[2], x: look[3], y: base[1] === 'pele' ? -2 : look[3] * 0.7 } };
+}
+/** As dobras do manto: cada uma escurece por si. Onde o pano foi cortado na cintura (os pontos com canto 0) a sombra não entra, senão o corte aparece. */
+const FOLD = /^(Dobra|Ponta (direita|esquerda))/;
+const foldRim = (fold: Plane): RimSpec => {
+  const pts = fold[2].trim().split(/\s+/).map((t) => t.split(/[,:]/).map(Number));
+  const i = pts.findIndex((q, n) => q[2] === 0 && pts[(n + 1) % pts.length][2] === 0);
+  const side = fold[0].includes('sombra') ? 7 : -7;
+  const look = { color: dusk(fold[3], 'manto'), size: 30, x: side, y: 0 };
+  if (i < 0) return look;
+  // Anda ao longo dos lados do pano, para fora do corte: a sombra dos lados fica igual nos dois pedaços.
+  const at = (n: number) => pts[(i + n + pts.length) % pts.length];
+  const way = (from: number[], to: number[]) => { const d = Math.hypot(to[0] - from[0], to[1] - from[1]) || 1; return [(to[0] - from[0]) / d, (to[1] - from[1]) / d]; };
+  const [a, b] = [way(at(-1), at(0)), way(at(2), at(1))];
+  return { ...look, x: px(side + (a[0] + b[0]) * 12), y: px((a[1] + b[1]) * 12) };
+};
+const dusk = (hex: string, tint: string): string => `${shadeOf(hex, RIM[tint][1])}${Math.round(RIM[tint][0] * 255).toString(16).padStart(2, '0')}`;

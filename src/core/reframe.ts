@@ -12,6 +12,7 @@
 import { figureInfo } from './figureInfo';
 import { type ClipPin, groupOf } from './attach';
 import { scaleGlass } from './glass';
+import { scaleRim } from './rim';
 import { chatHalf } from './chat';
 import { chatInfo } from './chatInfo';
 import { videoPlace } from './glue';
@@ -164,6 +165,7 @@ function reframeShape(c: ShapeClip, W: number, H: number, W2: number, H2: number
   for (const k of ['dash', 'gap', 'dashMove'] as const) if (s[k]) s[k] = round1(s[k]! * u);
   if (s.blur) s.blur = Math.min(400, round1(s.blur * u));
   if (s.glass) s.glass = scaleGlass(s.glass, u);
+  if (s.rim) s.rim = scaleRim(s.rim, u);
   if (s.pattern) {
     const pt = s.pattern;
     if (pt.size !== undefined) pt.size = Math.min(PATTERN_SIZE_MAX, round1(pt.size * u));

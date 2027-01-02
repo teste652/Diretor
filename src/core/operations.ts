@@ -27,6 +27,7 @@ import { DEFAULT_WAVE, normalizeWave, WAVE_DURATION, WAVE_DURATION_LIMITS, type 
 import { isLinked } from './link';
 import { isKeyboard, KEYBOARD_KEYS, keyboardErrors, type KeyboardSpec, mergeKeyboard, newKeyboard, splitKeyboard } from './keyboard';
 import { glassErrors, type GlassSpec, normalizeGlass } from './glass';
+import { normalizeRim, rimErrors, type RimSpec } from './rim';
 import { cameraDistance } from './scene3d';
 import { hasLook, lookHint, lookNow, lookPatch } from './look';
 import { centerPoints, pointsNow } from './shapePath';
@@ -418,7 +419,7 @@ export type VideoFxPatch = {
 };
 
 /** Mudança na forma: o quadriculado e as luzes mudam só o que vier (null tira). */
-export type ShapeChanges = Omit<Partial<ShapeSpec>, 'glass' | 'keyboard' | 'pattern' | 'lights' | 'tip' | 'tail' | 'linkA' | 'linkB' | 'follow'> & {
+export type ShapeChanges = Omit<Partial<ShapeSpec>, 'glass' | 'rim' | 'keyboard' | 'pattern' | 'lights' | 'tip' | 'tail' | 'linkA' | 'linkB' | 'follow'> & {
   /** As juntas do personagem com que a forma dobra (null: nenhuma). */
   follow?: FollowSpec[] | null;
   /** Linha: as pontas (null tira) e as camadas em que ela se prende (null solta). */
@@ -430,6 +431,8 @@ export type ShapeChanges = Omit<Partial<ShapeSpec>, 'glass' | 'keyboard' | 'patt
   pattern?: Partial<ShapePattern> | null;
   /** Vidro: muda só o que vier (null: deixa de ser vidro). */
   glass?: Partial<GlassSpec> | null;
+  /** Sombra na beirada, para dentro: muda só o que vier (null tira). */
+  rim?: Partial<RimSpec> | null;
   lights?: { colors?: string[]; speed?: number } | null;
 };
 /** Mudança nos efeitos de texto: uma escolha por lugar (null tira aquele lugar). */
@@ -1203,7 +1206,7 @@ const CLIP_SPEC_KEYS = ['kind', 'track', 'id', 'name', 'start', 'duration', 'tex
 const MASK_FIELDS = ['shape', 'invert', 'points', 'person', 'retouch', 'edits', 'more'];
 const MASK_ITEM_FIELDS = ['retouch', 'shape', 'invert', 'points', 'mode', 'person', 'edits'];
 const MATTE_FIELDS = ['clipId', 'mode', 'invert'];
-const SHAPE_KEYS = ['keyboard', 'type', 'width', 'height', 'radius', 'color', 'color2', 'angle', 'radial', 'radialX', 'radialY', 'radialReach', 'color3At', 'stroke', 'strokeWidth', 'hollow', 'blur', 'color3', 'spin', 'pattern', 'lights', 'points', 'smooth', 'bend', 'sCurve', 'd', 'evenodd', 'from', 'to', 'drawStart', 'drawBack', 'tip', 'tail', 'dash', 'gap', 'dashMove', 'linkA', 'linkB', 'glass', 'follow'];
+const SHAPE_KEYS = ['keyboard', 'type', 'width', 'height', 'radius', 'color', 'color2', 'angle', 'radial', 'radialX', 'radialY', 'radialReach', 'color3At', 'stroke', 'strokeWidth', 'hollow', 'blur', 'color3', 'spin', 'pattern', 'lights', 'points', 'smooth', 'bend', 'sCurve', 'd', 'evenodd', 'from', 'to', 'drawStart', 'drawBack', 'tip', 'tail', 'dash', 'gap', 'dashMove', 'linkA', 'linkB', 'glass', 'rim', 'follow'];
 const PATTERN_KEYS = ['type', 'color', 'size', 'width', 'moveX', 'moveY', 'fade', 'react'];
 const FX_PICK_KEYS = ['effect', 'duration', 'amount', 'colors', 'soft', ...CURVE_KEYS, ...FX_EXTRA_KEYS, ...TYPING_KEYS];
 const SOLID_KEYS = ['depth', 'bevel', 'material', 'side', 'sideBack', 'drawn', 'round'];
@@ -1580,6 +1583,8 @@ function validateShape(p: Project, id: string | undefined, v: unknown, push: (co
   validatePattern(sh.pattern, push, !!cur?.pattern);
   validateReact(p, id, sh.pattern, push, cur);
   for (const m of followErrors(sh.follow)) push(m.includes(' vai de ') ? 'out_of_range' : 'invalid_param', m);
+  for (const m of rimErrors(sh.rim, (v) => COLOR_RE.test(v))) push(m.includes(' vai de ') ? 'out_of_range' : 'invalid_param', m);
+  if (sh.rim && (sh.points ?? (sh.type === undefined || sh.type === 'path' ? cur?.points : undefined))) push('invalid_param', 'shape.rim (sombra na beirada) vale em retângulo, círculo e desenho fechado, não numa linha.');
   for (const m of glassErrors(sh.glass)) push(m.includes(' vai de ') ? 'out_of_range' : 'invalid_param', m);
   if (sh.glass && (sh.points ?? (sh.type === undefined || sh.type === 'path' ? cur?.points : undefined))) push('invalid_param', 'shape.glass (vidro) vale em retângulo, círculo e desenho fechado, não numa linha.');
   if (sh.keyboard !== undefined && sh.keyboard !== null) {
@@ -4769,6 +4774,7 @@ function apply3dChanges(c: Clip, s: ClipChanges): void {
       if (next.pattern && react !== undefined) (next.pattern as Record<string, unknown>).react = react === null ? undefined : (normalizeReact(react, c.shape.pattern?.react) ?? undefined);
     }
     if (s.shape.glass !== undefined) next.glass = s.shape.glass === null ? undefined : (normalizeGlass(s.shape.glass, c.shape.glass) ?? undefined);
+    if (s.shape.rim !== undefined) next.rim = s.shape.rim === null ? undefined : (normalizeRim(s.shape.rim, c.shape.rim) ?? undefined);
     if (s.shape.lights !== undefined) next.lights = s.shape.lights === null ? undefined : { ...(c.shape.lights ?? { speed: 1 }), ...s.shape.lights };
     if (s.shape.keyboard !== undefined) Object.assign(next, mergeKeyboard(c.shape, s.shape.keyboard as Record<string, unknown> | null, s.shape.color));
     const [mx, my] = lineSpec(next, s.shape, c.shape);

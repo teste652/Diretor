@@ -36,6 +36,7 @@ import {
 import { paintAt, paintOn } from './cutoutPaint';
 import type { TuneColor } from './cutoutTune';
 import { type MatteEdge, matteEdgeCpu, matteEdgeIdle } from './matteEdge';
+import { paintRim } from './rim';
 import { type GlassField, type GlassFrame, glassFrame, type GlassSpec, halveField, type Mat3, packField, signedDistance } from './glass';
 import { groupMembers, groupOf, isGroup, rootProject, settle } from './attach';
 import { hasWaves, isWave, type WaveClip, type WaveCut, waveProgress, waveState } from './waves';
@@ -944,6 +945,10 @@ export function shapeRect(p: Project, c: ShapeClip, t: number, drag?: RenderOpti
 /** O contorno da forma, num retângulo (x, y, w, h). `k`: quanto o canvas ainda amplia (para a curva do traçado sair lisa). */
 export function shapePath(ctx: Ctx2D, c: ShapeClip, x: number, y: number, w: number, h: number, k = 1): void {
   ctx.beginPath();
+  shapeOutline(ctx, c, x, y, w, h, k);
+}
+/** O mesmo contorno, somado ao caminho que já está no canvas. */
+function shapeOutline(ctx: Ctx2D, c: ShapeClip, x: number, y: number, w: number, h: number, k: number): void {
   if (c.shape.type === 'ellipse') {
     ctx.ellipse(x + w / 2, y + h / 2, w / 2, h / 2, 0, 0, Math.PI * 2);
     return;
@@ -1050,6 +1055,10 @@ export function paintShape(ctx: Ctx2D, c: ShapeClip, x: number, y: number, w: nu
       ctx.restore();
       shapePath(ctx, c, x, y, w, h, k);
     }
+  }
+  if (sh.rim && !sh.points) {
+    paintRim(ctx, sh.rim, x, y, w, h, sc, rule, (dx, dy) => shapeOutline(ctx, c, x + dx, y + dy, w, h, k));
+    shapePath(ctx, c, x, y, w, h, k);
   }
   if (sh.keyboard) {
     ctx.save();
