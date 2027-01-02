@@ -30,6 +30,13 @@ Este arquivo registra mudanças para quem usa o Diretor e para continuar o traba
   - **A fala agora pesa:** em vídeo com fala, o Diretor pergunta a você, depois de ouvir o vídeo inteiro, se a fala soa natural. "Não" dá "ajustar" com o aviso "Não poste antes de corrigir a fala". A IA não dá essa nota.
   - **Repetição:** frase repetida que pode sair inteira, sem o resto perder sentido, passa a dar "faltou". As correções nunca sugerem corte no meio de uma frase.
 - **Filtro de Vídeos Curtos, critérios 0.3.5:** o Diretor passa a vir com a versão 0.3.5 do arquivo de critérios. A primeira prova é calculada pelo Diretor (a IA aponta as imagens candidatas e o tipo do hook) e a análise de roteiro escrito já funciona sem trocar arquivo.
+- **Cenas do batismo na Animação Nutshell** (Mídia › **Estilos** › Animação Nutshell), três cenas novas, deitadas e em pé:
+  - **Batismo no rio:** a água corre, com as pessoas dentro dela. Jesus entra, João Batista segura ele pelas costas, deita na água e levanta, com ondas e respingos.
+  - **O céu se abre:** as nuvens se partem e a luz desce. A pomba vem de cima batendo as asas, clara e com um brilho em volta, entra em Jesus como um espírito, e o corpo dele brilha.
+  - **A voz do céu:** as nuvens se juntam até encher o quadro e clareiam por dentro a cada palavra, sem piscar forte.
+  - **João Batista** pronto, com roupa de pelos de camelo e cinto de couro (Mateus 3:4), e as peças soltas: rio, água na frente, céu se abrindo, nuvens que brilham, a **Pomba de luz** e o movimento **Olhar para o céu**.
+  - A ponta do cinto que cai na frente agora é só de Jesus; nos outros personagens o cinto fica só na cintura.
+  - Para a IA: `palavras` no trecho do `get_speech` (o tempo de cada palavra) e `pelos` nas pessoas montadas.
 - **Pomba pronta na Animação Nutshell** (Mídia › **Estilos** › Animação Nutshell): no mesmo traço dos personagens, sem pontas finas, com o movimento novo **Voar**: as asas batem de verdade, a ponta vem atrasada e o corpo sobe a cada batida. A IA passa a usar esta pomba, no tamanho certo para a cena, em vez de desenhar uma na hora.
 - **Animação Nutshell** (Mídia › **Estilos**): é o novo nome do estilo "Recorte de papel", com o desenho refeito. Quem já tinha o estilo recebe o nome, as regras e as imagens novas, sem perder o que escreveu nele. Pedir pelo nome antigo continua funcionando.
   - **Peça pelas palavras:** "de *e Jesus subiu ao monte* até *e os ensinava*, quero ele sentado na pedra com o povo em volta". A IA acha o trecho na sua fala (mesmo que as palavras não sejam idênticas), junta o que você descreveu com o que é dito ali e divide em mais de uma cena quando o trecho é longo.

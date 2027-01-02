@@ -69,6 +69,8 @@ export type FoundSpeech =
       text: string;
       /** Os pedaços com voz, em segundos desde `start` (o campo speech de addScene). */
       speech: [number, number][];
+      /** Cada palavra, no mesmo relógio: é por elas que as nuvens da cena "vozDoCeu" brilham. */
+      words: [number, number][];
       /** Outros lugares em que o começo também aparece. */
       others: { start: number; text: string }[];
     }
@@ -114,5 +116,5 @@ export function findSpeech(phrases: readonly SpeechPhrase[], from: string, to?: 
     if (prev && s - prev[1] < 0.3) prev[1] = Math.max(prev[1], e);
     else if (e > s) speech.push([s, e]);
   }
-  return { found: true, start, end, text: textOf(words, a, last), speech, others: close.filter((h) => h !== first).slice(0, LISTED).map((h) => ({ start: words[h.first].start, text: textOf(words, h.first, Math.min(words.length - 1, h.last + 4)) })) };
+  return { found: true, start, end, text: textOf(words, a, last), speech, words: words.slice(a, last + 1).slice(0, 400).map((w): [number, number] => [cs(w.start - start), cs(w.end - start)]).filter(([s, e]) => e > s), others: close.filter((h) => h !== first).slice(0, LISTED).map((h) => ({ start: words[h.first].start, text: textOf(words, h.first, Math.min(words.length - 1, h.last + 4)) })) };
 }

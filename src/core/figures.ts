@@ -4,7 +4,9 @@
 
 import { BACKDROPS, PLACE_ART } from './figurePlaces';
 import { FIGURE_ART, type FigureArt, type FigurePart, HILLS, type Plane } from './figureArt';
-import { CAST, castArt, lookErrors, lookName, lookOf } from './figureCast';
+import { CAST, castArt, lookErrors, lookName, lookOf, turnLight } from './figureCast';
+import { SKY_ART, SKY_SCENERY } from './figureSky';
+import { baptismArt, WATER_ART } from './figureWater';
 import { type P3, cutPath, f1, points } from './figureCorners';
 import { figureInfo } from './figureInfo';
 import { PLACE_KEYS, type PlaceInScene, placeInScene, timeInScene } from './scenePlace';
@@ -14,7 +16,7 @@ import type { NewClipSpec, Op } from './operations';
 import { frontLevelAt } from './stack';
 import { type RimSpec, scaleRim } from './rim';
 import { flattenPath, polyBox } from './svgPath';
-import { relight, retint, shadeOf } from './tint';
+import { retint, shadeOf } from './tint';
 import { round } from './time';
 
 /** As medidas do desenho: um quadro de 941 px de altura por 1671 de largura. */
@@ -26,7 +28,7 @@ export interface FigureDef {
   label: string;
   kind: 'personagens' | 'cenario';
   /** O movimento que a tela já liga quando ela entra. */
-  move?: 'voar' | 'falar' | 'ouvir' | 'pastar' | 'abaixar' | 'vento' | 'passear';
+  move?: 'voar' | 'correr' | 'batizar' | 'abrir' | 'brilhar' | 'falar' | 'ouvir' | 'pastar' | 'abaixar' | 'vento' | 'passear';
 }
 export const FIGURES: FigureDef[] = [
   { id: 'homem', label: 'Homem de túnica', kind: 'personagens', move: 'falar' },
@@ -42,6 +44,13 @@ export const FIGURES: FigureDef[] = [
   { id: 'vaca', label: 'Vaca', kind: 'personagens', move: 'pastar' },
   { id: 'boi', label: 'Boi', kind: 'personagens', move: 'pastar' },
   { id: 'pomba', label: 'Pomba', kind: 'personagens', move: 'voar' },
+  { id: 'pombaLuz', label: 'Pomba de luz', kind: 'personagens', move: 'voar' },
+  { id: 'rio', label: 'Rio', kind: 'cenario', move: 'correr' },
+  { id: 'agua', label: 'Água na frente', kind: 'cenario', move: 'correr' },
+  { id: 'batismo', label: 'Batismo no rio', kind: 'cenario', move: 'batizar' },
+  { id: 'ceu', label: 'Só o céu', kind: 'cenario' },
+  { id: 'ceuAberto', label: 'Céu se abrindo', kind: 'cenario', move: 'abrir' },
+  { id: 'ceuVoz', label: 'Nuvens que brilham', kind: 'cenario', move: 'brilhar' },
   { id: 'casa', label: 'Casa', kind: 'cenario' },
   { id: 'sala', label: 'Dentro de casa', kind: 'cenario' },
   { id: 'mesa', label: 'Mesa', kind: 'cenario' },
@@ -53,7 +62,7 @@ export const FIGURES: FigureDef[] = [
 ];
 /** Uma pessoa montada de pedaços ("pessoa-longo-barba") também é uma figura. */
 export const figureDef = (id: unknown): FigureDef | undefined => FIGURES.find((f) => f.id === id) ?? (lookOf(id) && !lookErrors(String(id)).length ? { id: String(id), label: lookName(lookOf(id)!), kind: 'personagens', move: 'ouvir' } : undefined);
-export const TINT_LABEL: Record<string, string> = { pele: 'Pele e focinho', cabelo: 'Cabelo e barba', roupa: 'Túnica', manto: 'Manto', couro: 'Cinto e sandália', la: 'Lã', madeira: 'Cajado', ouro: 'Coroa', metal: 'Capacete', tronco: 'Tronco', copa: 'Copa', folhas: 'Folhas', nuvem: 'Nuvem', pedra: 'Pedra', ceu: 'Céu', campo: 'Campo', sombra: 'Sombra', olhos: 'Olhos', detalhe: 'Faixas e franja', objeto: 'O que leva na mão', papiro: 'Rolo', gemas: 'Pedras', pelo: 'Pelo', pena: 'Penas', bico: 'Bico', mancha: 'Manchas', focinho: 'Focinho', chifre: 'Chifres', casco: 'Cascos', parede: 'Parede', chao: 'Chão', barro: 'Barro', pao: 'Pão', chama: 'Chama' };
+export const TINT_LABEL: Record<string, string> = { pele: 'Pele e focinho', cabelo: 'Cabelo e barba', roupa: 'Túnica', manto: 'Manto', couro: 'Cinto e sandália', la: 'Lã', madeira: 'Cajado', ouro: 'Coroa', metal: 'Capacete', tronco: 'Tronco', copa: 'Copa', folhas: 'Folhas', nuvem: 'Nuvem', pedra: 'Pedra', ceu: 'Céu', campo: 'Campo', sombra: 'Sombra', olhos: 'Olhos', detalhe: 'Faixas e franja', objeto: 'O que leva na mão', papiro: 'Rolo', gemas: 'Pedras', pelo: 'Pelo', pena: 'Penas', agua: 'Água', areia: 'Areia', brilho: 'Brilho', luz: 'Luz', pele2: 'Pele de quem batiza', cabelo2: 'Cabelo de quem batiza', roupa2: 'Roupa de quem batiza', couro2: 'Cinto de quem batiza', olhos2: 'Olhos de quem batiza', bico: 'Bico', mancha: 'Manchas', focinho: 'Focinho', chifre: 'Chifres', casco: 'Cascos', parede: 'Parede', chao: 'Chão', barro: 'Barro', pao: 'Pão', chama: 'Chama' };
 
 const SKY = ['#bde4f7', '#cdebf9'];
 const SHADE = '#0a5f12';
@@ -65,17 +74,14 @@ const FIELD: FigureArt = {
   ],
 };
 /** O fundo do tamanho do quadro (campo, sala): cobre o quadro inteiro em qualquer formato. */
-export const isBackdrop = (id: string): boolean => id === 'campo' || BACKDROPS.some((b) => b.id === id);
-export const figureArt = (id: string): FigureArt | undefined => (id === 'campo' ? FIELD : ([...FIGURE_ART, ...PLACE_ART, ...BACKDROPS].find((a) => a.id === id) ?? castArt(id)));
+export const isBackdrop = (id: string): boolean => id === 'campo' || id === 'ceu' || BACKDROPS.some((b) => b.id === id);
+export const figureArt = (id: string): FigureArt | undefined => (id === 'campo' ? FIELD : id === 'batismo' ? baptismArt() : ([...FIGURE_ART, ...PLACE_ART, ...WATER_ART, ...SKY_SCENERY, SKY_ART, ...BACKDROPS].find((a) => a.id === id) ?? castArt(id)));
 
-/** Os planos de lado (a borda clara e a borda escura): virada a figura, eles trocam, e a luz continua vindo da esquerda. */
-const SIDES = /^(Saia|Manga|Pernas): (luz|sombra)|^Túnica: sombra|^Rosto: sombra|^Barba: sombra|^Braço: sombra|^Punho/;
 /** O desenho com a luz do lado certo. */
 function litArt(art: FigureArt, flip: boolean | undefined): FigureArt {
   if (!flip || !art.parts.some((q) => q.key === 'corpo')) return art;
   const base = figureTints(art.id);
-  const turn = (c: string, tint: string) => relight(c, base[tint] ?? c);
-  return { ...art, parts: art.parts.map((q) => ({ ...q, planes: q.planes.map((pl): Plane => (SIDES.test(pl[0]) ? ([pl[0], pl[1], pl[2], turn(pl[3], pl[1]), ...(pl[4] || pl[6] ? [pl[4] && turn(pl[4], pl[1]), pl[5], pl[6]] : [])] as Plane) : pl)) })) };
+  return { ...art, parts: art.parts.map((q) => ({ ...q, planes: turnLight(q.planes, base) })) };
 }
 
 // ---- desenho
@@ -114,7 +120,7 @@ export function figureTints(id: string): Record<string, string> {
   for (const part of figureArt(id)?.parts ?? [])
     for (const [, tint, pts, color] of part.planes) {
       const a = area(pts);
-      if (a > (big[tint] ?? 0)) [big[tint], out[tint]] = [a, color];
+      if (a > (big[tint] ?? 0)) [big[tint], out[tint]] = [a, color.slice(0, 7)];
     }
   return out;
 }
@@ -153,7 +159,7 @@ export function figureFoot(art: FigureArt): [number, number] {
 }
 export const artBox = (art: FigureArt): [number, number, number, number] => polyBox(art.parts.flatMap((q) => q.planes.map((pl) => ({ pts: points(pl[2]).map(([x, y]): [number, number] => [x, y]), closed: true }))));
 /** Onde a figura entra sem lugar pedido: a pessoa com folga em cima, a nuvem no alto, o resto no chão. */
-const homeOf = (id: string): [number, number] => (isBackdrop(id) ? [0, 0] : id === 'nuvem' ? [0, -0.36] : id === 'pomba' ? [0, -0.2] : id === 'arvore' ? [0.27, 0.34] : [0, 0.44]);
+const homeOf = (id: string): [number, number] => (isBackdrop(id) ? [0, 0] : id === 'nuvem' ? [0, -0.36] : id.startsWith('pomba') ? [0, -0.2] : id === 'arvore' ? [0.27, 0.34] : [0, 0.44]);
 
 /** Até o fim do vídeo, se ele acaba logo; senão, uma cena de 8 s. */
 const figureDuration = (p: Project, at: number): number => {
@@ -207,6 +213,7 @@ export function figureOps(p: Project, spec: AddFigureSpec): Op[] {
     if (part.at) {
       ids.set(part.key, gid);
       add({ id: gid, name: part.name, parentId: home, group: { x: X(part.at[0]), y: Y(part.at[1]), joint: { role: part.key, tip: tipOf(part, k, side) } } });
+      if (part.faint) ops.push({ op: 'setProperty', clipId: gid, prop: 'opacity', value: 0 });
     }
     part.planes.forEach((pl, i) => {
       plane(`${gid}_${i + 1}`, part.at ? gid : home, pl, 1, part.with, undefined, part.shut);
@@ -304,7 +311,7 @@ export function paintOps(p: Project, s: PaintFigureSpec): Op[] {
 // ---- a sombra suave na beirada
 
 /** A sombra da beirada de cada tinta: a força, o escuro dela (vezes a claridade da cor), até onde entra e para onde pesa. */
-const RIM: Record<string, [power: number, dark: number, size: number, shift: number]> = { cabelo: [0.8, 0.5, 30, -5], pele: [1, 0.8, 30, -14], couro: [0.7, 0.55, 26, -4], manto: [0.4, 0.66, 40, -6], metal: [0.5, 0.6, 32, -6], ouro: [0.45, 0.65, 20, -3], objeto: [0.6, 0.6, 32, -6], madeira: [0.4, 0.6, 20, -3], roupa: [0.35, 0.84, 34, -6], la: [0.3, 0.84, 34, -6], tronco: [0.5, 0.6, 40, -6], copa: [0.3, 0.66, 46, -8], folhas: [0.4, 0.6, 22, -4], nuvem: [0.35, 0.84, 26, -4], pedra: [0.5, 0.6, 26, -5], pelo: [0.55, 0.72, 40, -8], pena: [0.4, 0.78, 16, -3], bico: [0.4, 0.7, 7, -1], focinho: [0.5, 0.7, 20, -4], mancha: [0.5, 0.66, 24, -4], chifre: [0.5, 0.7, 12, -2], parede: [0.35, 0.72, 46, -8], barro: [0.6, 0.6, 26, -6], pao: [0.5, 0.66, 20, -4] };
+const RIM: Record<string, [power: number, dark: number, size: number, shift: number]> = { cabelo: [0.8, 0.5, 30, -5], pele: [1, 0.8, 30, -14], couro: [0.7, 0.55, 26, -4], manto: [0.4, 0.66, 40, -6], metal: [0.5, 0.6, 32, -6], ouro: [0.45, 0.65, 20, -3], objeto: [0.6, 0.6, 32, -6], madeira: [0.4, 0.6, 20, -3], roupa: [0.35, 0.84, 34, -6], la: [0.3, 0.84, 34, -6], tronco: [0.5, 0.6, 40, -6], copa: [0.3, 0.66, 46, -8], folhas: [0.4, 0.6, 22, -4], nuvem: [0.35, 0.84, 26, -4], pedra: [0.5, 0.6, 26, -5], pelo: [0.55, 0.72, 40, -8], pena: [0.4, 0.78, 16, -3], agua: [0.3, 0.7, 30, -4], bico: [0.4, 0.7, 7, -1], focinho: [0.5, 0.7, 20, -4], mancha: [0.5, 0.66, 24, -4], chifre: [0.5, 0.7, 12, -2], parede: [0.35, 0.72, 46, -8], barro: [0.6, 0.6, 26, -6], pao: [0.5, 0.66, 20, -4] };
 const NO_RIM = /^(Sombra|Asa$|(Pelo|Lã) do pescoço|Tira|Sola|Braço|Mão|Dedos|Polegar|Manga|Peito$|Pele|Pescoço|Dobra|Faixa|Listra|Fio|Gola do manto|Corda|Pedra|Sino|Romã|Borla|Punho|Alça|Pães|Barra|Sobrancelha|Olho)/;
 /** A sombra da beirada que entra depois do plano `i`: a da peça que acaba nele ("Cabelo", "Cabelo: luz"...). null: nenhuma. */
 export function rimAfter(planes: readonly Plane[], i: number): { base: Plane; rim: RimSpec } | null {
@@ -333,5 +340,5 @@ const foldRim = (fold: Plane): RimSpec => {
   return { ...look, x: px(side + (a[0] + b[0]) * 12), y: px((a[1] + b[1]) * 12) };
 };
 /** O focinho, a orelha e a pata dos bichos são peças pequenas: com a sombra do rosto de gente, ficariam vermelhos. */
-const rimLook = (p: Plane) => RIM[p[1] === 'pele' && /^(Focinho|Orelha|Pata|Perna)\b/.test(p[0]) ? 'focinho' : p[1]];
+const rimLook = (p: Plane) => RIM[p[1] === 'pele' && /^(Focinho|Orelha|Pata|Perna)\b/.test(p[0]) ? 'focinho' : p[1].replace(/2$/, '')];
 const dusk = (hex: string, p: Plane): string => `${shadeOf(hex, rimLook(p)[1])}${Math.round(rimLook(p)[0] * 255).toString(16).padStart(2, '0')}`;

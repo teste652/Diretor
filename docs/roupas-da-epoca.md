@@ -7,6 +7,7 @@ Pesquisa feita em 2/jan/2027 para os personagens bíblicos do estilo Animação 
 | Homem comum (século 1) | Túnica até o joelho ou a canela, cinto, sandália; duas faixas finas do ombro à barra; manto retangular por cima. Túnica muito comprida era sinal de riqueza ou de sacerdote | `simples`, `faixas`, `curta`, `aberto` |
 | Mulher | Túnica até os pés, cabeça coberta, cores mais vivas | `veu-longa-fino` |
 | Pescador, pastor, servo | Túnica curta, presa no cinto para trabalhar | `curta`, `rede`, `cajado` |
+| João Batista e Elias | Roupa de pelos de camelo e cinto de couro (Mateus 3:4; Marcos 1:6; 2 Reis 1:8). Não era roupa de couro: de couro era só o cinto | `curta-simples-pelos` (figura `joaoBatista`) |
 | Patriarcas | Roupa colorida e estampada, com franja (pintura de Beni Hasan, no Egito, por volta de 1900 a.C.) | `listras-franja` |
 | Mestre da lei | Túnica comprida e manto com borlas nas pontas (fio azul) | `longa-xale-rolo` |
 | Sacerdote | Linho branco, turbante, cinto colorido | `turbante-longa` |

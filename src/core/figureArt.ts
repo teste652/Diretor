@@ -17,6 +17,8 @@ export interface FigurePart {
   planes: Plane[];
   /** Nasce fechada, sem altura: a asa para baixo, que só abre quando a de cima fecha. */
   shut?: true;
+  /** Nasce invisível (opacidade 0 no grupo da junta): os movimentos mostram. */
+  faint?: true;
   /** Os planos dobram junto com estas juntas (o pano com o braço): papel, onde se tocam, alcance e quanto. */
   with?: [role: string, x: number, y: number, reach: number, amount?: number][];
 }

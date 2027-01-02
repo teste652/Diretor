@@ -25,6 +25,8 @@ export function relight(hex: string, base: string): string {
 /** A cor do plano quando a tinta vai de `from` para `to`: a luz e a sombra continuam à mesma distância da cor. */
 export function retint(hex: string, from: string, to: string): string {
   if (from.toLowerCase() === to.toLowerCase()) return hex;
+  // A água deixa ver o que está embaixo: a transparência do plano continua a mesma.
+  const clear = hex.slice(7);
   const [c, a, b] = [oklab(hex), oklab(from), oklab(to)];
   // Mais claro ou mais escuro em proporção, para a sombra de uma roupa preta não virar um borrão só.
   const up = c[0] >= a[0];
@@ -37,7 +39,7 @@ export function retint(hex: string, from: string, to: string): string {
   // O claro da pele puxa para o amarelo, e a sombra para o vermelho, também na cor nova: sem isso, o claro saía rosado.
   const turn = was > 0.03 && now > 0.03 ? Math.atan2(a[1] * c[2] - a[2] * c[1], a[1] * c[1] + a[2] * c[2]) * 0.8 : 0;
   const [u, v] = [Math.cos(turn) * k, Math.sin(turn) * k];
-  return fromLab([L, b[1] * u - b[2] * v, b[1] * v + b[2] * u]);
+  return fromLab([L, b[1] * u - b[2] * v, b[1] * v + b[2] * u]) + clear;
 }
 /** A mesma cor na sombra: `dark` vezes a claridade e um pouco mais viva, nunca cinza. */
 export function shadeOf(hex: string, dark: number): string {

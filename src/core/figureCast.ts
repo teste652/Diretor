@@ -4,7 +4,7 @@
 import { FIGURE_ART, type FigureArt, type FigurePart, type Plane } from './figureArt';
 import * as W from './figureWardrobe';
 import { roundTips } from './figureCorners';
-import { retint } from './tint';
+import { relight, retint } from './tint';
 
 type Pt = [number, number];
 type Move = (p: Pt) => Pt;
@@ -87,6 +87,23 @@ const armD = (long: boolean): FigurePart[] =>
     };
   });
 
+const FUR_CUFF_D = moved({ key: '', name: '', planes: [W.FUR_CUFF] }, mirror, 1, other).planes[0];
+
+/** Os planos de lado (a borda clara e a borda escura): virada a figura, eles trocam, e a luz continua vindo da esquerda. */
+const SIDES = /^(Saia|Manga|Pernas): (luz|sombra)|^Túnica: sombra|^Rosto: sombra|^Barba: sombra|^Braço: sombra|^Punho/;
+export const turnLight = (planes: Plane[], base: Record<string, string>): Plane[] => {
+  const turn = (c: string, tint: string) => relight(c, base[tint] ?? c);
+  return planes.map((pl): Plane => (SIDES.test(pl[0]) ? ([pl[0], pl[1], pl[2], turn(pl[3], pl[1]), ...(pl[4] || pl[6] ? [pl[4] && turn(pl[4], pl[1]), pl[5], pl[6]] : [])] as Plane) : pl));
+};
+/** A pessoa virada para o outro lado, de pé em `x`, com a luz ainda vindo da esquerda. */
+export function mirrored(art: FigureArt, x: number): FigurePart[] {
+  const dye = CAST.find((c) => c.id === art.id)?.dye ?? {};
+  return art.parts.map((q) => {
+    const m = moved(q, ([a, b]) => [x + 520 - a, b], 1, other);
+    return { ...m, planes: turnLight(m.planes, { ...BASE, ...dye }) };
+  });
+}
+
 // ---- os corpos
 
 const LEGS = [part('pernaE'), part('pernaD')];
@@ -153,7 +170,7 @@ export const LOOKS = {
   enfeite: ['crista'],
   rosto: ['barba', 'barbao'],
   tunica: ['curta', 'longa', 'simples'],
-  detalhe: ['faixas', 'listras', 'franja'],
+  detalhe: ['faixas', 'listras', 'franja', 'pelos', 'ponta'],
   porcima: ['manto', 'aberto', 'xale', 'efode', 'malha'],
   apoio: ['cajado', 'lanca'],
   leva: ['jarro', 'cesto', 'rede', 'rolo', 'escudo'],
@@ -163,7 +180,7 @@ export const LOOKS = {
 export const LOOK_LABEL: Record<string, string> = {
   curto: 'cabelo na altura da nuca', aparado: 'cabelo curto', cacheado: 'cabelo cacheado', calvo: 'calvo', longo: 'cabelo comprido', pano: 'pano na cabeça, com cordão', veu: 'véu', turbante: 'turbante de linho', coroa: 'coroa', capacete: 'capacete romano',
   crista: 'crista no capacete (centurião)', barba: 'barba', barbao: 'barba comprida',
-  curta: 'túnica no joelho', longa: 'manga comprida', simples: 'gola lisa, sem bordado', faixas: 'duas faixas finas do ombro à barra', listras: 'listras largas coloridas', franja: 'franja na barra',
+  curta: 'túnica no joelho', longa: 'manga comprida', simples: 'gola lisa, sem bordado', faixas: 'duas faixas finas do ombro à barra', listras: 'listras largas coloridas', franja: 'franja na barra', pelos: 'roupa de pelos de camelo (profeta), com cinto de couro', ponta: 'ponta do cinto caindo na frente (é só de Jesus)',
   manto: 'manto no ombro e braço estendido', aberto: 'manto aberto, com borlas', xale: 'xale com listras', efode: 'colete, peitoral de pedras e manto azul do sumo sacerdote', malha: 'cota de malha e cinturão',
   cajado: 'cajado na mão', lanca: 'lança na mão', jarro: 'jarro', cesto: 'cesto de pães', rede: 'rede de pesca', rolo: 'rolo de escritura', escudo: 'escudo',
   sentado: 'sentado no chão', costas: 'de costas', fino: 'corpo mais fino', forte: 'corpo mais largo', crianca: 'criança',
@@ -200,6 +217,7 @@ export function lookErrors(id: string): string[] {
   for (const [k, what] of single) if (any(LOOKS[k]).length > 1) out.push(`figure: escolha ${what} (${LOOKS[k].join(', ')}).`);
   if (has('crista') && !has('capacete')) out.push('figure: a crista vai no capacete.');
   if (has('faixas') && has('listras')) out.push('figure: faixas ou listras, um só.');
+  if (has('pelos') && (has('faixas') || has('listras') || has('franja'))) out.push('figure: a roupa de pelos é sem faixas, listras nem franja.');
   if (has('manto') && (has('sentado') || has('costas') || any(LOOKS.apoio).length || has('fino') || has('forte'))) out.push('figure: o manto é para quem está de pé, de frente, com a mão livre (sem sentado, costas, cajado, lanca, fino nem forte).');
   if (any(LOOKS.apoio).length && (has('sentado') || has('costas'))) out.push('figure: cajado e lança são para quem está de pé, de frente.');
   if (any(LOOKS.leva).length && (has('sentado') || has('costas'))) out.push(`figure: ${LOOKS.leva.join(', ')} são para quem está de pé, de frente.`);
@@ -236,6 +254,10 @@ function build(words: readonly string[]): { parts: FigurePart[]; ground: NonNull
   if (has('simples') && !back) chest = { ...chest, planes: chest.planes.flatMap((p): Plane[] => (p[0] === 'Túnica' ? [[p[0], p[1], W.PLAIN_TUNIC, p[3]]] : p[0] === 'Gola' ? [W.PLAIN_COLLAR] : p[0].startsWith('Gola') ? [] : [p])) };
   if (has('faixas')) [chest, skirt] = [plus(chest, W.STRIPES_TOP, 'Túnica'), plus(skirt, W.STRIPES_SKIRT, 'Saia')];
   if (has('listras')) [chest, skirt] = [plus(chest, W.BANDS_TOP, 'Túnica'), plus(skirt, W.BANDS_SKIRT, 'Saia')];
+  if (has('pelos')) {
+    chest = plus(chest, W.FUR_TOP, 'Túnica');
+    skirt = { ...skirt, planes: [W.FUR_HEM, ...plus({ ...skirt, planes: skirt.planes.filter((p) => !p[0].startsWith('Barra')) }, W.FUR_SKIRT, 'Saia').planes] };
+  }
   if (has('franja')) skirt = { ...skirt, planes: [W.FRINGE_HEM, ...skirt.planes] };
   if (!has('simples') && !has('manto') && !back) chest = { ...chest, planes: chest.planes.flatMap((p): Plane[] => (p[0] === 'Túnica' ? [[p[0], p[1], W.SQUARE_TUNIC, p[3]]] : p[0] === 'Gola' ? W.SQUARE_COLLAR : p[0].startsWith('Gola') ? [] : [p])) };
   if (has('efode')) [chest, skirt] = [plus(chest, W.EPHOD, 'Gola'), plus({ ...skirt, planes: skirt.planes.filter((p) => !p[0].startsWith('Barra')) }, W.PRIEST_ROBE_SKIRT, 'Saia')];
@@ -252,14 +274,15 @@ function build(words: readonly string[]): { parts: FigurePart[]; ground: NonNull
     return { parts: has('crianca') ? small(parts, 0.66, 0.8, 200 + DOWN) : parts, ground: has('crianca') ? [524, 908, 370, 30] : [524, 906, 560, 40] };
   }
   // ---- os braços e o que eles levam
+  const sleeve = (arm: FigurePart[]): FigurePart[] => (has('pelos') ? arm.map((q) => (/^manga/.test(q.key) ? plus({ ...q, planes: q.planes.filter((p) => !p[0].startsWith('Faixa')) }, [q.key === 'mangaE' ? W.FUR_CUFF : FUR_CUFF_D]) : q)) : arm);
   const load = W.CARRY[LOOKS.leva.find(has) ?? ''];
-  const left = armE(long).map((q) => (load && q.key === 'antebracoE' ? { ...q, planes: [...load.under, ...q.planes, ...load.over] } : q));
+  const left = sleeve(armE(long)).map((q) => (load && q.key === 'antebracoE' ? { ...q, planes: [...load.under, ...q.planes, ...load.over] } : q));
   const pole = has('cajado') ? W.STAFF : has('lanca') ? W.SPEAR : null;
-  const right = pole ? armD(long).map((q) => ({ ...moved(q, spin(644, 238, -15), 1, (a) => a - 15), key: q.key.replace('braco', 'apoio'), ...(q.in ? { in: q.in.replace('braco', 'apoio') } : {}) })) : armD(long);
+  const right = pole ? sleeve(armD(long)).map((q) => ({ ...moved(q, spin(644, 238, -15), 1, (a) => a - 15), key: q.key.replace('braco', 'apoio'), ...(q.in ? { in: q.in.replace('braco', 'apoio') } : {}) })) : sleeve(armD(long));
   const held: FigurePart[] = pole ? [{ key: 'cajado', name: has('lanca') ? 'Lança' : 'Cajado', in: 'corpo', at: [790, 560], tip: [790, 300], planes: pole }] : [];
   const behind = has('aberto') ? [layer('abertoAtras', W.OPEN_BACK)] : [];
   // Sem a ponta do cinto na frente, a sombra da saia é uma dobra só, do lado de lá.
-  const plain = back || has('efode') || has('malha');
+  const plain = back || has('efode') || has('malha') || !has('ponta');
   if (plain) skirt = { ...skirt, planes: skirt.planes.map((p): Plane => (p[0] === 'Saia: sombra' ? [p[0], p[1], movePts('568,430 600,420 640,755 643,806:4 620,812 572,817 560,700 574,560', short ? SHORT : (q) => q), p[3], p[4], p[5]] : p)) };
   const waist = [skirt, ...(plain ? [] : [tail])];
   // Na ordem do papel: pernas, corpo, cabeça, saia, tronco, o que vai por cima e os braços.
@@ -308,7 +331,7 @@ export function personArt(id: string, dye: Record<string, string> = {}): FigureA
 /** Os prontos: cada um é uma combinação com nome e cores. */
 // prettier-ignore
 export const CAST: { id: string; label: string; look: string; dye: Record<string, string>; move: 'falar' | 'ouvir' }[] = [
-  { id: 'jesus', label: 'Jesus', look: 'longo-barba-manto-longa', dye: { roupa: '#fff3e2' }, move: 'falar' },
+  { id: 'jesus', label: 'Jesus', look: 'longo-barba-manto-longa-ponta', dye: { roupa: '#fff3e2' }, move: 'falar' },
   { id: 'homemBarba', label: 'Homem de barba', look: 'pano-barba-simples-faixas', dye: { roupa: '#d99a4e', manto: '#f1dfc2', couro: '#7a3412', pele: '#d5692f' }, move: 'ouvir' },
   { id: 'mulher', label: 'Mulher de véu', look: 'veu-longa-fino', dye: { roupa: '#2f8f9d', manto: '#f3c14b', couro: '#8a3a12' }, move: 'ouvir' },
   { id: 'mulherJarro', label: 'Mulher com jarro', look: 'veu-longa-fino-simples-faixas-jarro', dye: { roupa: '#e8a13c', manto: '#b8433a', couro: '#8a3a12', detalhe: '#8a2f1c' }, move: 'ouvir' },
@@ -319,6 +342,7 @@ export const CAST: { id: string; label: string; look: string; dye: Record<string
   { id: 'sacerdote', label: 'Sacerdote', look: 'turbante-barba-longa-simples', dye: { roupa: '#fbf3e6', couro: '#7a4f9a' }, move: 'ouvir' },
   { id: 'sumoSacerdote', label: 'Sumo sacerdote', look: 'turbante-barbao-longa-efode', dye: { roupa: '#fbf3e6', manto: '#2f6fb0', couro: '#b8862a', cabelo: '#d8cdbf' }, move: 'falar' },
   { id: 'idoso', label: 'Idoso com cajado', look: 'longo-barbao-longa-cajado', dye: { roupa: '#8d7bb5', cabelo: '#efe6da', couro: '#5b3a78' }, move: 'ouvir' },
+  { id: 'joaoBatista', label: 'João Batista', look: 'longo-barbao-curta-simples-pelos', dye: { roupa: '#b98a55', couro: '#5a2a10', cabelo: '#3f1a0e', pele: '#d5692f' }, move: 'falar' },
   { id: 'crianca', label: 'Criança', look: 'curto-crianca', dye: { roupa: '#f2a33a', couro: '#8a3a12' }, move: 'ouvir' },
   { id: 'rei', label: 'Rei', look: 'coroa-barba-manto-longa', dye: { roupa: '#f6e3b4', manto: '#6b3fa0', couro: '#a8741a' }, move: 'falar' },
   { id: 'soldado', label: 'Soldado romano', look: 'capacete-curta-simples-malha-lanca-escudo', dye: { roupa: '#c9402c', couro: '#7a4a1c' }, move: 'ouvir' },
