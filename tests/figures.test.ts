@@ -341,3 +341,36 @@ describe('o rosto e o guarda-roupa', () => {
     expect(errors(p, { op: 'updateClip', clipId: id, set: { shape: { rim: { size: -3 } } } })).toContain('shape.rim.size');
   });
 });
+
+describe('a pomba', () => {
+  const fly = (more: object = {}) => applyOps(applyOps(createProject('t'), [{ op: 'addFigure', figure: 'pomba', id: 'p', at: 0, duration: 4, ...more } as Op]).project, [{ op: 'moveFigure', clipId: 'p', move: 'voar' } as Op]).project;
+  const wing = (p: Project, key: string, t: number) => {
+    const c = p.clips.find((q) => q.id === `p_${key}_1`) as ShapeClip;
+    const tall = evalClipProp(c, 'stretchY', t) * c.shape.height;
+    const y = evalClipProp(c, 'y', t);
+    return { tall, top: y - tall / 2, bottom: y + tall / 2 };
+  };
+  const times = Array.from({ length: 115 }, (_, i) => 0.1 + i / 30);
+  it('as asas abrem para cima e para baixo, uma de cada vez, sem sair do ombro', () => {
+    for (const flip of [false, true]) {
+      const p = fly({ flip });
+      const both = times.map((t) => ({ up: wing(p, 'asaPertoCima', t), down: wing(p, 'asaPertoBaixo', t) }));
+      expect(both.every(({ up, down }) => up.tall < 0.5 || down.tall < 0.5)).toBe(true);
+      expect(both.filter(({ up }) => up.tall > 30).length).toBeGreaterThan(20);
+      expect(both.filter(({ down }) => down.tall > 20).length).toBeGreaterThan(20);
+      // O pé da asa anda menos que uns poucos pixels, com ela aberta ou quase fechada.
+      const foot = both.filter(({ up }) => up.tall > 1).map(({ up }) => up.bottom);
+      expect(Math.max(...foot) - Math.min(...foot)).toBeLessThan(8);
+    }
+  });
+  it('só sabe o que é de ave, e sem movimento fica de asas abertas', () => {
+    const p = applyOps(createProject('t'), [{ op: 'addFigure', figure: 'pomba', id: 'p' } as Op]).project;
+    expect(movesFor(p, p.clips.find((c) => c.id === 'p'))).toEqual(['parado', 'voar']);
+    expect(wing(p, 'asaPertoBaixo', 1).tall).toBe(0);
+    expect(wing(p, 'asaPertoCima', 1).tall).toBeGreaterThan(40);
+  });
+  it('tirar o voo devolve as asas ao repouso', () => {
+    const p = applyOps(fly(), [{ op: 'moveFigure', clipId: 'p', move: null } as Op]).project;
+    expect(p.clips.every((c) => Object.values(c.props).every((a) => !a.keyframes.length))).toBe(true);
+  });
+});

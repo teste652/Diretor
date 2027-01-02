@@ -65,6 +65,59 @@ const ANIMALS: FigureArt[] = [
   ], []),
 ];
 
+// ---- a pomba, voando para a direita
+
+/** Um desenho da asa: os pontos são [para a frente, para a ponta] a partir da junta, com ela aberta para cima. */
+type Feather = [name: string, pts: string, color: string, color2?: string, angle?: number];
+/** A asa aberta para cima (`up` = -1) ou para baixo (1): a mesma, no espelho. */
+const wing = (list: Feather[], [x, y]: [number, number], up: 1 | -1): Plane[] =>
+  list.map(([name, pts, c, c2, a]): Plane => [name, 'pena', pts.replace(/(-?[\d.]+),(-?[\d.]+)/g, (_, f, l) => `${x + Number(f)},${y + up * Number(l)}`), c, ...(c2 ? ([c2, a] as [string, number | undefined]) : ([] as [])) ] as Plane);
+/** O braço da asa (curto) e a ponta, com as penas largas de canto redondo. */
+const ARM = '26,-6:7 29,24:7 21,56:7 -30,46:7 -54,24:7 -47,-4:8';
+const HAND = '19,-10:6 20,26:9 10,70:10 -10,110:8 -27,107:6 -30,90:3 -44,88:6 -47,64:3 -58,61:6 -59,34:3 -66,27:6 -50,-10:7';
+const feathers = (base: string, light: string, shade: string, dark: string): { arm: Feather[]; hand: Feather[] } => ({
+  arm: [['Asa', ARM, base], ['Asa: luz', '26,-6:7 29,24:7 21,56:7 4,52 12,22 8,-6', light], ['Asa: sombra', '-30,46:7 -54,24:7 -47,-4:8 -30,-4 -34,20 -14,49', shade]],
+  hand: [
+    ['Ponta da asa', HAND, base, shade, 205],
+    ['Ponta da asa: luz', '19,-10:6 20,26:9 10,70:10 -10,110:8 -15,100 -2,64 4,26 2,-10', light],
+    ['Ponta da asa: sombra', '-30,90:3 -44,88:6 -47,64:3 -58,61:6 -59,34:3 -66,27:6 -50,-10:7 -36,-10 -44,20 -32,50 -20,84', dark],
+  ],
+});
+const NEAR = feathers('#f8ecda', '#fffdf7', '#e6d0b0', '#dcc19b');
+const FAR = feathers('#decaae', '#eddcc2', '#c9ae8a', '#bb9d76');
+/** As penas de uma asa: a ponta atrás, o braço por cima dela; a asa de baixo nasce fechada e abre quando a de cima fecha. */
+const wingParts = (key: string, label: string, at: [number, number], f: ReturnType<typeof feathers>): FigurePart[] => {
+  const wrist: [number, number] = [at[0], at[1] - 44];
+  return [
+    { key: `asa${key}`, name: `Asa${label}`, in: 'corpo', at, tip: wrist, planes: [] },
+    { key: `ponta${key}`, name: `Ponta da asa${label}`, in: `asa${key}`, at: wrist, tip: [wrist[0] - 10, wrist[1] - 110], planes: wing(f.hand, wrist, -1) },
+    { key: `ponta${key}Baixo`, name: '', in: `ponta${key}`, shut: true, planes: wing(f.hand, wrist, 1) },
+    { key: `asa${key}Cima`, name: '', in: `asa${key}`, planes: wing(f.arm, at, -1) },
+    { key: `asa${key}Baixo`, name: '', in: `asa${key}`, shut: true, planes: wing(f.arm, at, 1) },
+  ];
+};
+const DOVE: FigureArt = { id: 'pomba', foot: [110, 190], parts: [
+  { key: 'corpo', name: 'Corpo', at: [110, 190], tip: [176, 180], planes: [] },
+  ...wingParts('Longe', ' de longe', [146, 172], FAR),
+  { key: 'rabo', name: 'Rabo', in: 'corpo', at: [66, 190], tip: [0, 192], planes: [
+    ['Rabo', 'pena', '86,174:5 42,169:5 16,160:6 5,167:5 7,182:3 -5,188:5 -1,202:3 -3,213:5 8,221:6 40,214:5 84,206:5', '#f3e4cd', '#e2cba9', 90],
+    ['Rabo: luz', 'pena', '86,174:5 42,169:5 16,160:6 5,167:5 7,182:3 40,184 84,186', '#fffaf0'],
+    ['Rabo: sombra', 'pena', '-1,202:3 -3,213:5 8,221:6 40,214:5 84,206:5 84,198 40,200', '#d6bb94'],
+  ] },
+  { key: 'tronco', name: '', in: 'corpo', planes: [
+    ['Corpo', 'pena', '56,180:8 96,164:10 142,156:8 172,140:6 198,154:6 204,182:14 186,212:14 142,228:16 92,218:14 56,202:8', '#fbf2e4', '#f2e2c9', 80],
+    ['Corpo: luz', 'pena', '56,180:8 96,164:10 142,156:8 172,140:6 186,152 148,170:6 100,178 62,190', '#fffdf7'],
+    ['Corpo: sombra', 'pena', '56,194 96,206:6 144,210:6 182,194:6 203,172 204,182:14 186,212:14 142,228:16 92,218:14 56,202:8', '#e2cdae', '#d5ba92', 80],
+  ] },
+  { key: 'cabeca', name: 'Cabeça', in: 'corpo', at: [178, 160], tip: [214, 142], planes: [
+    ['Bico', 'bico', '208,137:3 221,139:3 232,147:4 228,152:3 208,153:3', '#f08a34', '#d9691c', 80],
+    ['Cabeça', 'pena', '158,160:6 163,134:8 176,119:9 198,117:9 213,130:8 214,148:8 204,166:8 180,176:8', '#fbf2e4', '#f0dfc4', 70],
+    ['Cabeça: luz', 'pena', '163,134:8 176,119:9 198,117:9 206,123 182,128:5 170,146 160,152', '#fffaf1'],
+    ['Olho', 'olhos', '196.5,133:1 201,133:1 204,136:1 204,140.4:1 201,143.4:1 196.5,143.4:1 193.5,140.4:1 193.5,136:1', '#1c1513', '#0c0808', 60],
+  ] },
+  ...wingParts('Perto', '', [128, 184], NEAR),
+] };
+
 // ---- a casa por fora
 
 const HOUSES: FigureArt[] = [
@@ -199,6 +252,6 @@ const THINGS: FigureArt[] = [
 ];
 
 /** O que entra com addFigure além das pessoas e do campo de fábrica. */
-export const PLACE_ART: FigureArt[] = [...ANIMALS, ...HOUSES, ...THINGS].map((a) => ({ ...a, parts: a.parts.map((q) => ({ ...q, planes: q.planes.map((p): Plane => (p[0].includes(':') ? p : [p[0], p[1], roundTips(p[2]), ...(p.slice(3) as [string])])) })) }));
+export const PLACE_ART: FigureArt[] = [...ANIMALS, DOVE, ...HOUSES, ...THINGS].map((a) => ({ ...a, parts: a.parts.map((q) => ({ ...q, planes: q.planes.map((p): Plane => (p[0].includes(':') ? p : [p[0], p[1], roundTips(p[2]), ...(p.slice(3) as [string])])) })) }));
 /** Os fundos do tamanho do quadro, além do campo. */
 export const BACKDROPS: FigureArt[] = [ROOM];
