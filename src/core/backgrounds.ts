@@ -175,7 +175,7 @@ function paperTile(color: string): OffscreenCanvas | null {
   return cv;
 }
 /**
- * Grão fino e, por cima, fibras curvas claras que se cruzam (as da imagem que deu origem ao estilo Recorte de papel: quase
+ * Grão fino e, por cima, fibras curvas claras que se cruzam (as da imagem que deu origem ao estilo Animação Nutshell: quase
  * somem na roupa clara e aparecem no cabelo escuro). Não usa nada de fora da função: a folha de conferência desenha com ela.
  */
 export function drawPaper(g: Ctx2D, side: number, [r, gg, b]: [number, number, number]): void {

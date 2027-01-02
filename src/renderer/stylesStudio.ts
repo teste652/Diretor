@@ -39,7 +39,7 @@ import {
   type VideoStyle,
 } from '../core/videoStyle';
 import { SCENES } from '../core/figureScenes';
-import { paperStyle } from '../core/paperStyle';
+import { paperStyle, refreshPaper } from '../core/paperStyle';
 import { oldStyles, parseLibrary } from '../core/styleLibrary';
 import type { DownloadEvent } from '../main/downloader';
 import type { StylePiece } from '../main/styles';
@@ -47,7 +47,7 @@ import type { AiKind } from '../shared/aiModels';
 import type { ChatImage } from './chat';
 import { studio } from './coverStudio';
 import { downloads, initDownloads } from './downloads';
-import { PAPER_COVERS } from './paperCovers';
+import { PAPER_COVERS, PAPER_REFERENCE } from './paperCovers';
 import { showToast } from './ui';
 import { prepareStt } from './voice';
 
@@ -491,19 +491,32 @@ async function moveOldStyles(): Promise<void> {
   }
   localStorage.setItem(OLD_MOVED, '1');
 }
-/** O "Recorte de papel" entra na lista uma vez só, também para quem já usa o Diretor; quem excluir não o recebe de novo. */
+/**
+ * A "Animação Nutshell" entra na lista uma vez só, também para quem já usa o Diretor; quem excluir não a recebe de novo. Quando
+ * as regras ou as imagens dela mudam no Diretor (PAPER_EDITION), a guardada se atualiza, sem perder o que a pessoa escreveu.
+ */
 const PAPER_ADDED = 'diretor.estilos.recorte';
+const PAPER_EDITION = '2';
 async function addPaperStyle(): Promise<void> {
   const api = window.diretor;
-  if (!api?.stylesSave || localStorage.getItem(PAPER_ADDED) === '1') return;
+  const had = localStorage.getItem(PAPER_ADDED);
+  if (!api?.stylesSave || had === PAPER_EDITION) return;
   const have = (await api.stylesList()) ?? [];
-  // (Os dados do app voltaram de uma cópia, por exemplo.)
-  if (!have.some((e) => e.kit === 'recorte')) {
-    const style = paperStyle(newStyleId(), Date.now(), SCENES.map((s) => PAPER_COVERS[s.id]));
+  const prints = [PAPER_REFERENCE, ...SCENES.map((s) => PAPER_COVERS[s.id])];
+  const mine = have.filter((e) => e.kit === 'recorte');
+  for (const e of mine) {
+    // (Uma mistura que usa o desenho dele é da pessoa: fica como está.)
+    if (e.source.kind !== 'pronto') continue;
+    const style = await api.stylesLoad(e.id);
+    if (!style || 'error' in (await api.stylesSave(refreshPaper(style, prints)))) return;
+  }
+  // (Sem nenhum e com a marca: a pessoa excluiu.)
+  if (!had && !mine.length) {
+    const style = paperStyle(newStyleId(), Date.now(), prints);
     const r = await api.stylesSave({ ...style, name: freeName(style.name, have.map((e) => e.name)) });
     if ('error' in r) return;
   }
-  localStorage.setItem(PAPER_ADDED, '1');
+  localStorage.setItem(PAPER_ADDED, PAPER_EDITION);
 }
 
 /** A pessoa tirou o estilo que o pedido citava. */
@@ -777,6 +790,7 @@ export const styles = {
   /** Os quadros guardados, numa folha só: os do design e, com Animações, as tirinhas. null: as partes não pedem imagem. */
   async imageFor(parts: { style: VideoStyle; blocks: BlockId[] }[]): Promise<ChatImage | null> {
     const items: { img: HTMLImageElement; label: string }[] = [];
+    const rows: Blob[] = [];
     const open = async (src: string) => {
       // A página não deixa buscar data: por fetch; a imagem abre direto.
       const img = new Image();
@@ -785,9 +799,13 @@ export const styles = {
       return img;
     };
     for (const p of parts) {
-      if (p.blocks.some((b) => b === 'design' || b === 'cor' || b === 'textos')) for (const x of p.style.prints) items.push({ img: await open(x.img), label: p.style.kit ? p.style.name : `${p.style.name} · ${sec(x.t)}` });
+      if (p.blocks.some((b) => b === 'design' || b === 'cor' || b === 'textos')) for (const [i, x] of p.style.prints.entries()) {
+        const img = await open(x.img);
+        // A imagem de referência da Animação Nutshell vai sozinha e grande: é com ela que a IA compara o traço do que fez.
+        if (p.style.kit && !i && p.style.prints.length > 1) rows.push(await sheet([{ img, label: `${p.style.name} · imagem de referência: o traço, as cores e a luz são estes` }], 1, 1100));
+        else items.push({ img, label: p.style.kit ? `${p.style.name} · cena` : `${p.style.name} · ${sec(x.t)}` });
+      }
     }
-    const rows: Blob[] = [];
     if (items.length) rows.push(await sheet(items, Math.min(items.length, 6), 1560));
     const strips = await Promise.all(parts.filter((p) => p.blocks.includes('animacoes')).flatMap((p) => p.style.strips.map(async (x) => ({ img: await open(x.img), label: `${p.style.name} · animação de ${Math.round(x.duration * 100) / 100} s` }))));
     const cuts = await Promise.all(parts.filter((p) => p.blocks.includes('cortes')).flatMap((p) => p.style.cuts.map(async (x) => ({ img: await open(x.img), label: `${p.style.name} · corte em ${CUT_FRAMES} quadros` }))));

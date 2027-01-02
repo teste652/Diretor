@@ -1,6 +1,6 @@
-# Roupas da época (Recorte de papel)
+# Roupas da época (Animação Nutshell)
 
-Pesquisa feita em 2/jan/2027 para os personagens bíblicos do estilo Recorte de papel. As peças estão em `src/core/figureWardrobe.ts`; as palavras que as combinam, em `src/core/figureCast.ts`; a recomendação para a IA, em `src/core/paperGuide.ts`.
+Pesquisa feita em 2/jan/2027 para os personagens bíblicos do estilo Animação Nutshell. As peças estão em `src/core/figureWardrobe.ts`; as palavras que as combinam, em `src/core/figureCast.ts`; a recomendação para a IA, em `src/core/paperGuide.ts`.
 
 | Quem | O que vestia | No Diretor |
 | --- | --- | --- |

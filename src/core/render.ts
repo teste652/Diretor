@@ -960,7 +960,7 @@ function shapeOutline(ctx: Ctx2D, c: ShapeClip, x: number, y: number, w: number,
   if (c.shape.type === 'path') return addPolys(ctx, shapePolys(c.shape, sc * k), x + w / 2, y + h / 2, sc);
   const r = Math.max(0, Math.min(c.shape.radius * sc, w / 2, h / 2));
   if (r <= 0) ctx.rect(x, y, w, h);
-  else roundRect(ctx, x, y, w, h, r);
+  else addRoundRect(ctx, x, y, w, h, r);
 }
 
 function addPolys(ctx: Ctx2D, polys: readonly Poly[], x: number, y: number, sc: number): void {
@@ -3068,6 +3068,10 @@ export function layoutText(ctx: Ctx2D, p: Project, c: TitleClip | CaptionClip, t
 
 function roundRect(ctx: Ctx2D, x: number, y: number, w: number, h: number, r: number): void {
   ctx.beginPath();
+  addRoundRect(ctx, x, y, w, h, r);
+}
+/** O mesmo, somado ao caminho que já está no canvas. */
+function addRoundRect(ctx: Ctx2D, x: number, y: number, w: number, h: number, r: number): void {
   ctx.moveTo(x + r, y);
   ctx.arcTo(x + w, y, x + w, y + h, r);
   ctx.arcTo(x + w, y + h, x, y + h, r);

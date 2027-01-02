@@ -9,6 +9,7 @@ import type { Clip, Project, ShapeClip } from './model';
 import { evalClipProp } from './properties';
 import { flattenPath, inPolygon, polyBox } from './svgPath';
 import { round } from './time';
+import { comparePlaces, drawPlaces } from './transitions';
 
 type P2 = [number, number];
 type Body = { root: ShapeClip; joints: ShapeClip[]; planes: ShapeClip[]; homes: Map<string, ShapeClip>; place: number };
@@ -16,18 +17,20 @@ const SPEAKS = new Set(['falar', 'acenar']);
 const MAX = 8;
 
 function bodiesOf(p: Project): Body[] {
-  const byId = new Map(p.clips.map((c) => [c.id, c]));
+  // Na ordem de desenho (os níveis e o lugar dentro da cena contam).
+  const places = drawPlaces(p);
+  const rank = new Map(places ? [...places.keys()].sort((a, b) => comparePlaces(places.get(a)!, places.get(b)!)).map((id, i) => [id, i]) : []);
   return p.clips.flatMap((c, i): Body[] => {
-    if (c.kind !== 'shape' || !figureInfo(c)) return [];
+    if (c.kind !== 'shape') return [];
+    if (!figureInfo(c)) {
+      // O que a IA desenhou com o acabamento do estilo (o poço, o barco) também tapa rosto.
+      const own = c.group && !c.group.joint ? p.clips.filter((q): q is ShapeClip => q.kind === 'shape' && q.parentId === c.id && !q.group && !!q.shape.d) : [];
+      return own.some((q) => q.shape.rim && !figureInfo(q)) ? [{ root: c, joints: [], planes: own.filter((q) => !q.id.endsWith('_sombra')), homes: new Map([[c.id, c]]), place: rank.get(own[0].id) ?? i }] : [];
+    }
     const joints = jointsOf(p, c);
     const homes = new Map<string, ShapeClip>([c, ...joints].map((g) => [g.id, g]));
     const planes = p.clips.filter((q): q is ShapeClip => q.kind === 'shape' && !q.group && !!q.shape.d && homes.has(q.parentId ?? '') && !q.id.endsWith('_sombra'));
-    let level = 0;
-    for (let g: Clip | undefined = c, n = 0; g && n < 50; n++) {
-      level = (g as ShapeClip).level ?? level;
-      g = byId.get((g as ShapeClip).parentId ?? '');
-    }
-    return [{ root: c, joints, planes, homes, place: level * 1e6 + i }];
+    return [{ root: c, joints, planes, homes, place: rank.get(planes[0]?.id ?? '') ?? i }];
   });
 }
 const joint = (b: Body, ...roles: string[]) => roles.map((r) => b.joints.find((g) => g.group!.joint!.role === r)).find(Boolean);

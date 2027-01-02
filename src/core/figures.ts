@@ -1,11 +1,13 @@
-// Personagens e cenário prontos (Estilos › Recorte de papel), no estilo recorte de papel: cada um é um grupo com uma junta
+// Personagens e cenário prontos (Estilos › Animação Nutshell), no estilo recorte de papel: cada um é um grupo com uma junta
 // por parte do corpo (um grupo com o ponto em que ela gira) e uma forma por plano de papel. São camadas comuns: dá para
 // abrir, trocar a cor, girar uma parte e pôr pontos de animação. Os movimentos prontos ficam em src/core/figureMoves.ts.
 
 import { BACKDROPS, PLACE_ART } from './figurePlaces';
 import { FIGURE_ART, type FigureArt, type FigurePart, HILLS, type Plane } from './figureArt';
 import { CAST, castArt, lookErrors, lookName, lookOf } from './figureCast';
+import { type P3, cutPath, f1, points } from './figureCorners';
 import { figureInfo } from './figureInfo';
+import { PLACE_KEYS, type PlaceInScene, placeInScene, timeInScene } from './scenePlace';
 import { freshName } from './kit';
 import { type Clip, type Project, newId, projectDuration } from './model';
 import type { NewClipSpec, Op } from './operations';
@@ -77,28 +79,6 @@ function litArt(art: FigureArt, flip: boolean | undefined): FigureArt {
 
 // ---- desenho
 
-type P3 = [x: number, y: number, r: number];
-const points = (s: string): P3[] => s.trim().split(/\s+/).map((q) => {
-  const [p, r] = q.split(':');
-  const [x, y] = p.split(',').map(Number);
-  return [x, y, r === undefined ? 1.5 : Number(r)];
-});
-const f1 = (v: number) => Math.round(v * 10) / 10 || 0;
-/** O polígono com os cantos levemente arredondados (recorte de papel: nem ponta afiada, nem curva lisa). */
-function cutPath(P: readonly P3[]): string {
-  const n = P.length;
-  let out = '';
-  for (let i = 0; i < n; i++) {
-    const [a, b, c] = [P[(i + n - 1) % n], P[i], P[(i + 1) % n]];
-    const la = Math.hypot(a[0] - b[0], a[1] - b[1]) || 1;
-    const lc = Math.hypot(c[0] - b[0], c[1] - b[1]) || 1;
-    const r = Math.min(b[2], la * 0.48, lc * 0.48);
-    const u = [b[0] + ((a[0] - b[0]) * r) / la, b[1] + ((a[1] - b[1]) * r) / la];
-    const v = [b[0] + ((c[0] - b[0]) * r) / lc, b[1] + ((c[1] - b[1]) * r) / lc];
-    out += `${i ? 'L' : 'M'}${f1(u[0])} ${f1(u[1])}Q${f1(b[0])} ${f1(b[1])} ${f1(v[0])} ${f1(v[1])}`;
-  }
-  return `${out}Z`;
-}
 const drawn = new Map<string, { d: string; box: [number, number, number, number] }>();
 function planePath(pts: string, flip: boolean) {
   const key = (flip ? '-' : '') + pts;
@@ -158,10 +138,8 @@ export type AddFigureSpec = {
   colors?: Record<string, string>;
   name?: string;
   id?: string;
-  /** O grupo em que ela entra (uma cena pronta). */
-  inside?: string;
-};
-export const ADD_FIGURE_KEYS = ['figure', 'at', 'duration', 'x', 'y', 'scale', 'flip', 'colors', 'name', 'id', 'inside'];
+} & PlaceInScene;
+export const ADD_FIGURE_KEYS = ['figure', 'at', 'duration', 'x', 'y', 'scale', 'flip', 'colors', 'name', 'id', ...PLACE_KEYS];
 const px = (v: number) => Math.round(v * 100) / 100 || 0;
 
 /** O ponto do desenho em que a figura se apoia (o grupo de fora): o chão dela, ou o meio. */
@@ -183,7 +161,8 @@ const figureDuration = (p: Project, at: number): number => {
 };
 
 /** As camadas da figura, num passo só. */
-export function figureOps(p: Project, s: AddFigureSpec): Op[] {
+export function figureOps(p: Project, spec: AddFigureSpec): Op[] {
+  const s = timeInScene(p, spec);
   const def = figureDef(s.figure)!;
   if (s.figure === 'papel') return paperOps(p, s);
   const art = litArt(figureArt(s.figure)!, s.flip);
@@ -199,10 +178,11 @@ export function figureOps(p: Project, s: AddFigureSpec): Op[] {
   const X = (x: number) => px(x0 + (x - foot[0]) * k * side);
   const Y = (y: number) => px(y0 + (y - foot[1]) * k);
   const id = s.id ?? newId('fig');
-  const level = s.inside ? 0 : frontLevelAt(p, at, at + duration);
+  const place = placeInScene(p, s, y0);
+  const level = s.inside ? (place.level ?? 0) : frontLevelAt(p, at, at + duration);
   const colors = Object.fromEntries(Object.entries(s.colors ?? {}).map(([a, b]) => [a, b.toLowerCase()]));
   const base = figureTints(s.figure);
-  const ops: Op[] = [];
+  const ops: Op[] = [...place.lift];
   const add = (clip: Omit<NewClipSpec, 'kind'>) => ops.push({ op: 'addClip', clip: { kind: 'shape', start: at, duration, ...clip } as NewClipSpec });
   add({ id, name: freshName(p, s.name?.trim() || def.label), group: { x: px(x0), y: px(y0), together: true, figure: { id: s.figure, ...(s.flip ? { flip: true } : {}), ...(Object.keys(colors).length ? { colors } : {}) } }, ...(s.inside ? { parentId: s.inside } : {}), ...(level ? { level } : {}) });
   const plane = (pid: string, parentId: string, [name, tint, pts, color, color2, angle, soft]: Plane, opacity = 1, bends?: FigurePart['with'], rim?: RimSpec) => {

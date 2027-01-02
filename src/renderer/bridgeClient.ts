@@ -5,6 +5,7 @@ import { type Evaluation, evaluationJson } from '../core/shortFilter';
 import { scriptLines } from '../core/shortScript';
 import { CONFIRM_READINGS, shortFilter } from './shortFilterStudio';
 import { type SpeechPhrase, SPEECH_RULES, speechForAi } from '../core/speechTimes';
+import { findSpeech } from '../core/speechFind';
 import { hearSpeech, NoSound, SPEECH_MAX_S } from './speechStudio';
 import { isShort, youtubeId } from '../core/cover';
 import { cleanLines, cleanPlace, coverScript, spokenIds, titlesAt, without } from '../core/coverPicks';
@@ -910,6 +911,19 @@ async function getSpeechForChat(params: Record<string, unknown>, signal: AbortSi
   if (!cfg.simulated && !cfg.ready) return { state: 'voice_missing', message: 'A voz do Diretor não está baixada: sem ela não dá para ouvir a fala. Avise o usuário: ele pode baixar a voz (670 MB) pelo microfone do chat ou em Legendas › Legendar pela fala.' };
   const key = JSON.stringify([media ? media.path : [p.id, p.revision], from, to]);
   const pending = () => ({ state: 'pending', retryAfterSeconds: 10, message: 'Ainda ouvindo a fala (leva cerca de um sexto da duração do trecho). Chame get_speech de novo com os mesmos dados para continuar esperando.' });
+  const said = (v: unknown) => (typeof v === 'string' ? v.trim().slice(0, 400) : '');
+  const [begins, finishes] = [said(params.comeca), said(params.termina)];
+  // O trecho apontado com palavras ("de '...' até '...'"): o tempo dele já pronto para o addScene, e só as frases dali.
+  const spot = (phrases: SpeechPhrase[]) => {
+    const hit = findSpeech(phrases, begins, finishes || undefined);
+    if (!hit.found) return { trecho: null, aviso: `Não achei na fala ${hit.missing === 'start' ? `o começo "${begins}"` : `o fim "${finishes}" depois do começo`}. Leia as frases abaixo, veja o que mais se parece (a voz pode ter ouvido errado) e, se ficar em dúvida, pergunte ao usuário.`, frases: speechForAi(phrases) };
+    const near = phrases.filter((q) => (q.end ?? q.start ?? 0) > hit.start && (q.start ?? 0) < hit.end);
+    return {
+      trecho: { de_s: hit.start, ate_s: hit.end, dito: hit.text, addScene: { at: hit.start, duration: Math.round((hit.end - hit.start) * 100) / 100, speech: hit.speech } },
+      ...(hit.others.length ? { tambem_em: hit.others.map((o) => ({ de_s: o.start, dito: o.text })), aviso: 'O começo aparece em mais de um lugar: confira pelo texto se é este, e pergunte se não der para saber.' } : {}),
+      frases: speechForAi(near),
+    };
+  };
   const answer = (phrases: SpeechPhrase[]) => ({
     state: 'ready',
     origem: media ? 'midia' : 'linha_do_tempo',
@@ -918,7 +932,7 @@ async function getSpeechForChat(params: Record<string, unknown>, signal: AbortSi
     de_s: from,
     ate_s: to,
     duracao_s: Math.round(total * 100) / 100,
-    frases: speechForAi(phrases, params.palavras === true),
+    ...(begins ? spot(phrases) : { frases: speechForAi(phrases, params.palavras === true) }),
     regras: SPEECH_RULES,
   });
   if (hearing?.key !== key) {

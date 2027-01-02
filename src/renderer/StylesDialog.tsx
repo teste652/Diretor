@@ -447,7 +447,7 @@ function Detail({ style: s, onDelete }: { style: VideoStyle; onDelete: (e: Style
           {Icon.trash}
         </button>
       </div>
-      {s.summary && <p className="st-summary">{s.summary}</p>}
+      {s.summary && !s.kit && <p className="st-summary">{s.summary}</p>}
       <p className="hint st-from">
         <span className="st-cut">{from}</span>
         {s.source.url && (
@@ -482,7 +482,7 @@ function Detail({ style: s, onDelete }: { style: VideoStyle; onDelete: (e: Style
               Cenas e personagens
             </button>
             <button role="tab" aria-selected={tab === 'regras'} className={tab === 'regras' ? 'on' : ''} onClick={() => setTab('regras')} data-testid="styles-tab-rules">
-              Regras do estilo
+              Texto para a IA
             </button>
           </div>
           <button
@@ -500,12 +500,14 @@ function Detail({ style: s, onDelete }: { style: VideoStyle; onDelete: (e: Style
       )}
       {s.kit && tab === 'cenas' && (
         <div className="st-figures">
+          {s.prints[0] && <img className="st-reference" src={s.prints[0].img} alt="A imagem de referência do estilo" data-testid="styles-reference" />}
           <h4>Cenas prontas</h4>
           <SceneTiles onDone={styles.hide} />
           <h4>Personagens e cenário</h4>
           <FigureTiles onDone={styles.hide} />
         </div>
       )}
+      {s.kit && tab === 'regras' && <p className="hint">É isto que a IA lê quando você pede uma cena neste estilo, junto com a imagem de referência. Você não precisa mexer aqui; se quiser mudar uma regra, é só editar.</p>}
       {(!s.kit || tab === 'regras') && <Rules style={s} mine={mine} filled={filled} all={all} written={written} />}
     </div>
   );
@@ -515,10 +517,10 @@ function Detail({ style: s, onDelete }: { style: VideoStyle; onDelete: (e: Style
 function Rules({ style: s, mine, filled, all, written }: { style: VideoStyle; mine: BlockId[]; filled: BlockId[]; all: boolean; written: boolean }) {
   return (
     <>
-      {s.prints.length > 0 && (
+      {s.prints.length > 0 && !s.kit && (
         <div className={`st-prints ${s.source.height > s.source.width ? 'tall' : ''}`}>
           {s.prints.map((p) => (
-            <img key={p.t} src={p.img} alt="" title={s.kit ? undefined : `Aos ${Math.round(p.t * 10) / 10} s`} />
+            <img key={p.t} src={p.img} alt="" title={`Aos ${Math.round(p.t * 10) / 10} s`} />
           ))}
         </div>
       )}

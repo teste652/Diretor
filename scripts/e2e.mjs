@@ -1956,7 +1956,7 @@ const briefKept = await page.waitForSelector('[data-testid=brief-card]', { timeo
 await page.click('[data-testid=brief-q-capa] .chip-btn >> nth=1').catch(() => {});
 check(
   'chat: vídeo novo pergunta o estilo (os de sempre já marcados) e se faz o título e a thumb antes; "Fazer antes" abre a tela deles e guarda o pedido',
-  briefStart.estilos.join() === 'Recorte de papel,Dinâmico ★ (marcado),Showreel,Logo com máscara ★ (marcado)' && briefStart.primeira === 'brief-q-capa' && briefStart.botao === 'brief-cover' && /Dinâmico/.test(briefStart.barra) && wentToCover === 'capa' && briefKept,
+  briefStart.estilos.join() === 'Animação Nutshell,Dinâmico ★ (marcado),Showreel,Logo com máscara ★ (marcado)' && briefStart.primeira === 'brief-q-capa' && briefStart.botao === 'brief-cover' && /Dinâmico/.test(briefStart.barra) && wentToCover === 'capa' && briefKept,
   JSON.stringify({ ...briefStart, foi: wentToCover, guardou: briefKept }),
 );
 if (briefShown) {
@@ -16518,7 +16518,7 @@ await app.close();
   // os vídeos novos. Aqui elas saem em seguida, para a lista começar vazia.
   await pageS.evaluate(() => window.__diretor.styles.refresh());
   const prontos = (await st()).entries.map((e) => `${e.name}${e.always ? ' ★' : ''} (${e.source.kind}: ${e.blocks.join('+')})`);
-  check('Estilos: Recorte de papel, Dinâmico, Showreel e Logo com máscara já vêm prontos, com os dois de sempre marcados para os vídeos novos', prontos.join('; ') === 'Recorte de papel (pronto: design+cor+textos+animacoes+cortes+estrutura); Dinâmico ★ (pronto: cortes); Showreel (pronto: design+cortes+estrutura); Logo com máscara ★ (pronto: animacoes)', prontos.join('; '));
+  check('Estilos: Animação Nutshell, Dinâmico, Showreel e Logo com máscara já vêm prontos, com os dois de sempre marcados para os vídeos novos', prontos.join('; ') === 'Animação Nutshell (pronto: design+cor+textos+animacoes+cortes+estrutura); Dinâmico ★ (pronto: cortes); Showreel (pronto: design+cortes+estrutura); Logo com máscara ★ (pronto: animacoes)', prontos.join('; '));
   for (const f of readdirSync(join(pasta, 'perfil', 'estilos'))) rmSync(join(pasta, 'perfil', 'estilos', f));
   await pageS.evaluate(() => window.__diretor.styles.refresh());
   await T('media-styles').click();
@@ -17991,11 +17991,11 @@ await app.close();
   await pageP.evaluate((f) => window.__diretor.importPaths([f], { timeline: 'always' }), voz);
   await pageP.waitForFunction(() => window.__diretor.session.project.clips.length > 0);
 
-  // Estilos › Recorte de papel: a cena entra por cima do vídeo que fala, sem mexer nele, e esticar leva tudo junto.
+  // Estilos › Animação Nutshell: a cena entra por cima do vídeo que fala, sem mexer nele, e esticar leva tudo junto.
   const openPaper = async () => {
     await T('tab-media').click();
     await T('media-styles').click();
-    await pageP.locator('[data-testid=styles-item]', { hasText: 'Recorte de papel' }).locator('button').first().click();
+    await pageP.locator('[data-testid=styles-item]', { hasText: 'Animação Nutshell' }).locator('button').first().click();
     await T('scene-gallery').waitFor();
   };
   const clipsP = () => pageP.evaluate(() => window.__diretor.session.project.clips.map((c) => ({ id: c.id, kind: c.kind, start: c.start, duration: c.duration, parentId: c.parentId, name: c.name })));

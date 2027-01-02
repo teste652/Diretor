@@ -17,6 +17,7 @@ import { chatErrors, type ChatInfo, isChat, readChatInfo } from './chatInfo';
 import { type MapInfo, readMapInfo } from './mapInfo';
 import { ADD_MAP_KEYS, ADD_TO_MAP_KEYS, type AddMapSpec, type AddToMapSpec, addToMapOps, mapErrors, mapOps } from './maps';
 import { ADD_SCENE_KEYS, type AddSceneSpec, sceneErrors, sceneOps, SCENES } from './figureScenes';
+import { placeErrors } from './scenePlace';
 import { ADD_FIGURE_KEYS, type AddFigureSpec, figureDef, figureErrors, figureOps, paintErrors, type PaintFigureSpec, paintOps } from './figures';
 import { type FigureInfo, figureInfo, followErrors, type FollowSpec, type JointInfo, MOVE_LABEL, moveOfTag, readFigure, readJoint } from './figureInfo';
 import { moveErrors, MOVE_FIGURE_KEYS, type MoveFigureSpec, moveOps, runsOf } from './figureMoves';
@@ -1060,7 +1061,7 @@ export type Op =
   | ({ op: 'addPiece' } & AddPieceSpec)
   | ({ op: 'addDrawing' } & AddDrawingSpec)
   /**
-   * Personagem ou cenário de recorte de papel (Estilos › Recorte de papel, src/core/figures.ts): um grupo com uma junta por parte do
+   * Personagem ou cenário de recorte de papel (Estilos › Animação Nutshell, src/core/figures.ts): um grupo com uma junta por parte do
    * corpo. moveFigure escreve nele um movimento pronto (falar, pastar, vento...) em pontos de animação comuns; paintFigure troca
    * a cor da roupa, da pele, da lã.
    */
@@ -3355,11 +3356,12 @@ export function validateOp(p: Project, o: Op, index = 0): OpError[] {
       break;
     case 'addDrawing':
       for (const e of drawingErrors(o as unknown as Record<string, unknown>)) push('invalid_param', e);
+      for (const e of placeErrors(p, o as unknown as Record<string, unknown>)) push('invalid_param', e);
       if (o.id !== undefined && (!isStr(o.id) || findClip(p, o.id))) push('invalid_param', `id "${String(o.id)}" já existe ou não vale.`);
       break;
     case 'addFigure':
       for (const e of figureErrors(o as unknown as Record<string, unknown>)) push('invalid_param', e);
-      if (o.inside !== undefined && !(isStr(o.inside) && (findClip(p, o.inside) as ShapeClip | undefined)?.group)) push('invalid_param', 'inside: o id de um grupo (uma cena de addScene).');
+      for (const e of placeErrors(p, o as unknown as Record<string, unknown>)) push('invalid_param', e);
       if (o.id !== undefined && (!isStr(o.id) || findClip(p, o.id))) push('invalid_param', `id "${String(o.id)}" já existe ou não vale.`);
       break;
     case 'addScene':

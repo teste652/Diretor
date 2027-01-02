@@ -2,12 +2,16 @@
 // cor, degradê e contorno próprios, tudo dentro de um grupo. Nada fica preso numa imagem: dá para trocar a cor de um
 // pedaço, animar outro e fazer o contorno se desenhar sozinho. Sem DOM: vale igual na tela, para a IA e nos testes.
 
+import { type P3, cutPath } from './figureCorners';
 import { FOLLOW_MAX, type FollowSpec } from './figureInfo';
 import { FONT_NAMES } from './fonts';
 import { type Project, type ShapeSpec, type TextStyle, newId } from './model';
 import type { NewClipSpec, Op } from './operations';
 import { frontLevelAt } from './stack';
 import { type P2, PATH_MAX, flattenPath, parsePath, polyBox } from './svgPath';
+import { paperParts } from './paperFinish';
+import type { RimSpec } from './rim';
+import { PLACE_KEYS, type PlaceInScene, placeInScene, shadeOfScene, timeInScene } from './scenePlace';
 import { round } from './time';
 import { freshName, pieceDuration } from './kit';
 
@@ -583,8 +587,12 @@ export type AddDrawingSpec = {
   /** Os contornos se desenham sozinhos, um depois do outro, neste tempo (s). */
   draw?: number;
   id?: string;
-};
-export const ADD_DRAWING_KEYS = ['svg', 'name', 'at', 'duration', 'x', 'y', 'scale', 'draw', 'id'];
+  /** Com o acabamento da Animação Nutshell (src/core/paperFinish.ts). O `y` passa a ser o do chão, como nas figuras. */
+  paper?: boolean;
+  /** Com `paper`: uma sombra no chão, na cor da cena. */
+  ground?: boolean;
+} & PlaceInScene;
+export const ADD_DRAWING_KEYS = ['svg', 'name', 'at', 'duration', 'x', 'y', 'scale', 'draw', 'id', 'paper', 'ground', ...PLACE_KEYS];
 
 export function drawingErrors(s: Record<string, unknown>): string[] {
   const out: string[] = [];
@@ -593,6 +601,8 @@ export function drawingErrors(s: Record<string, unknown>): string[] {
     if (v !== undefined && (typeof v !== 'number' || !Number.isFinite(v) || v < a || v > b)) out.push(`${k} vai de ${a} a ${b}.`);
   }
   if (s.name !== undefined && (typeof s.name !== 'string' || s.name.length > 80)) out.push('name deve ser um texto de até 80 letras.');
+  for (const k of ['paper', 'ground']) if (s[k] !== undefined && typeof s[k] !== 'boolean') out.push(`${k}: true ou false.`);
+  if (s.paper && s.draw) out.push('draw não combina com paper: o desenho do estilo não tem contorno para se desenhar.');
   const read = readCached(String(s.svg ?? ''));
   if (typeof read === 'string') out.push(read);
   return out;
@@ -613,7 +623,8 @@ export const drawingLeft = (svg: string): string[] => {
 const px = (v: number) => Math.round(v * 100) / 100 || 0;
 
 /** As camadas do desenho, num passo só: um grupo com um pedaço por camada (um pedaço sozinho vem sem grupo). */
-export function drawingOps(p: Project, s: AddDrawingSpec): Op[] {
+export function drawingOps(p: Project, spec: AddDrawingSpec): Op[] {
+  const s = timeInScene(p, spec);
   const d = readCached(s.svg);
   if (typeof d === 'string') throw new Error(d);
   const { width: W, height: H } = p.settings;
@@ -624,16 +635,27 @@ export function drawingOps(p: Project, s: AddDrawingSpec): Op[] {
   const at = round(s.at ?? 0);
   const duration = round(s.duration ?? pieceDuration(p, at));
   const [x, y] = [s.x ?? 0, s.y ?? 0];
-  const alone = d.parts.length === 1;
+  const unit = Math.min(W, H) / 941;
+  const list: { part: SvgPart; rim?: RimSpec }[] = s.paper ? paperParts(d.parts, k, unit) : d.parts.map((part) => ({ part }));
+  const alone = list.length === 1 && !s.ground;
   const id = s.id ?? newId(alone ? 'shp' : 'grp');
   const name = freshName(p, s.name?.trim() || d.name || 'Desenho');
-  const level = frontLevelAt(p, at, at + duration);
-  const front = level ? { level } : {};
-  const ops: Op[] = [];
+  // No estilo, o lugar pedido é o do chão (embaixo do desenho), como o dos pés das figuras.
+  const y0 = s.paper ? y - (bh / 2) * k : y;
+  const place = placeInScene(p, s, s.paper ? y : y + (bh / 2) * k);
+  const level = s.inside ? (place.level ?? 0) : frontLevelAt(p, at, at + duration);
+  const front = { ...(level ? { level } : {}), ...(s.inside ? { parentId: s.inside } : {}) };
+  const ops: Op[] = [...place.lift];
   // Com juntas é um personagem: o grupo se apoia no chão (embaixo do desenho), e cada junta é um grupo dentro dele.
   const jointed = d.joints.length > 0;
-  const spot = ([jx, jy]: [number, number]): [number, number] => [px(x + (jx - bx - bw / 2) * k), px(y + (jy - by - bh / 2) * k)];
-  if (!alone) ops.push({ op: 'addClip', clip: { kind: 'shape', id, name, start: at, duration, group: { x: px(x), y: px(jointed ? y + (bh / 2) * k : y), ...(jointed ? { together: true, figure: { id: 'desenho' } } : {}) }, ...front } });
+  const spot = ([jx, jy]: [number, number]): [number, number] => [px(x + (jx - bx - bw / 2) * k), px(y0 + (jy - by - bh / 2) * k)];
+  if (!alone) ops.push({ op: 'addClip', clip: { kind: 'shape', id, name, start: at, duration, group: { x: px(x), y: px(jointed || s.paper ? y0 + (bh / 2) * k : y0), ...(jointed || s.paper ? { together: true } : {}), ...(jointed ? { figure: { id: 'desenho' } } : {}) }, ...front } });
+  if (s.ground) {
+    const [gw, gh] = [bw * k * 1.12, Math.max(14 * unit, Math.min(bw * k * 0.09, 46 * unit))];
+    const pts = Array.from({ length: 14 }, (_, i): P3 => [Math.cos((i / 14) * Math.PI * 2) * (gw / 2), Math.sin((i / 14) * Math.PI * 2) * (gh / 2), 4 * unit]);
+    ops.push({ op: 'addClip', clip: { kind: 'shape', id: `${id}_sombra`, name: 'Sombra no chão', start: at, duration, parentId: id, shape: { type: 'path', radius: 0, d: cutPath(pts), width: size(gw), height: size(gh), color: shadeOfScene(p, s.inside) ?? '#0a5f12' } } });
+    for (const [prop, value] of [['x', px(x)], ['y', px(y0 + (bh / 2) * k - gh * 0.12)], ['opacity', 0.8]] as const) if (value) ops.push({ op: 'setProperty', clipId: `${id}_sombra`, prop, value });
+  }
   const homes = new Set<string>();
   const homeOf = (key: string | undefined): string => (key && !alone ? `${id}_${key}` : id);
   const openJoint = (key: string | undefined): void => {
@@ -650,7 +672,7 @@ export function drawingOps(p: Project, s: AddDrawingSpec): Op[] {
   };
   const used = new Map<string, number>();
   const step = s.draw ? s.draw / (d.parts.length + 1) : 0;
-  d.parts.forEach((q, i) => {
+  list.forEach(({ part: q, rim }, i) => {
     const pid = alone ? id : `${id}_${i + 1}`;
     openJoint(q.joint);
     const n = (used.get(q.name) ?? 0) + 1;
@@ -661,7 +683,7 @@ export function drawingOps(p: Project, s: AddDrawingSpec): Op[] {
       for (const f of ['strokeWidth', 'radius', 'dash', 'gap'] as const) if (sh[f] !== undefined) sh[f] = px(Math.min(f === 'strokeWidth' ? 200 : 2000, sh[f]! * k));
       const follow = alone ? [] : (q.follow ?? []).filter((f) => d.joints.some((j) => j.key === f.role)).slice(0, FOLLOW_MAX);
       const bends = follow.map((f) => ({ ...f, ...(f.at ? { at: spot(f.at) } : {}), ...(f.reach ? { reach: Math.max(1, px(f.reach * k)) } : {}) }));
-      spec.shape = { ...sh, width: size(q.w * k), height: size(q.h * k), ...(bends.length ? { follow: bends } : {}) };
+      spec.shape = { ...sh, width: size(q.w * k), height: size(q.h * k), ...(rim ? { rim } : {}), ...(bends.length ? { follow: bends } : {}) };
     } else {
       const t = q.text!;
       const style: Partial<TextStyle> = { fontFamily: t.font, fontWeight: Math.max(100, Math.min(900, Math.round(t.weight / 100) * 100)), color: t.color, background: '', shadow: false, wrap: false, align: t.anchor, fontSize: px(Math.min(400, Math.max(6, t.size * k))) };
@@ -670,7 +692,7 @@ export function drawingOps(p: Project, s: AddDrawingSpec): Op[] {
       if (t.anchor !== 'center') spec.anchor = t.anchor;
     }
     ops.push({ op: 'addClip', clip: spec });
-    const place = { x: px(x + (q.x - bx - bw / 2) * k), y: px(y + (q.y - by - bh / 2) * k), opacity: Math.round(q.opacity * 1000) / 1000 };
+    const place = { x: px(x + (q.x - bx - bw / 2) * k), y: px(y0 + (q.y - by - bh / 2) * k), opacity: Math.round(q.opacity * 1000) / 1000 };
     for (const a of ['x', 'y'] as const) if (place[a]) ops.push({ op: 'setProperty', clipId: pid, prop: a, value: place[a] });
     if (place.opacity < 1) ops.push({ op: 'setProperty', clipId: pid, prop: 'opacity', value: place.opacity });
     if (!step) return;

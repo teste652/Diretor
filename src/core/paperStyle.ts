@@ -1,10 +1,10 @@
-// O estilo "Recorte de papel" (Mídia › Estilos), que vem com o Diretor: as regras do desenho e da animação, escritas para a
+// O estilo "Animação Nutshell" (o antigo "Recorte de papel", Mídia › Estilos), que vem com o Diretor: as regras do desenho e da animação, escritas para a
 // pessoa ler e mudar. Os personagens e as cenas dele estão em figures.ts e figureScenes.ts; o caminho para a IA montar uma
 // cena, em paperGuide.ts.
 
 import { type BlockId, BLOCK_IDS, ownStyle, type VideoStyle } from './videoStyle';
 
-export const PAPER_STYLE_NAME = 'Recorte de papel';
+export const PAPER_STYLE_NAME = 'Animação Nutshell';
 
 const RULES: Record<BlockId, { summary: string; points: string[] }> = {
   design: {
@@ -15,6 +15,8 @@ const RULES: Record<BlockId, { summary: string; points: string[] }> = {
       'Pessoa com silhueta firme, um pouco quadrada. O rosto é sempre o mesmo: dois olhos pretos, lisos, bem perto da sobrancelha, e a sobrancelha em duas linhas retas; sem nariz nem boca. Cabelo em poucas massas grandes; barba só no queixo, nunca saindo da orelha; mão numa forma só, sem dedos separados.',
       'Roupa em camadas largas, com poucas dobras, e do tempo da história: túnica, manto, véu, sandália. Nada de roupa de hoje.',
       'Cada peça é mais clara no meio e escurece de leve na beirada; o cabelo escurece perto do rosto.',
+      'Casa: bloco de barro claro com a parede do lado mais escura, teto reto com uma beirada, pontas de viga, porta e janela fundas e poucos tijolos à mostra. Por dentro: parede clara com a luz entrando de lado, viga no teto, janela com a paisagem, chão de lajes grandes.',
+      'Mesa, banco e vaso: peças grossas e firmes, tampo com um lado claro, pés mais escuros, sem enfeite miúdo.',
       'Casa, mesa, vaso, bicho e todo objeto seguem o mesmo traço, a mesma luz e a mesma textura. Nenhum canto fica pontudo. Bicho não tem olho, como as ovelhas.',
       'Os dois braços de uma pessoa têm a mesma cor.',
       'Uma luz só, de cima e da esquerda: cada coisa tem um lado claro, um lado de sombra à direita ou embaixo e uma sombra leve no chão, com a mesma força na cena inteira.',
@@ -78,4 +80,19 @@ export function paperStyle(id: string, at: number, prints: string[]): VideoStyle
     ],
     prints: prints.map((img, i) => ({ t: i, img })),
   };
+}
+
+/** As regras que vinham no estilo até a 0.1.684, pela conta de cada texto: o que não está aqui foi a pessoa que escreveu. */
+const OLD_NAME = 'Recorte de papel';
+const OLD_POINTS = new Set('9fa10f9d,6b9f4964,8240f431,df245f8e,71f510a,29a3c597,b544e008,154593f,20389708,cc186383,c130f5b4,970481f7,4a73a769,4ccab724,5d381df9,d4852f67,d35805ad,ab0525b3,98f975ec,92b08ab2,964a384,9c81edf4,ebde96f1,bd480dc5,f501bcf9,91fc1df9,cbf7fb69'.split(','));
+const sum = (t: string): string => [...t].reduce((v, ch) => ((v * 33) ^ ch.charCodeAt(0)) >>> 0, 5381).toString(16);
+/** O estilo guardado, com o nome, as regras e as imagens de agora. O que a pessoa escreveu ou renomeou continua. */
+export function refreshPaper(had: VideoStyle, prints: string[]): VideoStyle {
+  const now = paperStyle(had.id, had.at, prints);
+  const blocks = { ...now.blocks };
+  for (const b of BLOCK_IDS) {
+    const mine = (had.blocks[b]?.points ?? []).filter((q) => !OLD_POINTS.has(sum(q.text)) && !(now.blocks[b]?.points ?? []).some((x) => x.text === q.text));
+    if (mine.length) blocks[b] = { summary: now.blocks[b]?.summary ?? '', points: [...(now.blocks[b]?.points ?? []), ...mine] };
+  }
+  return { ...now, name: had.name === OLD_NAME ? now.name : had.name, blocks, ...(had.always ? { always: true as const } : {}) };
 }

@@ -1,4 +1,4 @@
-// Recorte de papel: as cenas e os personagens de Mídia › Estilos › Recorte de papel e a seção do personagem escolhido nas
+// Recorte de papel: as cenas e os personagens de Mídia › Estilos › Animação Nutshell e a seção do personagem escolhido nas
 // Propriedades (os movimentos prontos com força e ritmo, as cores e a lista das partes).
 
 import { useEffect, useRef, useState } from 'react';

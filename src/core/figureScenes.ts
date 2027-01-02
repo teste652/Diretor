@@ -1,4 +1,4 @@
-// Cenas prontas em recorte de papel (Estilos › Recorte de papel): o cenário, as pessoas no lugar certo e cada uma já se
+// Cenas prontas em recorte de papel (Estilos › Animação Nutshell): o cenário, as pessoas no lugar certo e cada uma já se
 // mexendo, dentro de um grupo só. São as mesmas figuras de src/core/figures.ts: dá para trocar, tirar, mudar de lugar e
 // refazer o movimento de uma só. Há um arranjo para o vídeo deitado e outro para o vídeo em pé.
 
@@ -240,7 +240,8 @@ export function sceneOps(p: Project, s: AddSceneSpec): Op[] {
   const duration = round(s.duration ?? sceneDuration(p, at));
   const id = s.id ?? newId('cena');
   const level = frontLevelAt(p, at, at + duration);
-  const time = { at, duration, inside: id };
+  // A ordem do arranjo é a que vale: cada uma entra na frente da anterior.
+  const time = { at, duration, inside: id, front: true };
   const ops: Op[] = [{ op: 'addClip', clip: { kind: 'shape', id, name: freshName(p, s.name?.trim() || `Cena: ${def.label}`), start: at, duration, group: { x: 0, y: 0, together: true }, ...(level ? { level } : {}) } as NewClipSpec }];
   const moves: Op[] = [];
   // Em pé, a casa anda para o lado: a janela fica no meio do quadro.
