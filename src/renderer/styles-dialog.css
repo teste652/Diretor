@@ -119,3 +119,16 @@ li:hover > .st-x, .st-color:hover > .st-x, .st-font:hover > .st-x, .st-x:focus-v
 .st-more-box .btn { flex: none; height: 40px; display: inline-flex; align-items: center; gap: 6px; }
 .st-always { display: flex; align-items: center; gap: 8px; margin: 0 0 14px; font-size: 13px; color: var(--text); cursor: pointer; width: fit-content; }
 .st-used.st-star { color: var(--muted); }
+
+/* Recorte de papel: as cenas e os personagens do estilo. */
+.st-kit { justify-content: space-between; margin: 4px 0 14px; gap: 12px; flex-wrap: wrap; }
+.st-kit .seg button, .scene-head .seg button { padding: 0 14px; white-space: nowrap; }
+.st-figures h4 { margin: 18px 0 8px; font-size: 14px; }
+.scene-head { justify-content: space-between; gap: 12px; margin-bottom: 8px; }
+.scene-head .hint { margin: 0; flex: 1; }
+.scene-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(250px, 1fr)); gap: 10px; }
+.anim-tile.scene-tile { font-size: 13px; }
+.scene-tile i { position: relative; display: block; aspect-ratio: 16 / 9; }
+.scene-tile img, .anim-tile.scene-tile canvas { position: absolute; inset: 0; width: 100%; height: 100%; border-radius: 5px; }
+.anim-tile.scene-tile canvas { opacity: 0; }
+.figure-tiles .anim-grid { grid-template-columns: repeat(auto-fill, minmax(118px, 1fr)); margin-bottom: 12px; }

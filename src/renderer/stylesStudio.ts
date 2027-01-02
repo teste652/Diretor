@@ -38,6 +38,8 @@ import {
   togglePick,
   type VideoStyle,
 } from '../core/videoStyle';
+import { SCENES } from '../core/figureScenes';
+import { paperStyle } from '../core/paperStyle';
 import { oldStyles, parseLibrary } from '../core/styleLibrary';
 import type { DownloadEvent } from '../main/downloader';
 import type { StylePiece } from '../main/styles';
@@ -45,6 +47,7 @@ import type { AiKind } from '../shared/aiModels';
 import type { ChatImage } from './chat';
 import { studio } from './coverStudio';
 import { downloads, initDownloads } from './downloads';
+import { PAPER_COVERS } from './paperCovers';
 import { showToast } from './ui';
 import { prepareStt } from './voice';
 
@@ -488,6 +491,20 @@ async function moveOldStyles(): Promise<void> {
   }
   localStorage.setItem(OLD_MOVED, '1');
 }
+/** O "Recorte de papel" entra na lista uma vez só, também para quem já usa o Diretor; quem excluir não o recebe de novo. */
+const PAPER_ADDED = 'diretor.estilos.recorte';
+async function addPaperStyle(): Promise<void> {
+  const api = window.diretor;
+  if (!api?.stylesSave || localStorage.getItem(PAPER_ADDED) === '1') return;
+  const have = (await api.stylesList()) ?? [];
+  // (Os dados do app voltaram de uma cópia, por exemplo.)
+  if (!have.some((e) => e.kit === 'recorte')) {
+    const style = paperStyle(newStyleId(), Date.now(), SCENES.map((s) => PAPER_COVERS[s.id]));
+    const r = await api.stylesSave({ ...style, name: freeName(style.name, have.map((e) => e.name)) });
+    if ('error' in r) return;
+  }
+  localStorage.setItem(PAPER_ADDED, '1');
+}
 
 /** A pessoa tirou o estilo que o pedido citava. */
 let refused = false;
@@ -496,7 +513,10 @@ export const styles = {
   get: () => state,
   subscribe: (fn: () => void) => (listeners.add(fn), () => void listeners.delete(fn)),
   async refresh(): Promise<void> {
-    await (moving ??= moveOldStyles().catch(() => undefined));
+    await (moving ??= moveOldStyles()
+      .catch(() => undefined)
+      .then(addPaperStyle)
+      .catch(() => undefined));
     const entries = (await window.diretor?.stylesList().catch(() => [])) ?? [];
     const ids = new Set(entries.map((e) => e.id));
     set({ entries, loaded: true, picks: state.picks.filter((p) => ids.has(p.id)) });
@@ -765,7 +785,7 @@ export const styles = {
       return img;
     };
     for (const p of parts) {
-      if (p.blocks.some((b) => b === 'design' || b === 'cor' || b === 'textos')) for (const x of p.style.prints) items.push({ img: await open(x.img), label: `${p.style.name} · ${sec(x.t)}` });
+      if (p.blocks.some((b) => b === 'design' || b === 'cor' || b === 'textos')) for (const x of p.style.prints) items.push({ img: await open(x.img), label: p.style.kit ? p.style.name : `${p.style.name} · ${sec(x.t)}` });
     }
     const rows: Blob[] = [];
     if (items.length) rows.push(await sheet(items, Math.min(items.length, 6), 1560));

@@ -111,7 +111,10 @@ interface Sprite {
   /** Meio da caixa do texto dentro da imagem, em pixels do projeto. */
   ox: number;
   oy: number;
+  /** O quadro em que apareceu por último. */
   used: number;
+  /** O desenho que está nela (só na que é refeita no lugar). */
+  drawn?: string;
 }
 
 /** Imagens de texto guardadas na placa (as usadas há mais tempo saem primeiro). */
@@ -121,6 +124,14 @@ const MAX_SPRITES = 48;
 export function spriteScale(s: number): number {
   if (!(s > 0)) return 0;
   return 2 ** (Math.ceil(Math.log2(s) * 4 - 1e-9) / 4);
+}
+
+/** O desenho da forma em texto (o mesmo objeto, o mesmo texto: numa cena parada, a conta é feita uma vez só). */
+const shapeKeys = new WeakMap<object, string>();
+function shapeKey(s: ShapeClip['shape']): string {
+  let k = shapeKeys.get(s);
+  if (k === undefined) shapeKeys.set(s, (k = JSON.stringify(s)));
+  return k;
 }
 
 /** Tamanho da imagem do texto em pixels do projeto: caixa, contorno e sombra cabem com folga (a sombra desce e espalha até ~0,5 da fonte). */
@@ -182,7 +193,8 @@ export class GLCompositor {
   private sprites = new Map<string, Sprite>();
   private scratch = new OffscreenCanvas(1, 1);
   private measure = new OffscreenCanvas(1, 1).getContext('2d')!;
-  private stamp = 0;
+  /** Quantos quadros já foram desenhados. */
+  private frames = 0;
   lost = false;
   /** Nome da placa (para a dica do medidor), quando o navegador informa. */
   readonly renderer: string;
@@ -256,11 +268,8 @@ export class GLCompositor {
   private sprite(c: TitleClip | CaptionClip, L: TextLayout, q: number, k: number, fx = 0, fy = 0, neonPass?: NeonPass): Sprite | null {
     const s = c.style;
     const key = JSON.stringify([L.lines, s, q, k, L.active ?? null, L.emphasis ?? null, L.words ?? null, L.emoji ?? null, L.width, L.height, ...(L.box ? [L.box] : []), fx, fy, fontsVersion(), L.fx?.key ?? null, neonPass ?? null, L.glide ?? null]);
-    const hit = this.sprites.get(key);
-    if (hit) {
-      hit.used = ++this.stamp;
-      return hit;
-    }
+    const hit = this.use(key);
+    if (hit) return hit;
     const { bw, bh } = spriteBox(c, L);
     // Um pixel a mais: o texto anda até um pixel dentro da imagem para cair no mesmo meio-pixel da tela.
     const w = Math.max(1, Math.ceil(bw * q) + 1);
@@ -279,7 +288,7 @@ export class GLCompositor {
     const gl = this.gl;
     const tex = this.newTexture();
     gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA, gl.RGBA, gl.UNSIGNED_BYTE, cv);
-    const sp: Sprite = { tex, w, h, q, ox, oy, used: ++this.stamp };
+    const sp: Sprite = { tex, w, h, q, ox, oy, used: this.frames };
     this.remember(key, sp);
     return sp;
   }
@@ -593,10 +602,14 @@ export class GLCompositor {
     const q = spriteScale(sc * k * Math.max(1, r.ex, r.ey));
     // Fundo que se mexe (degradê girando, luzes, grid andando): a imagem é refeita a cada quadro, na mesma textura.
     const moving = shapeMoves(c.shape);
-    const key = moving ? JSON.stringify(['shape-live', c.id, c.shape, q]) : JSON.stringify(['shape', c.shape, q]);
-    let sp = this.sprites.get(key);
+    // A roupa que dobra com a junta muda de desenho a cada quadro: uma textura só por camada, refeita quando o desenho muda.
+    const bends = !!c.shape.follow?.length;
+    const drawn = `${shapeKey(c.shape)}|${q}`;
+    const key = bends ? `bend|${c.id}` : moving ? `live|${c.id}|${drawn}` : `shape|${drawn}`;
+    let sp = this.use(key);
+    const stale = sp && bends && sp.drawn !== drawn ? sp : undefined;
+    if (stale) sp = undefined;
     if (sp && moving) {
-      sp.used = ++this.stamp;
       const cv = this.scratch;
       cv.width = sp.w;
       cv.height = sp.h;
@@ -606,8 +619,7 @@ export class GLCompositor {
       paintShape(g, c, pad, pad, c.shape.width * q, c.shape.height * q, 1, t - c.start);
       gl.bindTexture(gl.TEXTURE_2D, sp.tex);
       gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA, gl.RGBA, gl.UNSIGNED_BYTE, cv);
-    } else if (sp) sp.used = ++this.stamp;
-    else {
+    } else if (!sp) {
       // Um pixel de folga em volta para a borda lisa não ser cortada (e o que o desfoque e o contorno passam dela).
       const pad = 2 + Math.ceil(shapeBleed(c) * q);
       const w = Math.max(1, Math.ceil(c.shape.width * q) + pad * 2);
@@ -619,9 +631,10 @@ export class GLCompositor {
       const g = cv.getContext('2d')!;
       g.clearRect(0, 0, w, h);
       paintShape(g, c, pad, pad, c.shape.width * q, c.shape.height * q, 1, t - c.start);
-      const tex = this.newTexture();
+      const tex = stale?.tex ?? this.newTexture();
+      gl.bindTexture(gl.TEXTURE_2D, tex);
       gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA, gl.RGBA, gl.UNSIGNED_BYTE, cv);
-      sp = { tex, w, h, q, ox: pad / q + c.shape.width / 2, oy: pad / q + c.shape.height / 2, used: ++this.stamp };
+      sp = { tex, w, h, q, ox: pad / q + c.shape.width / 2, oy: pad / q + c.shape.height / 2, used: this.frames, ...(bends ? { drawn } : {}) };
       this.remember(key, sp);
     }
     gl.bindTexture(gl.TEXTURE_2D, sp.tex);
@@ -664,12 +677,25 @@ export class GLCompositor {
   }
 
   private remember(key: string, sp: Sprite): void {
+    this.sprites.delete(key);
     this.sprites.set(key, sp);
-    if (this.sprites.size > MAX_SPRITES) {
-      const old = [...this.sprites.entries()].sort((a, b) => a[1].used - b[1].used)[0];
-      this.gl.deleteTexture(old[1].tex);
-      this.sprites.delete(old[0]);
+    // Sai a que ficou mais tempo sem uso. A que aparece neste quadro (ou apareceu no de antes) fica, mesmo passando do
+    // teto: numa cena com centenas de formas, tirar e refazer todas a cada quadro é o que deixa a prévia lenta.
+    for (const [k, old] of this.sprites) {
+      if (this.sprites.size <= MAX_SPRITES || old.used >= this.frames - 1) break;
+      this.gl.deleteTexture(old.tex);
+      this.sprites.delete(k);
     }
+  }
+  /** A imagem guardada, que passa a ser a mais recente (a lista fica na ordem de uso). */
+  private use(key: string): Sprite | undefined {
+    const sp = this.sprites.get(key);
+    if (sp) {
+      sp.used = this.frames;
+      this.sprites.delete(key);
+      this.sprites.set(key, sp);
+    }
+    return sp;
   }
 
   private drawTextLayer(p: Project, c: TitleClip | CaptionClip, t: number, opts: RenderOptions, k: number): void {
@@ -860,6 +886,7 @@ export class GLCompositor {
       this.lost = true;
       return false;
     }
+    this.frames++;
     opts = withErased(p, t, withRamp(p, t, opts));
     p = settle(p, t, opts.shownTime, opts.dragOffset);
     const gl = this.gl;

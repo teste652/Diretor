@@ -1,9 +1,10 @@
-// Personagens de recorte de papel: os quadrinhos de Adicionar › Personagens e a seção do personagem escolhido nas
+// Recorte de papel: as cenas e os personagens de Mídia › Estilos › Recorte de papel e a seção do personagem escolhido nas
 // Propriedades (os movimentos prontos com força e ritmo, as cores e a lista das partes).
 
-import { useEffect, useLayoutEffect, useRef, useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import { type FigureDef, FIGURES, figureDef, figureTints, TINT_LABEL } from '../core/figures';
 import { FOLLOW_MAX, type FollowSpec, figureInfo, jointsOf, MOVE_LABEL, type MoveId } from '../core/figureInfo';
+import { type AddSceneSpec, PLACES, type PlaceId, type SceneId, SCENES } from '../core/figureScenes';
 import { bentAlike, touchOf } from '../core/follow';
 import { type MoveRun, movesFor, runsOf, SHORT_MOVES } from '../core/figureMoves';
 import { type Clip, createProject, newId, type Project, type ShapeClip } from '../core/model';
@@ -11,6 +12,7 @@ import { applyOps, type Op } from '../core/operations';
 import { renderFrame } from '../core/render';
 import { round } from '../core/time';
 import { breaths } from './breaths';
+import { PAPER_COVERS } from './paperCovers';
 import { playback, session } from './store';
 import { ColorField, NumberField, run, showToast } from './ui';
 
@@ -20,7 +22,7 @@ const [W, H] = [1920, 1080];
 /** Quanto a figura anda no quadrinho, com o mouse em cima. */
 const LOOP = 6;
 /** O tamanho em que cada uma enche o quadrinho. */
-const FIT: Record<string, [scale: number, y: number]> = { homem: [0.95, 480], ovelha: [3, 470], ovelha2: [3, 470], ovelhaDeitada: [3, 420], arvore: [1, 440], mato: [5, 400], nuvem: [4, 0], pedra: [6, 300] };
+const FIT: Record<string, [scale: number, y: number]> = { crianca: [1.4, 480], sentado: [1.25, 440], sentada: [1.25, 440], sentadoCostas: [1.25, 440], ovelha: [3, 470], ovelha2: [3, 470], ovelhaDeitada: [3, 420], arvore: [1, 440], mato: [5, 400], nuvem: [4, 0], pedra: [6, 300] };
 const demos = new Map<string, Project | null>();
 function demoOf(def: FigureDef): Project | null {
   if (!demos.has(def.id)) {
@@ -28,7 +30,7 @@ function demoOf(def: FigureDef): Project | null {
     try {
       const base = createProject();
       base.settings = { width: W, height: H, fps: 30 };
-      const [scale, y] = FIT[def.id] ?? [1, 0];
+      const [scale, y] = FIT[def.id] ?? (def.kind === 'personagens' ? [0.95, 480] : [1, 0]);
       const ops: Op[] = [{ op: 'addBackground', background: 'cor-preto', at: 0, duration: LOOP, id: 'fundo', colors: [def.id === 'papel' ? '#d9a066' : '#bfe5f5'] }];
       ops.push({ op: 'addFigure', figure: def.id, id: 'demo', at: 0, duration: LOOP, ...(def.id === 'papel' || def.id === 'campo' ? {} : { scale, x: def.id === 'arvore' ? 60 : 0, y }) });
       if (def.id === 'papel') ops.push({ op: 'updateClip', clipId: 'demo', set: { shape: { pattern: { size: 12, width: 45 } } } });
@@ -65,8 +67,16 @@ export function FigureTiles({ onDone }: { onDone: () => void }) {
     ctx.setTransform(1, 0, 0, 1, 0, 0);
     renderFrame(ctx, p, t, { getVideoFrame: () => null, scale: cw / W, offset: { x: 0, y: 0 } });
   };
-  useLayoutEffect(() => {
-    for (const f of FIGURES) paint(f.id, 0);
+  // Um quadrinho de cada vez: a janela abre na hora e eles vão aparecendo.
+  useEffect(() => {
+    let i = 0;
+    let timer = 0;
+    const next = () => {
+      paint(FIGURES[i].id, 0);
+      if (++i < FIGURES.length) timer = window.setTimeout(next, 0);
+    };
+    timer = window.setTimeout(next, 0);
+    return () => window.clearTimeout(timer);
   }, []);
   // Só a que está embaixo do mouse se mexe.
   useEffect(() => {
@@ -104,11 +114,91 @@ export function FigureTiles({ onDone }: { onDone: () => void }) {
     </div>
   );
   return (
-    <div className="add-tiles" data-testid="figure-gallery">
+    <div className="figure-tiles" data-testid="figure-gallery">
       <p className="hint figure-kind">Personagens</p>
       {tiles('personagens')}
       <p className="hint figure-kind">Cenário</p>
       {tiles('cenario')}
+    </div>
+  );
+}
+
+/** Põe a cena pronta na agulha e escolhe ela. */
+export function addSceneAtPlayhead(scene: SceneId, place: PlaceId): boolean {
+  const id = newId('cena');
+  const spec: AddSceneSpec = { scene, id, at: round(playback.get().time), ...(place === 'campo' ? {} : { place }) };
+  const ok = run([{ op: 'addScene', ...spec }], SCENES.find((s) => s.id === scene)!.label);
+  if (ok) {
+    session.setSelection({ clipIds: [id] });
+    showToast('Cena na agulha. Arraste as pontas dela para caber na sua fala; dois cliques numa pessoa mexem só nela.', false, { ms: 7000 });
+  }
+  return ok;
+}
+
+/** As cenas prontas: a foto de cada uma e, com o mouse em cima, ela se mexendo. */
+export function SceneTiles({ onDone }: { onDone: () => void }) {
+  const [place, setPlace] = useState<PlaceId>('campo');
+  const [over, setOver] = useState<SceneId | null>(null);
+  const canvas = useRef<HTMLCanvasElement>(null);
+  useEffect(() => {
+    if (!over) return;
+    let timer = 0;
+    // Só monta a cena se o mouse ficar: passar por cima não pesa.
+    timer = window.setTimeout(() => {
+      const base = createProject();
+      base.settings = { width: W, height: H, fps: 30 };
+      const p = applyOps(base, [{ op: 'addScene', scene: over, duration: LOOP, ...(place === 'campo' ? {} : { place }) }]).project;
+      const t0 = performance.now();
+      const draw = () => {
+        const cv = canvas.current;
+        const ctx = cv?.getContext('2d');
+        if (!cv || !ctx) return;
+        const cw = Math.round((cv.clientWidth || 240) * (window.devicePixelRatio || 1));
+        if (cv.width !== cw) [cv.width, cv.height] = [cw, Math.round((cw * H) / W)];
+        ctx.setTransform(1, 0, 0, 1, 0, 0);
+        const began = performance.now();
+        renderFrame(ctx, p, ((began - t0) / 1000) % LOOP, { getVideoFrame: () => null, scale: cw / W, offset: { x: 0, y: 0 } });
+        cv.style.opacity = '1';
+        // A cena cheia demora mais para desenhar: o intervalo acompanha, e a janela continua respondendo.
+        timer = window.setTimeout(draw, Math.max(40, performance.now() - began));
+      };
+      draw();
+    }, 220);
+    return () => window.clearTimeout(timer);
+  }, [over, place]);
+  return (
+    <div data-testid="scene-gallery">
+      <div className="row scene-head">
+        <p className="hint">Clique para pôr na agulha, por cima do vídeo. Depois troque as cores, o lugar e os gestos de cada um.</p>
+        <div className="seg" role="radiogroup" aria-label="Lugar">
+          {(Object.keys(PLACES) as PlaceId[]).map((x) => (
+            <button key={x} role="radio" aria-checked={place === x} className={place === x ? 'on' : ''} onClick={() => setPlace(x)} data-testid={`scene-place-${x}`}>
+              {PLACES[x]}
+            </button>
+          ))}
+        </div>
+      </div>
+      <div className="scene-grid">
+        {SCENES.map((s) => (
+          <button
+            key={s.id}
+            className="anim-tile scene-tile"
+            title={`${s.label}: ${s.hint}`}
+            onPointerEnter={() => setOver(s.id)}
+            onPointerLeave={() => setOver(null)}
+            onClick={() => {
+              if (addSceneAtPlayhead(s.id, place)) onDone();
+            }}
+            data-testid={`scene-${s.id}`}
+          >
+            <i>
+              <img src={PAPER_COVERS[s.id]} alt="" />
+              {over === s.id && <canvas ref={canvas} />}
+            </i>
+            <span>{s.label}</span>
+          </button>
+        ))}
+      </div>
     </div>
   );
 }

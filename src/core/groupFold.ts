@@ -5,12 +5,12 @@ import { groupOf, isGroup } from './attach';
 import { chatInfo } from './chatInfo';
 import { figureInfo } from './figureInfo';
 import { mapInfo } from './mapInfo';
-import type { Clip, Project } from './model';
+import type { Clip, Layer3DFields, Project } from './model';
 
-/** O grupo nasce fechado: é um mapa, uma conversa ou um personagem, ou está dentro de um. */
+/** O grupo nasce fechado: é um mapa, uma conversa, um personagem ou uma cena com personagens, ou está dentro de um. */
 export function foldsAlone(p: Project, g: Clip): boolean {
   for (let c: Clip | undefined = g, n = 0; c && n < 50; c = groupOf(p, c), n++) if (mapInfo(c) || chatInfo(c) || figureInfo(c)) return true;
-  return false;
+  return p.clips.some((c) => (c as Layer3DFields).parentId === g.id && !!figureInfo(c));
 }
 
 /**

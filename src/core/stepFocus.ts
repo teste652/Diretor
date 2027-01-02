@@ -60,6 +60,7 @@ export function stepFocus(ops: Op[], project: Project, fallback?: Project): Step
       case 'addPiece':
       case 'addDrawing':
       case 'addFigure':
+      case 'addScene':
       case 'addMap':
       case 'addChat':
       case 'addToMap':

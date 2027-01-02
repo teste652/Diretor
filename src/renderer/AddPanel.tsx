@@ -2,7 +2,6 @@
 // lado e os quadrinhos da área escolhida, à direita. Abre onde a pessoa parou; a tecla T abre direto nos títulos.
 import { type ReactNode, type RefObject, useSyncExternalStore } from 'react';
 import { BackgroundTiles } from './BackgroundGallery';
-import { FigureTiles } from './FigurePanel';
 import { MapTiles } from './MapTiles';
 import { ShapeTiles } from './ShapeGallery';
 import { TitleTiles } from './TitleGallery';
@@ -10,13 +9,12 @@ import { usePop } from './pop';
 import { Icon } from './ui';
 import './toolbar.css';
 
-export type AddArea = 'titulos' | 'formas' | 'desenhos' | 'personagens' | 'pecas' | 'vidro' | 'fundos' | 'mapas';
+export type AddArea = 'titulos' | 'formas' | 'desenhos' | 'pecas' | 'vidro' | 'fundos' | 'mapas';
 
 const AREAS: { id: AddArea; label: string; icon: ReactNode; title: string }[] = [
   { id: 'titulos', label: 'Títulos', icon: Icon.text, title: 'Títulos prontos (T)' },
   { id: 'formas', label: 'Formas e setas', icon: Icon.shapes, title: 'Formas, linhas e setas' },
   { id: 'desenhos', label: 'Desenhos', icon: Icon.pencil, title: 'Desenhos prontos, ou o seu em .svg' },
-  { id: 'personagens', label: 'Personagens', icon: Icon.person, title: 'Personagens e cenário de recorte de papel, com juntas: falam, acenam, pastam, balançam com o vento' },
   { id: 'pecas', label: 'Peças de aplicativo', icon: Icon.phone, title: 'Cursor, botão, janela, celular... Cada peça é um grupo: dois cliques nela mexem num pedaço' },
   { id: 'vidro', label: 'Vidro', icon: Icon.glass, title: 'Vidro (liquid glass): entorta, desfoca e brilha com o que está atrás dele' },
   { id: 'fundos', label: 'Fundos', icon: Icon.grid, title: 'Cores, degradês, grids e fundos que se mexem. Entram na agulha, atrás de tudo' },
@@ -75,8 +73,6 @@ function Panel({ anchor, onText }: Props) {
           <BackgroundTiles onDone={done} />
         ) : area === 'mapas' ? (
           <MapTiles onDone={done} />
-        ) : area === 'personagens' ? (
-          <FigureTiles onDone={done} />
         ) : (
           <ShapeTiles group={area} onDone={done} />
         )}

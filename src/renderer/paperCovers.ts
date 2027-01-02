@@ -1,0 +1,10 @@
+// As fotos das cenas prontas em recorte de papel: os quadrinhos e as imagens do estilo "Recorte de papel". Saíram das
+// próprias cenas (addScene), em 480 px; se um arranjo de figureScenes.ts mudar bastante, tire outras.
+import type { SceneId } from '../core/figureScenes';
+import caminho from './recorte/caminho.jpg?base64';
+import conversa from './recorte/conversa.jpg?base64';
+import povo from './recorte/povo.jpg?base64';
+import rebanho from './recorte/rebanho.jpg?base64';
+
+const url = (b64: string) => `data:image/jpeg;base64,${b64}`;
+export const PAPER_COVERS: Record<SceneId, string> = { povo: url(povo), rebanho: url(rebanho), caminho: url(caminho), conversa: url(conversa) };

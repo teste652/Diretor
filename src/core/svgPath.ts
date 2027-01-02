@@ -256,3 +256,10 @@ export function cutPolys(list: readonly Poly[], from: number, to: number, togeth
   }
   return { polys, start, end };
 }
+
+/** O ponto está dentro do recorte fechado? */
+export function inPolygon(x: number, y: number, P: readonly (readonly [number, number])[]): boolean {
+  let hit = false;
+  for (let i = 0, j = P.length - 1; i < P.length; j = i++) if (P[i][1] > y !== P[j][1] > y && x < ((P[j][0] - P[i][0]) * (y - P[i][1])) / (P[j][1] - P[i][1]) + P[i][0]) hit = !hit;
+  return hit;
+}

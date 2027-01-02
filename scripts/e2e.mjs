@@ -155,7 +155,7 @@ const ev = (fn, arg) => page.evaluate(fn, arg);
 await ev(() => window.__diretor.timelineView.setMap(false));
 const shot = (name) => page.screenshot({ path: join(out, `${name}.png`) });
 const settled = () => page.evaluate(() => window.__diretor.previewSettled());
-/** Abre o painel do Adicionar (se estiver fechado) numa área: titulos, formas, desenhos, personagens, pecas, vidro, fundos ou mapas. */
+/** Abre o painel do Adicionar (se estiver fechado) numa área: titulos, formas, desenhos, pecas, vidro, fundos ou mapas. */
 const openAdd = async (area, pg = page) => {
   if (!(await pg.getByTestId('add-panel').count())) await pg.getByTestId('add-menu').click();
   await pg.getByTestId(`add-area-${area}`).click();
@@ -1919,7 +1919,7 @@ const briefKept = await page.waitForSelector('[data-testid=brief-card]', { timeo
 await page.click('[data-testid=brief-q-capa] .chip-btn >> nth=1').catch(() => {});
 check(
   'chat: vídeo novo pergunta o estilo (os de sempre já marcados) e se faz o título e a thumb antes; "Fazer antes" abre a tela deles e guarda o pedido',
-  briefStart.estilos.join() === 'Dinâmico ★ (marcado),Showreel,Logo com máscara ★ (marcado)' && briefStart.primeira === 'brief-q-capa' && briefStart.botao === 'brief-cover' && /Dinâmico/.test(briefStart.barra) && wentToCover === 'capa' && briefKept,
+  briefStart.estilos.join() === 'Recorte de papel,Dinâmico ★ (marcado),Showreel,Logo com máscara ★ (marcado)' && briefStart.primeira === 'brief-q-capa' && briefStart.botao === 'brief-cover' && /Dinâmico/.test(briefStart.barra) && wentToCover === 'capa' && briefKept,
   JSON.stringify({ ...briefStart, foi: wentToCover, guardou: briefKept }),
 );
 if (briefShown) {
@@ -16450,7 +16450,7 @@ await app.close();
   // os vídeos novos. Aqui elas saem em seguida, para a lista começar vazia.
   await pageS.evaluate(() => window.__diretor.styles.refresh());
   const prontos = (await st()).entries.map((e) => `${e.name}${e.always ? ' ★' : ''} (${e.source.kind}: ${e.blocks.join('+')})`);
-  check('Estilos: Dinâmico, Showreel e Logo com máscara já vêm prontos, com os dois de sempre marcados para os vídeos novos', prontos.join('; ') === 'Dinâmico ★ (pronto: cortes); Showreel (pronto: design+cortes+estrutura); Logo com máscara ★ (pronto: animacoes)', prontos.join('; '));
+  check('Estilos: Recorte de papel, Dinâmico, Showreel e Logo com máscara já vêm prontos, com os dois de sempre marcados para os vídeos novos', prontos.join('; ') === 'Recorte de papel (pronto: design+cor+textos+animacoes+cortes+estrutura); Dinâmico ★ (pronto: cortes); Showreel (pronto: design+cortes+estrutura); Logo com máscara ★ (pronto: animacoes)', prontos.join('; '));
   for (const f of readdirSync(join(pasta, 'perfil', 'estilos'))) rmSync(join(pasta, 'perfil', 'estilos', f));
   await pageS.evaluate(() => window.__diretor.styles.refresh());
   await T('media-styles').click();
@@ -17859,17 +17859,47 @@ await app.close();
   await pageP.evaluate((f) => window.__diretor.importPaths([f], { timeline: 'always' }), voz);
   await pageP.waitForFunction(() => window.__diretor.session.project.clips.length > 0);
 
-  await openAdd('personagens', pageP);
+  // Estilos › Recorte de papel: a cena entra por cima do vídeo que fala, sem mexer nele, e esticar leva tudo junto.
+  const openPaper = async () => {
+    await T('tab-media').click();
+    await T('media-styles').click();
+    await pageP.locator('[data-testid=styles-item]', { hasText: 'Recorte de papel' }).locator('button').first().click();
+    await T('scene-gallery').waitFor();
+  };
+  const clipsP = () => pageP.evaluate(() => window.__diretor.session.project.clips.map((c) => ({ id: c.id, kind: c.kind, start: c.start, duration: c.duration, parentId: c.parentId, name: c.name })));
+  const falado = JSON.stringify((await clipsP()).filter((c) => c.kind === 'video'));
+  await pageP.evaluate(() => window.__diretor.playback.set({ time: 0.5, playing: false }));
+  await openPaper();
+  await T('scene-povo').hover();
+  await pageP.waitForTimeout(900);
+  await pageP.screenshot({ path: join(out, 'personagens-1-estilo.png') });
+  await T('scene-povo').click();
+  await T('styles-dialog').waitFor({ state: 'detached' });
+  const cena = await pageP.evaluate(() => window.__diretor.session.selection.clipIds[0]);
+  await pageP.evaluate((id) => window.__diretor.session.dispatch([{ op: 'trimClip', clipId: id, edge: 'end', delta: 5 - window.__diretor.session.project.clips.find((c) => c.id === id).duration }], 'Aparar fim'), cena);
+  const depoisCena = await clipsP();
+  const dentroCena = depoisCena.filter((c) => c.id.startsWith(`${cena}_`));
+  check('cena pronta: entra na agulha por cima do vídeo que fala, sem mexer nele, e aparar leva tudo o que está dentro', JSON.stringify(depoisCena.filter((c) => c.kind === 'video')) === falado && dentroCena.length > 300 && dentroCena.every((c) => c.start === 0.5 && Math.abs(c.duration - 5) < 0.01) && (await pageP.locator('.clip').count()) < 6, JSON.stringify({ falado, dentro: dentroCena.length, fora: dentroCena.find((c) => Math.abs(c.duration - 5) > 0.01), barras: await pageP.locator('.clip').count() }));
+  // Dois cliques em Jesus, dentro da cena: a escolha é ele inteiro, e não a cena nem um pedaço da roupa.
+  await pageP.evaluate(() => window.__diretor.playback.set({ time: 1, playing: false }));
+  await pageP.evaluate(() => window.__diretor.previewSettled());
+  const telaP = await T('preview-canvas').boundingBox();
+  await pageP.mouse.dblclick(telaP.x + telaP.width * (0.5 - 280 / 1920), telaP.y + telaP.height * 0.62);
+  const pego = await pageP.evaluate(() => window.__diretor.session.selection.clipIds.join());
+  check('cena pronta: dois cliques numa pessoa escolhem só ela', pego === `${cena}_principal` && (await T('run-falar').count()) === 1, pego);
+  await pageP.evaluate(() => (window.__diretor.session.undo(), window.__diretor.session.undo()));
+  await pageP.evaluate(() => window.__diretor.playback.set({ time: 0, playing: false }));
+
+  await openPaper();
   await T('figure-campo').click();
-  await openAdd('personagens', pageP);
-  await pageP.screenshot({ path: join(out, 'personagens-1-adicionar.png') });
+  await openPaper();
   await T('figure-homem').click();
   await T('run-falar').waitFor();
   const root = await pageP.evaluate(() => window.__diretor.session.selection.clipIds[0]);
   const part = (p) => pageP.evaluate((id) => window.__diretor.session.project.clips.find((c) => c.id === id), `${root}_${p}`);
   const head = await part('cabeca');
   const dentro = await pageP.evaluate((r) => window.__diretor.session.project.clips.filter((c) => c.id.startsWith(`${r}_`)).length, root);
-  check('personagem: entra pelo Adicionar já falando, com as juntas dentro de um grupo fechado', head.props.rotZ.keyframes.length > 8 && dentro > 60 && (await pageP.locator('.clip').count()) < 12, JSON.stringify({ pontos: head.props.rotZ.keyframes.length, dentro, barras: await pageP.locator('.clip').count() }));
+  check('personagem: entra pelo estilo já falando, com as juntas dentro de um grupo fechado', head.props.rotZ.keyframes.length > 8 && dentro > 60 && (await pageP.locator('.clip').count()) < 12, JSON.stringify({ pontos: head.props.rotZ.keyframes.length, dentro, barras: await pageP.locator('.clip').count() }));
 
   // Arrastar a ponta do braço: vira um ponto de animação na agulha, e só o braço muda.
   await pageP.evaluate(() => window.__diretor.playback.set({ time: 3.5, playing: false }));

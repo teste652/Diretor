@@ -33,7 +33,8 @@ describe('figuras de recorte de papel', () => {
       const art = FIGURE_ART.find((a) => a.id === f.id);
       const root = by(p, 'f');
       expect(root.group?.figure?.id).toBe(f.id);
-      expect(jointsOf(p, root).length).toBe(art ? art.parts.filter((q) => q.at).length : 0);
+      if (art || f.kind !== 'personagens') expect(jointsOf(p, root).length).toBe(art ? art.parts.filter((q) => q.at).length : 0);
+      else expect(jointsOf(p, root).map((j) => j.group!.joint!.role)).toEqual(expect.arrayContaining(['corpo', 'cabeca']));
       expect(parseProject(JSON.parse(JSON.stringify(p))).clips).toEqual(p.clips);
       for (const c of p.clips.filter((x) => x.kind === 'shape' && !x.group)) expect(foldsAlone(p, root), c.id).toBe(true);
       if (f.move) expect(movesFor(p, root)).toContain(f.move);

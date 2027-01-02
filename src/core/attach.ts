@@ -235,9 +235,15 @@ export function withMembers(p: Project, ids: readonly string[]): string[] {
   return [...out];
 }
 
+/** O último lugar calculado de cada grupo: num quadro, todas as camadas de dentro pedem o mesmo. */
+const groupSims = new WeakMap<ShapeClip, { t: number; sim: Sim }>();
 function groupSim(p: Project, g: ShapeClip, t: number): Sim {
+  const had = groupSims.get(g);
+  if (had && had.t === t) return had.sim;
   const { x, y } = g.group!;
-  return about(x, y, x + evalClipProp(g, 'x', t), y + evalClipProp(g, 'y', t), Math.max(1e-6, evalClipProp(g, 'scale', t)), (evalClipProp(g, 'rotZ', t) * Math.PI) / 180);
+  const sim = about(x, y, x + evalClipProp(g, 'x', t), y + evalClipProp(g, 'y', t), Math.max(1e-6, evalClipProp(g, 'scale', t)), (evalClipProp(g, 'rotZ', t) * Math.PI) / 180);
+  groupSims.set(g, { t, sim });
+  return sim;
 }
 
 /**
