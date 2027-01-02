@@ -390,19 +390,32 @@ export function onPreviewDrawn(fn: () => void): () => void {
 
 // Última sincronização da prévia parada (vídeos posicionados + quadro desenhado).
 let lastSync: Promise<void> = Promise.resolve();
+/** O instante dela. */
+let lastSyncTime = 0;
 const nextFrame = () => new Promise<void>((r) => requestAnimationFrame(() => r()));
 
 /** Faz já o quadro inteiro que a prévia parada deixou para quando a pessoa parasse de mexer (true: havia um). */
 let flushExact: (() => boolean) | null = null;
 
+/** Com a agulha andando sem parar, `previewSettled` não espera para sempre. */
+const SETTLE_MS = 5000;
+
 /** Resolve quando a prévia mostra o quadro do playhead atual, inteiro (usado pelo teste de ponta a ponta). */
 export async function previewSettled(): Promise<void> {
   await fontsReady();
-  await nextFrame();
-  await nextFrame();
-  await lastSync;
-  await nextFrame();
-  if (flushExact?.()) await nextFrame();
+  for (const until = performance.now() + SETTLE_MS; ; ) {
+    await nextFrame();
+    await nextFrame();
+    const sync = lastSync;
+    await sync;
+    await nextFrame();
+    if (flushExact?.()) await nextFrame();
+    // Com o computador ocupado, a busca do ponto novo pode começar só agora, ou nem ter começado: o que se esperou foi a
+    // anterior, e o quadro inteiro do ponto novo não saiu. Espera a nova.
+    const { time, playing } = playback.get();
+    const reached = !flushExact || playing || lastSyncTime === time;
+    if ((reached && sync === lastSync && !flushExact?.()) || performance.now() > until) return;
+  }
 }
 
 function seekFullscreen(time: number): void {
@@ -761,6 +774,7 @@ export function Preview() {
     if (pb.playing) return;
     for (const el of pool.all()) if (!el.paused) el.pause();
     const t = pb.time;
+    lastSyncTime = t;
     audioEngine.warm(view, t);
     // Os vídeos à vista e, numa transição, os dois lados dela (cada um no seu ponto do arquivo).
     const shown = videosToShow(view, t);
