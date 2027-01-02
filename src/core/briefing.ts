@@ -21,6 +21,8 @@ export interface BriefContext {
   /** A pessoa escolheu o formato ao criar o projeto (não é o padrão). */
   formatChosen: boolean;
   media: BriefMedia[];
+  /** Vídeo curto: o título e a thumb não são perguntados no começo. */
+  short?: boolean;
   /** Quantos clipes a linha do tempo já tem. */
   clipCount: number;
   /** O título e a thumb do projeto (tela Título e thumb): `title` é o título escolhido. Sem isto, o resumo pergunta se faz antes. */
@@ -385,7 +387,7 @@ export function analyzeRequest(text: string, ctx: BriefContext): Brief {
   // Título e thumb: feitos antes, o vídeo já nasce entregando o que eles prometem. Com eles prontos, o título vai no resumo.
   const title = ctx.cover?.title?.trim();
   if (title) add('capa', 'Título e thumb', `O vídeo já tem o título “${title}”: ele precisa entregar o que o título promete, de preferência logo nos primeiros segundos.`, 'projeto');
-  else if (ctx.cover && !ctx.cover.started && !MENTIONS_COVER.test(t))
+  else if (!ctx.short && ctx.cover && !ctx.cover.started && !MENTIONS_COVER.test(t))
     questions.unshift({
       id: 'capa',
       label: 'Título e thumb',

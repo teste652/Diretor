@@ -104,3 +104,12 @@
 .sg-rail { right: 0; justify-content: center; align-items: flex-start; border-left: 1.5px dashed rgba(255, 120, 120, 0.85); }
 .sg-rail span { writing-mode: vertical-rl; padding: 6px 2px; }
 .transport-right .btn.icon.on { color: var(--accent); }
+
+/* Novo projeto: curto ou longo */
+.fmt-kinds { display: grid; grid-template-columns: 1fr 1fr; gap: 10px; margin-bottom: 14px; }
+.fmt-kind { display: flex; align-items: center; gap: 12px; padding: 12px 14px; border-radius: 12px; border: 1px solid var(--line); background: var(--panel-2); color: var(--text); font: inherit; text-align: left; cursor: pointer; }
+.fmt-kind:hover { border-color: var(--accent); }
+.fmt-kind.on { border-color: var(--accent); background: var(--accent-soft); box-shadow: 0 0 0 1px var(--accent) inset; }
+.fmt-kind strong { display: block; font-size: 16px; }
+.fmt-fps .fmt-start { width: auto; flex: 1; }
+.fmt-modal .fmt-fps > span:first-child { min-width: 142px; }

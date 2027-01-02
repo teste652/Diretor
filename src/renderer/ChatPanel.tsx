@@ -851,6 +851,7 @@ function briefContext(s: ReturnType<typeof useSession>): BriefContext {
     formatChosen: !!p.formatChosen,
     clipCount: p.clips.length,
     media: p.media.map((m) => ({ name: m.name, duration: m.duration, width: m.width, height: m.height, still: m.still, hasAudio: m.hasAudio })),
+    short: p.settings.width <= p.settings.height || (p.settings.width === 1440 && p.settings.height === 1080),
     cover: coverOf(p),
   };
 }
