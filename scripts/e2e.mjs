@@ -3,6 +3,12 @@
 // Gera capturas e o MP4 exportado em .test-output/.
 // Com DIRETOR_APP=<caminho do Diretor.exe instalado>, testa o app instalado pelo
 // instalador (ffmpeg e servidor do Claude que vêm dentro dele) em vez da cópia de desenvolvimento.
+//
+// Este arquivo inteiro leva uns 25 minutos. O CI roda as partes dele ao mesmo tempo, uma por máquina:
+//   node scripts/e2e-parte.mjs 2      (só a parte 2; também é o jeito rápido de testar aqui)
+// Uma parte começa em "// @parte N" e vai até a próxima: um bloco novo entra na parte em que foi escrito.
+// O que fica entre "// @comum" e "// @fim-comum" (ajudantes) existe em todas as partes. Um bloco não pode usar
+// variável criada noutra parte, a não ser que ela esteja num trecho comum.
 import { Client } from '@modelcontextprotocol/sdk/client/index.js';
 import { StdioClientTransport } from '@modelcontextprotocol/sdk/client/stdio.js';
 import { execFileSync, spawn, spawnSync } from 'node:child_process';
@@ -35,7 +41,7 @@ setTimeout(() => {
   process.exit(2);
 }, 30 * 60_000).unref();
 
-const out = resolve('.test-output');
+const out = resolve(process.env.DIRETOR_E2E_SAIDA ?? '.test-output');
 // Uma execução interrompida pode ter deixado um arquivo imutável (veja holdFile): solta antes de limpar.
 if (process.platform === 'linux' && existsSync(out)) spawnSync('chattr', ['-R', '-i', out], { stdio: 'ignore' });
 rmSync(out, { recursive: true, force: true });
@@ -180,6 +186,7 @@ check(
 
 // ---------- Tela Projetos: a primeira ao abrir o Diretor ----------
 // O Claude fala com o editor pela ponte (o mesmo caminho do servidor MCP): sem projeto aberto, a resposta pede para abrir um.
+// @comum
 const projectsDir = appEnv.DIRETOR_PROJECTS_DIR;
 const bridgeCall = async (method, params = {}) => {
   for (let i = 0; i < 100 && !existsSync(bridgeFile); i++) await new Promise((r) => setTimeout(r, 100));
@@ -191,6 +198,7 @@ const bridgeCall = async (method, params = {}) => {
   });
   return (await res.json()).result;
 };
+// @fim-comum
 await page.waitForSelector('[data-testid=projects-home]', { timeout: 15_000 });
 await page.waitForSelector('[data-testid=projects-empty]', { timeout: 10_000 });
 const homeStart = await ev(() => ({ open: window.__diretor.projects.isOpen(), editorInert: document.querySelector('.app')?.hasAttribute('inert') }));
@@ -608,9 +616,11 @@ check('aplicar direto começa ligado e o projeto vazio oferece os formatos pront
 }
 await ev(() => window.__diretor.session.updateSettings({ autoApply: false }));
 
+// @comum
 const info = await ev(() => window.diretor.appInfo());
 // No Windows, maiúsculas e minúsculas no caminho não importam.
 const samePath = (a, b) => (process.platform === 'win32' ? resolve(a).toLowerCase() === resolve(b).toLowerCase() : resolve(a) === resolve(b));
+// @fim-comum
 if (installed) {
   const unpacked = (p) => /[\\/]app\.asar\.unpacked[\\/]/.test(p) && existsSync(p);
   check(
@@ -623,7 +633,9 @@ if (installed) {
 }
 
 // Conectar ao Claude Desktop pelo botão do painel do Claude.
-let claudeEntry = { command: process.execPath, args: ['dist/mcp/server.cjs'] };
+// @comum
+let claudeEntry = info.mcp; // o servidor que vem com o app; o botão Conectar, logo abaixo, grava este mesmo
+// @fim-comum
 if (claudeDirs.length) {
   // O Claude Desktop agora é a alternativa: o cartão abre pelo botão no fim do painel.
   await page.click('[data-testid=desktop-toggle]');
@@ -931,9 +943,11 @@ await ev(() => {
 
 // 2. Claude Desktop (simulado por um cliente MCP real) propõe a animação. Ele inicia o servidor
 // exatamente como o botão Conectar gravou (o executável do Diretor rodando como Node).
+// @comum
 const client = new Client({ name: 'e2e', version: '1' });
 await client.connect(new StdioClientTransport({ command: claudeEntry.command, args: claudeEntry.args, env: { ...process.env, ...claudeEntry.env, DIRETOR_BRIDGE_FILE: bridgeFile } }));
 const tool = async (name, args = {}) => JSON.parse((await client.callTool({ name, arguments: args })).content[0].text);
+// @fim-comum
 const ctx = await tool('get_context');
 check('Claude lê a seleção (modo econômico)', ctx.selection?.[0]?.id === 'ttl_e2e', `${JSON.stringify(ctx).length} bytes`);
 const inspiration = await client.callTool({
@@ -1137,6 +1151,7 @@ await ev(() => {
 const ctx3 = await tool('get_context');
 const p3 = await tool('propose_edit', { requestId: 'e2e-3', baseRevision: ctx3.revision, title: 'Esperar decisão', steps: [{ label: 'Entrada', ops: [{ op: 'animate', clipId: 'ttl_e2e', preset: 'fadeIn' }] }] });
 const waiters = () => ev(() => window.__diretor.session.waiters.length);
+// @comum
 const until = async (cond) => {
   for (let i = 0; i < 100; i++) {
     if (await cond()) return true;
@@ -1144,6 +1159,7 @@ const until = async (cond) => {
   }
   return false;
 };
+// @fim-comum
 const stopper = new AbortController();
 const waiting = client.callTool({ name: 'get_proposal', arguments: { proposalId: p3.id, waitSeconds: 30, sinceVersion: p3.version } }, undefined, { signal: stopper.signal }).catch(() => 'cancelado');
 const started = await until(async () => (await waiters()) === 1);
@@ -1347,6 +1363,7 @@ check('MP4 marcado como BT.709', /bt709/.test(probe), /Video: .*/.exec(probe)?.[
 // Prévia x exportação, e as duas x quadro exato do original. O clipe começa em 1 s do
 // original, então o quadro f da linha do tempo deve mostrar o quadro 30 + f do arquivo.
 // Inclui quadros que não são múltiplos de 3 (onde 1/30 não é exato em ponto flutuante).
+// @comum
 const COUNTER = '100:34:2:2'; // número do quadro escrito pelo testsrc2
 const srcPng = (n) => {
   const png = join(out, `original-q${n}.png`);
@@ -1355,6 +1372,7 @@ const srcPng = (n) => {
 };
 // PSNR do contador contra os quadros n-1, n e n+1 do original: o do meio ganha com folga.
 const best = (v) => v[1] > v[0] + 3 && v[1] > v[2] + 3;
+// @fim-comum
 for (const f of [2, 3, 5, 8, 18, 36, 44, 60, 101, 117]) {
   await ev((tt) => window.__diretor.playback.seek(tt), f / 30);
   await settled();
@@ -1388,9 +1406,12 @@ check(
 );
 
 // Temporários da exportação (o destino só é trocado quando o MP4 fica pronto).
+// @comum
 const leftovers = () => readdirSync(out).filter((f) => f.includes('.diretor-'));
+// @fim-comum
 const contents = (f) => (existsSync(f) ? readFileSync(f, 'utf8') : null);
 // ffmpeg ainda rodando (preso esperando quadros depois de cancelar, por exemplo).
+// @comum
 const ffmpegRunning = () => {
   if (process.platform === 'win32') {
     const r = spawnSync('tasklist', ['/FI', 'IMAGENAME eq ffmpeg.exe', '/NH', '/FO', 'CSV'], { encoding: 'utf8' });
@@ -1399,6 +1420,7 @@ const ffmpegRunning = () => {
   const r = spawnSync('pgrep', ['-x', 'ffmpeg'], { encoding: 'utf8' });
   return (r.stdout || '').split('\n').filter(Boolean).length;
 };
+// @fim-comum
 
 // Cancelar no meio: para logo, não deixa MP4 pela metade e não mexe no arquivo que já existia no destino.
 const cancelOut = join(out, 'cancelado.mp4');
@@ -1630,6 +1652,7 @@ await ev(() => window.__diretor.session.undo());
 
 // As chaves do pedido (Aplicar direto, Modo econômico, Completar pedido, Roteiro antes) ficam
 // num menu, no botão Pedido ao lado do microfone: abre, liga ou desliga e fecha.
+// @comum
 const openChatOptions = async () => {
   if (!(await page.$('[data-testid=chat-options-menu]'))) await page.click('[data-testid=chat-options]');
   await page.waitForSelector('[data-testid=chat-options-menu]');
@@ -1643,6 +1666,7 @@ const chatOption = async (id) => {
   await page.click(`[data-testid=${id}]`);
   await closeChatOptions();
 };
+// @fim-comum
 // Modelo e raciocínio: o botão Modelo, ao lado do Pedido, abre um menu; escolher já vale e fecha o menu.
 const openModelMenu = async () => {
   if (!(await page.$('[data-testid=ai-model-menu]'))) await page.click('[data-testid=ai-model-btn]');
@@ -1666,7 +1690,9 @@ const pickEffort = async (id) => {
 const modelBtn = async () => ((await page.textContent('[data-testid=ai-model-btn]')) ?? '').trim();
 const modelPref = (k) => ev((kk) => JSON.parse(localStorage.getItem('diretor.ia.modelo') ?? 'null')?.prefs?.[kk] ?? { model: 'default', effort: 'auto' }, k);
 // Sem a linha "Claude pronto": o painel diz numa marca se achou o programa (ready), se está trabalhando (busy)...
+// @comum
 const aiReady = () => page.waitForFunction(() => document.querySelector('[data-testid=chat-panel]')?.dataset.ai === 'ready', null, { timeout: 15_000 });
+// @fim-comum
 
 // Modo econômico: um clique desliga e outro liga de novo, sem painel e sem números em KB no chat.
 await openChatOptions();
@@ -1725,6 +1751,7 @@ const guideNow = () =>
 
 // Chat dentro do Diretor: a mensagem vai para o Claude Code (aqui, o simulado), que usa o
 // servidor do Diretor e deixa a edição como rascunho. Com imagem, e retomando a mesma conversa.
+// @comum
 const iaCalls = () => (existsSync(iaLog) ? readFileSync(iaLog, 'utf8').trim().split('\n').filter(Boolean).map((l) => JSON.parse(l)) : []);
 const discardOpen = async () => {
   if (await ev(() => !!window.__diretor.session.openProposal)) {
@@ -1732,6 +1759,7 @@ const discardOpen = async () => {
     await page.waitForFunction(() => !window.__diretor.session.openProposal, null, { timeout: 10_000 });
   }
 };
+// @fim-comum
 await discardOpen();
 await ev(() => window.__diretor.session.setSelection({ clipIds: ['ttl_e2e'] }));
 await aiReady();
@@ -2553,6 +2581,7 @@ check('as abas do chat dizem só Claude e Codex (sem "Reserva")', JSON.stringify
 }
 
 // ---------- Entrega 1: dividir e apagar trecho ----------
+// @comum
 const freshProject = (name) =>
   ev((n) => {
     const s = window.__diretor.session;
@@ -2564,6 +2593,25 @@ const freshProject = (name) =>
     p.tracks = p.tracks.map((t) => ({ ...t, hidden: false, locked: false }));
     s.load(p, null);
   }, name);
+/** O começo de uma parte que roda sozinha: projeto novo, rascunho ligado (como o roteiro inteiro) e o vídeo de teste. */
+async function startPart() {
+  await page.getByTestId('projects-new').click();
+  await page.getByRole('dialog', { name: /Novo projeto/ }).getByTestId('format-auto').click();
+  await page.waitForFunction(() => window.__diretor.projects.isOpen() && !window.__diretor.projects.isHome() && !!window.__diretor.session.filePath, null, { timeout: 10_000 });
+  await ev(() => window.__diretor.session.updateSettings({ autoApply: false }));
+  await videoProject('Parte');
+}
+/** Um projeto só com o vídeo de teste inteiro e um título: o ponto de partida das partes do roteiro. */
+const videoProject = async (name) => {
+  await freshProject(name);
+  await ev((f) => window.__diretor.importPaths([f]), src);
+  await page.waitForFunction(() => window.__diretor.session.project.clips.length === 1);
+  await ev(() => {
+    window.__diretor.session.dispatch([{ op: 'addClip', clip: { kind: 'title', text: 'PARTE', start: 0, duration: 3 } }]);
+    window.__diretor.session.dirty = false;
+  });
+};
+// @fim-comum
 const e1State = () =>
   ev(() => {
     const p = window.__diretor.session.project;
@@ -2797,7 +2845,6 @@ await page.keyboard.press('i');
 await ev(() => window.__diretor.playback.seek(3.5));
 await page.keyboard.press('o');
 const marksOn = await ev(() => !document.querySelector('[data-testid=delete-range]').disabled);
-const cortesProject = await ev(() => window.__diretor.session.project);
 await freshProject('Marcas');
 const marksGone = await ev(() => ({
   disabled: document.querySelector('[data-testid=delete-range]').disabled,
@@ -2842,7 +2889,9 @@ const pedOk = pedExp.ok && Math.abs(pedSecs - 24.02) < 0.1 && /Audio:/.test(pedP
 check('exporta 300 pedaços: duração certa, som contínuo e nenhum temporário sobrando', pedOk, `${((Date.now() - tExp) / 1000).toFixed(1)} s; ${pedSecs} s; ${pedExp.error ?? ''}`);
 dropIfOk(pedOut, pedOk);
 
+// @comum
 const nextFrame = () => ev(() => new Promise((r) => requestAnimationFrame(() => r())));
+// @fim-comum
 const zoomPps = () => ev(() => 2 ** Number(document.querySelector('[data-testid=zoom]').value));
 // Leva o zoom ao mínimo ou ao máximo como o controle deslizante faz.
 const setZoom = (end) =>
@@ -3056,6 +3105,7 @@ const ytRunning = () => {
 };
 // A caixa de um elemento depois que ele parou de andar: duas medidas iguais, com 100 ms entre elas. Serve para pegar com o
 // mouse algo cuja posição depende de uma área medida (a tela mede, desenha de novo e só então a peça fica no lugar).
+// @comum
 const stableBox = async (sel) => {
   let prev = null;
   for (let i = 0; i < 40; i++) {
@@ -3073,6 +3123,7 @@ const untilMs = async (cond, ms) => {
   }
   return false;
 };
+// @fim-comum
 const analyzeLink = async (url) => {
   await page.fill('[data-testid=dl-url]', url);
   await page.press('[data-testid=dl-url]', 'Enter');
@@ -5006,6 +5057,7 @@ await ev(() => {
   window.__diretor.session.dirty = false;
 });
 
+// @parte 2 com-projeto
 // ---------- Tela Cor (Shift+4): looks, básico, rodas, curvas, LUT e medidores ----------
 // Projeto novo 640x360: um quadro parado do testsrc2 (3 s) e barras de cor (2 s), com um título por cima.
 // Imagens paradas: o quadro da prévia e o da exportação são o mesmo, sem depender do quadro exato.
@@ -8613,6 +8665,7 @@ await ev(() => {
   });
 }
 
+// @parte 3 com-projeto
 // ---------- Alças na prévia (tela Editar): tamanho pelos cantos, giro pela bolinha, Giro nas Propriedades e salvar quadro ----------
 // O vídeo do contador num projeto 1280x720 com um título no meio, escolhido.
 await ev(() => {
@@ -8936,12 +8989,14 @@ await ev(() => {
 });
 await ev((f) => window.__diretor.importPaths([f]), src);
 await page.waitForFunction(() => window.__diretor.session.project.clips.length === 1);
+// @comum
 const keyAt = async (key, t) => {
   if (t !== undefined) await ev((x) => window.__diretor.playback.seek(x), t);
   await ev(() => document.activeElement?.blur());
   await page.keyboard.press(key);
   await page.waitForTimeout(60);
 };
+// @fim-comum
 const vids = () => ev(() => window.__diretor.session.project.clips.filter((c) => c.kind === 'video').sort((a, b) => a.start - b.start).map((c) => [c.start, c.duration, c.in, c.freeze === true]));
 await keyAt('Control+d', 2);
 const kd = await vids();
@@ -11326,10 +11381,10 @@ await ev(() => {
   });
 }
 
-// A exportação interrompida do fim precisa de vídeo: volta ao projeto dos cortes.
-await ev((p) => window.__diretor.session.load(p, null), cortesProject);
-dropIfOk(pedacos, pedOk);
+// A exportação interrompida do fim precisa de vídeo.
+await videoProject('Com vídeo');
 
+// @parte 4 com-projeto
 // ---------- Aba Camadas (tela Editar): o que a IA fez, por etapa, com atalhos; zoom pela pinça do touchpad ----------
 {
   await ev(() => window.__diretor.pages.set('editar'));
@@ -15803,6 +15858,7 @@ await app.close();
   writeFileSync(join(out, 'resultado.json'), JSON.stringify(results, null, 2));
 }
 
+// @parte 5 sem-app
 // ---------- Tela Título e thumb (Shift+7): títulos, ideias, imagens pelo Codex, recorte e a thumb editável ----------
 {
   // O cenário que o "Codex" entrega, e uma pessoa que o modelo de mentira reconhece (o que é vermelho é pessoa).
@@ -18223,6 +18279,7 @@ await app.close();
   writeFileSync(join(out, 'resultado.json'), JSON.stringify(results, null, 2));
 }
 
+// @parte 6 sem-app
 // ---------- O Diretor no celular: ligar a conta, o QR code, pedir, a IA editar sozinha, o vídeo leve e a volta ----------
 // A Cloudflare é de mentira (scripts/caixa-simulada.mjs), mas roda o programa que o Diretor manda de verdade para ela.
 {
@@ -18634,6 +18691,7 @@ await app.close();
   writeFileSync(join(out, 'resultado.json'), JSON.stringify(results, null, 2));
 }
 
+// @resultado
 const failed = results.filter((r) => !r.ok);
 console.log(`\n${results.length - failed.length}/${results.length} verificações passaram.${skipped.length ? ` ${skipped.length} pulada(s) neste sistema: ${skipped.join('; ')}.` : ''}`);
 process.exit(failed.length ? 1 : 0);

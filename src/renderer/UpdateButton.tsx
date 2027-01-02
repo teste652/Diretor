@@ -91,8 +91,8 @@ export function UpdateButton({ place }: { place: 'home' | 'editor' }) {
     : s.phase === 'error'
       ? `Procurar versão nova do Diretor. A última procura não deu certo: ${s.message}`
       : s.phase === 'latest'
-        ? `Procurar versão nova do Diretor. Você está na versão mais nova (procurou ${ago(s.at)}). Ele também procura sozinho ao abrir e de meia em meia hora.`
-        : 'Procurar versão nova do Diretor. Ele também procura sozinho ao abrir e de meia em meia hora.';
+        ? `Procurar versão nova do Diretor. Você está na versão mais nova (procurou ${ago(s.at)}). Ele também procura sozinho ao abrir e a cada 10 minutos.`
+        : 'Procurar versão nova do Diretor. Ele também procura sozinho ao abrir e a cada 10 minutos.';
   return (
     <button
       type="button"
