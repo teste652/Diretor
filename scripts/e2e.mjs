@@ -16933,6 +16933,13 @@ await app.close();
     semAviso && daMidia.origem.tipo === 'midia' && daMidia.avaliacao_parcial === false && nota(daMidia, 'H6').nota === 'passou' && daMidia.fatos.audio_analisado === true && daMidia.fatos.medidos.textos === null && daMidia.fatos.textos_lidos[0]?.texto === 'OLÁ' && daMidia.limites.some((l) => /lido pela IA nos quadros/.test(l)) && daMidia.video.publico_informado === 'teste de recusa' && existsSync(meu),
     JSON.stringify({ parcial: daMidia.avaliacao_parcial, h6: nota(daMidia, 'H6'), limites: daMidia.limites }),
   );
+  // Com os critérios que vêm com o Diretor (0.3.6 em diante), a fala já é pergunta ao criador, sem trocar arquivo.
+  const perguntaEmbutida = { tela: await T('filter-ask').count(), faltaOuvir: await T('filter-waiting').textContent({ timeout: 2000 }).catch(() => null), perguntas: daMidia.perguntas };
+  check(
+    'Filtro, critérios que vêm com o Diretor: a fala (V2) já é pergunta ao criador, fica fora das notas da IA e, sem resposta, a avaliação mostra "falta ouvir"',
+    perguntaEmbutida.tela === 1 && /falta ouvir/.test(perguntaEmbutida.faltaOuvir ?? '') && daMidia.perguntas?.length === 1 && daMidia.perguntas[0].codigo === 'V2' && daMidia.perguntas[0].resposta === null && !nota(daMidia, 'V2') && daMidia.versao_filtro === embutido.versao,
+    JSON.stringify(perguntaEmbutida),
+  );
   await foto('4-refazer');
   await T('filter-limits').scrollIntoViewIfNeeded();
   await foto('4b-notas');
