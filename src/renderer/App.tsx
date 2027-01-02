@@ -1,5 +1,5 @@
 import { settled } from '../core/attach';
-import { findClip } from '../core/model';
+import { findClip, videoKind } from '../core/model';
 import { evalClipProp } from '../core/properties';
 import { useEffect, useRef, useState, useSyncExternalStore } from 'react';
 import { connectBridge } from './bridgeClient';
@@ -34,12 +34,13 @@ import { ExportPage, queueExport } from './ExportPage';
 import { exportQueue, useExportQueue } from './exportQueue';
 import { MediaPage } from './MediaPage';
 import { CoverPage } from './CoverPage';
+import { PlanPage } from './PlanPage';
 import { studio } from './coverStudio';
 import { LeftPanel, type LeftTab, importPaths, removeMediaFromProject } from './MediaPanel';
 import { layersPick } from './LayersPanel';
 import { MomentsPage } from './MomentsPage';
 import { moments } from './momentsStudio';
-import { PAGES, isEditing, pages, usePage } from './pages';
+import { PAGES, inKind, isEditing, pages, usePage } from './pages';
 import { compareCompositors, Preview, previewPool, previewSettled, previewState, shuttle, togglePlay } from './Preview';
 import { isPreviewFullscreen } from './FullscreenPreview';
 import { frameZoomKey } from './frameZoom';
@@ -300,12 +301,12 @@ export function App() {
       // Shift+1, Shift+2...: troca de tela (pelo código da tecla, que não muda com o layout do teclado).
       const digit = /^Digit([1-9])$/.exec(e.code)?.[1];
       if (digit && e.shiftKey && !mod && !e.altKey) {
-        const target = pages.byKey(Number(digit));
+        const target = pages.byKey(Number(digit), videoKind(session.project));
         if (target) (e.preventDefault(), pages.set(target));
         return;
       }
-      // Nas telas Título e thumb e Melhores momentos: desfazer e refazer (as setas e o Delete são da thumb).
-      if (pages.get() === 'capa' || pages.get() === 'momentos') {
+      // Nas telas Título e thumb, Roteiro e Melhores momentos: desfazer e refazer (as setas e o Delete são da thumb).
+      if (pages.get() === 'capa' || pages.get() === 'roteiro' || pages.get() === 'momentos') {
         if (mod && key === 'z' && !e.shiftKey) (e.preventDefault(), session.undo());
         else if (mod && (key === 'y' || (e.shiftKey && key === 'z'))) (e.preventDefault(), session.redo());
         return;
@@ -460,6 +461,7 @@ export function App() {
           </button>
         </div>
         {page === 'capa' && <CoverPage />}
+        {page === 'roteiro' && <PlanPage />}
         {page === 'momentos' && <MomentsPage />}
         {page === 'midia' && <MediaPage />}
         {page === 'exportar' && <ExportPage />}
@@ -507,11 +509,12 @@ const placeOnScreen = (id: string, t: number) => {
 window.__diretor = { autonomy, phoneStudio, phoneTimes, moments, styles, shortFilter, session, playback, placeOnScreen, maskBoxing, groupClipping, shadowKeeping, gpuBusyCheck, maskCropping, matteSharing, lumaMatte, softMask, saveFrameImage, fileWatch, missingFiles, relinkMedia, voice, autoCaptions, loadStt, importPaths, exportProject, cancelExport, exportQueue, queueExport, saveNow, saveCopy, openProject, projects, chatRooms, createNew, showProjects, flushProjects, refreshProjects, updateThumb, addCaptionAtPlayhead, previewSettled, pages, proxies, previewPool, renderCache, previewState, compareCompositors, waves, colorActions, transitionPass, effectPass, motionActions, scene3dPass, imagePool, tracking, solving, edgeTracking, edgeChecks, cutouts, erases, timelineView, marks, loopPlay, downloads, downloadsActions: { analyze: analyzeLink, enqueueCurrent, cancel: cancelDownload, retry: retryDownload, switchQuality, updateSettings: updateDownloadSettings } };
 
 /**
- * As áreas (Título e thumb, Melhores momentos, Mídia e Baixar e Editar). Dentro do Editar, ao lado dele, os modos: Áudio, Cor e Motion
+ * As áreas (Título e thumb ou, no vídeo curto, Roteiro; Melhores momentos, Mídia e Baixar e Editar). Dentro do Editar, ao lado dele, os modos: Áudio, Cor e Motion
  * 3D. Exportar é o botão azul da direita. Cada uma tem um Shift+número, e a que tem download em andamento mostra quantos.
  */
 function PageTabs() {
   const page = usePage();
+  const kind = videoKind(useSession().project);
   const cover = useSyncExternalStore(studio.subscribe, studio.get);
   const mm = useSyncExternalStore(moments.subscribe, moments.get);
   const d = useSyncExternalStore(downloads.subscribe, downloads.get);
@@ -526,7 +529,7 @@ function PageTabs() {
       aria-current={page === p.id ? 'page' : undefined}
       onClick={() => pages.set(p.id)}
     >
-      {p.id === 'capa' ? Icon.image : p.id === 'momentos' ? Icon.spark : p.id === 'midia' ? Icon.download : p.id === 'editar' ? Icon.scissors : null}
+      {p.id === 'capa' ? Icon.image : p.id === 'roteiro' ? Icon.pencil : p.id === 'momentos' ? Icon.spark : p.id === 'midia' ? Icon.download : p.id === 'editar' ? Icon.scissors : null}
       {p.id === 'momentos' ? (
         <>
           <span className="tab-long">{p.label}</span>
@@ -542,7 +545,7 @@ function PageTabs() {
   );
   return (
     <nav className="pages nodrag" aria-label="Telas">
-      {PAGES.filter((p) => p.id === 'capa' || p.id === 'momentos' || p.id === 'midia').map(tab)}
+      {PAGES.filter((p) => ['capa', 'roteiro', 'momentos', 'midia'].includes(p.id) && inKind(p.id, kind)).map(tab)}
       <div className={`page-edit${editing ? ' open' : ''}`}>{PAGES.filter((p) => p.id === 'editar' || (editing && p.inEdit)).map(tab)}</div>
     </nav>
   );

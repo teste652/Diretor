@@ -4,6 +4,10 @@ Este arquivo registra mudanças para quem usa o Diretor e para continuar o traba
 
 ## Ainda não publicado
 
+- **Tela Roteiro, nos projetos curtos** (no lugar da aba Título e thumb; a capa continua na tela **Exportar**). O plano do vídeo antes de montar: a dúvida que ele abre, a resposta, e uma linha para Hook, Primeira prova, Desenvolvimento, Resposta e Fecho, com o que se fala, o que aparece e o texto na tela.
+  - Clique em qualquer texto para mudar, ou peça o roteiro no chat. O tempo de cada linha sai do trecho da gravação ou, sem ela, é estimado pela fala. Ctrl+Z desfaz.
+  - **Conferir** passa o roteiro pelo Filtro de Vídeos Curtos. Nada disso mexe na linha do tempo.
+  - Para a IA: a operação `setShortPlan` e `include: ["roteiro"]` no `get_context`.
 - **Novo projeto: Curto ou Longo.** A escolha vem primeiro e mostra os formatos de cada um (**Outros** mostra todos).
   - No **Curto**, o Diretor não pede mais título e thumb: nem no Novo projeto, nem no resumo do chat, nem pela IA de fora. No **Longo**, continua como antes.
   - Projetos que já existem não mudam: em pé, quadrado, retrato e 4:3 contam como curto, e deitado conta como longo. Para trocar, clique no formato, ao lado do nome do projeto.
@@ -12,6 +16,7 @@ Este arquivo registra mudanças para quem usa o Diretor e para continuar o traba
   - **Botão "Conferir com mais 2 leituras"**, junto do veredito, logo depois de avaliar: a IA lê mais duas vezes o que já foi medido, sem medir de novo, e a avaliação continua a mesma, agora com as 3 leituras. Ele aparece enquanto o Diretor está aberto na avaliação que acabou de fazer.
   - Também dá para pedir no chat da IA ("confere esse vídeo com 3 leituras"). Gasta e demora cerca de 3 vezes mais. Se a IA falhar no meio, tentar de novo continua das leituras já prontas.
   - Para a IA: `leituras: 3` em `check_short_video` e `check_short_script`; a resposta traz `leituras` (o veredito de cada leitura e os critérios divididos).
+- **Filtro de Vídeos Curtos, critérios 0.3.7:** o arquivo de critérios que vem com o Diretor ganha três regras no roteiro de criação, tiradas do teste dos 2 planos em texto: testar só hook e entrega antes de fechar o plano e preferir menos cortes na fala; imagem criada não mostra a frase antes da voz; imagem criada vale como primeira prova se mostra a situação do hook (rótulo ou palavra solta não vale). A avaliação de vídeos e de roteiros não muda.
 - **Filtro de Vídeos Curtos, critérios 0.3.6:** o Diretor passa a vir com a versão 0.3.6 do arquivo de critérios, que passou na rodada final (o vídeo de referência continuou "pronto" nas 3 rodadas).
   - **A fala agora pesa:** em vídeo com fala, o Diretor pergunta a você, depois de ouvir o vídeo inteiro, se a fala soa natural. "Não" dá "ajustar" com o aviso "Não poste antes de corrigir a fala". A IA não dá essa nota.
   - **Repetição:** frase repetida que pode sair inteira, sem o resto perder sentido, passa a dar "faltou". As correções nunca sugerem corte no meio de uma frase.
@@ -53,6 +58,8 @@ Este arquivo registra mudanças para quem usa o Diretor e para continuar o traba
 - **Diretor no celular: quantas capas.** As sugestões da IA saem na quantidade escolhida, de 1 a 6.
 - **Diretor no celular: Ajustar uma capa.** Numa capa aberta, a pessoa diz em palavras o que mudar e recebe uma capa nova ao lado da de antes. As sugestões também esperam um contador chegar ao número final: nada de 999.989 no lugar de 1.000.000.
 - **Diretor no celular: barrinha de andamento** em toda espera do notebook, junto com o que ele está fazendo.
+- **Diretor no celular: quem edita um projeto novo.** "Eu marco antes" (já escolhido) cria o projeto com o material e espera as marcações, com o pedido e o estilo já guardados; "IA edita sozinha" começa a primeira edição na hora. Antes, escolher um estilo já fazia a IA começar.
+- **Diretor no celular: o envio do projeto novo aparece no toque.** A tela "Criando o seu projeto" mostra a barrinha andando o tempo todo, dá para cancelar ou continuar de onde parou, e o projeto abre sozinho quando nasce. Antes, a tela parecia travada.
 - **Diretor no celular: telas sem textos explicativos.**
 - **Diretor no celular: acompanhar a edição.** Enquanto a IA edita, o celular mostra as últimas etapas e uma imagem de como o vídeo está ficando. O vídeo novo aparece sozinho quando fica pronto.
 - **Diretor no celular: Novo projeto**, no pé da tela: nome, formato (os mesmos do computador: 9:16, 16:9, 9:16 com 4:3, 1:1 e 4:5), o que você quer no vídeo, estilo, vídeos, fotos e sons do celular (até 20 arquivos e 1,5 GB por vez) e um link.

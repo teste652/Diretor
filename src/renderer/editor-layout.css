@@ -86,12 +86,12 @@
   color: var(--accent);
   border-color: var(--accent);
 }
-.main.is-compact:not(.on-editar) > :is(.media-page, .export-page, .audio-page, .color-page, .motion-page, .chat-panel) {
+.main.is-compact:not(.on-editar) > :is(.plan-page, .media-page, .export-page, .audio-page, .color-page, .motion-page, .chat-panel) {
   grid-area: work;
   min-width: 0;
 }
 .main.is-compact:not(.on-editar):not([data-compact-panel="chat"]) > .chat-panel,
-.main.is-compact:not(.on-editar)[data-compact-panel="chat"] > :is(.media-page, .export-page, .audio-page, .color-page, .motion-page) {
+.main.is-compact:not(.on-editar)[data-compact-panel="chat"] > :is(.plan-page, .media-page, .export-page, .audio-page, .color-page, .motion-page) {
   display: none;
 }
 .main.on-editar.is-compact { grid-template-areas: "controls" "preview"; }

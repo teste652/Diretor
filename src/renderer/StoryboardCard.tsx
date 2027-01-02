@@ -158,7 +158,7 @@ function SceneThumb({ scene, index, sb, live }: { scene: StoryScene; index: numb
 }
 
 const urlOf = new WeakMap<HTMLCanvasElement, string>();
-function canvasUrl(c: HTMLCanvasElement): string {
+export function canvasUrl(c: HTMLCanvasElement): string {
   let u = urlOf.get(c);
   if (!u) {
     u = c.toDataURL('image/jpeg', 0.8);
