@@ -1,4 +1,5 @@
 import { dragToOwn, groupMembers, groupOf, isGroup, settled } from '../core/attach';
+import { figureOf } from '../core/figureInfo';
 import { useCallback, useEffect, useLayoutEffect, useRef, useState, useSyncExternalStore } from 'react';
 import { fontsReady, onFontsLoaded } from './fonts';
 import { isLayer3DKind, type AnimProp, type Clip, type ImageClip, type Layer3DClip, type Project, type VideoClip, findClip, in3D, projectDuration } from '../core/model';
@@ -1164,7 +1165,10 @@ export function Preview() {
     if (!hit) return;
     // Numa camada de um grupo, os dois cliques entram no grupo e escolhem a camada.
     if (hit.kind !== 'title' && hit.kind !== 'caption') {
-      if (groupOf(p, hit)) session.setSelection({ clipIds: [hit.id] });
+      // Num personagem dentro de uma cena, entram um de cada vez: a pessoa e, com ela já escolhida, a parte.
+      const person = figureOf(p, hit);
+      const step = person && groupOf(p, person) && !session.selection.clipIds.includes(person.id) ? person : hit;
+      if (groupOf(p, hit)) session.setSelection({ clipIds: [step.id] });
       return;
     }
     if (session.view.tracks.find((t) => t.id === hit.trackId)?.locked) return;
@@ -1966,7 +1970,10 @@ function groupToPick(p: Project, hit: Clip): Clip {
   for (let g = groupOf(p, hit); g && g !== top; g = groupOf(p, g)) top = g;
   if (!top) return hit;
   const inside = new Set(groupMembers(p, top.id).map((c) => c.id));
-  return session.selection.clipIds.some((id) => inside.has(id)) ? hit : top;
+  if (!session.selection.clipIds.some((id) => inside.has(id))) return top;
+  // Numa cena com gente, lá dentro o clique pega a pessoa inteira; as partes dela, só com uma delas já escolhida.
+  const person = figureOf(p, hit);
+  return person && person !== top && !session.selection.clipIds.some((id) => id !== person.id && figureOf(p, findClip(p, id)) === person) ? person : hit;
 }
 
 /**
@@ -1981,9 +1988,12 @@ function selectionBox(p: Project, id: string, time: number, canvas: HTMLCanvasEl
   const frames = (v: VideoClip) => previewPool.current?.frame(v) ?? previewPool.current?.videoSize(v) ?? null;
   const images = imageGetter(p);
   if (isGroup(c)) {
-    // Grupo: a caixa em volta de todas as camadas dele que estão na tela.
+    // Grupo: a caixa em volta de todas as camadas dele que estão na tela. As contas do projeto inteiro são feitas uma vez
+    // só, e os grupos de dentro ficam de fora (as camadas deles já estão na lista): numa cena com gente são centenas.
+    const q = settled(p, c, time).p;
     const all = groupMembers(p, c.id).flatMap((m) => {
-      const b = selectionBox(p, m.id, time, canvas, k, offX, offY);
+      if (isGroup(m)) return [];
+      const b = selectionBox(q, m.id, time, canvas, k, offX, offY);
       return b ? [boxAround(b)] : [];
     });
     if (!all.length) return null;

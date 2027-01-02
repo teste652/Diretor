@@ -3,9 +3,9 @@
 
 import type { Clip, Project, ShapeClip } from './model';
 
-export const MOVE_IDS = ['falar', 'acenar', 'parado', 'andar', 'pastar', 'abaixar', 'vento', 'passear'] as const;
+export const MOVE_IDS = ['falar', 'ouvir', 'acenar', 'parado', 'andar', 'pastar', 'abaixar', 'vento', 'passear'] as const;
 export type MoveId = (typeof MOVE_IDS)[number];
-export const MOVE_LABEL: Record<MoveId, string> = { falar: 'Falar', acenar: 'Acenar', parado: 'Respirar', andar: 'Andar', pastar: 'Pastar', abaixar: 'Abaixar a cabeça', vento: 'Vento', passear: 'Passear' };
+export const MOVE_LABEL: Record<MoveId, string> = { falar: 'Falar', ouvir: 'Ouvir', acenar: 'Acenar', parado: 'Respirar', andar: 'Andar', pastar: 'Pastar', abaixar: 'Abaixar a cabeça', vento: 'Vento', passear: 'Passear' };
 
 /** O ajuste de um movimento pronto. O trecho dele são os próprios pontos de animação (src/core/figureMoves.ts). */
 export type MoveLook = {
@@ -24,6 +24,8 @@ export interface FigureInfo {
   colors?: Record<string, string>;
   /** O ajuste de cada movimento, pela etiqueta dos pontos dele ("falar", "falar 2"...). */
   moves?: Record<string, MoveLook>;
+  /** Entrou virada: a luz e a sombra de lado estão trocadas nos planos. */
+  flip?: true;
 }
 /** A junta: o papel e a ponta (px, a partir do ponto em que ela gira). */
 export interface JointInfo {
@@ -48,7 +50,7 @@ const num = (v: unknown, a: number, b: number, d: number) => (typeof v === 'numb
 export const FORCE = [0.1, 3] as const;
 export const SPEED = [0.3, 3] as const;
 const HEX = /^#[0-9a-f]{6}$/i;
-const NAME = /^[a-z][a-z0-9_-]{0,39}$/i;
+const NAME = /^[a-z][a-z0-9_-]{0,59}$/i;
 
 /** O movimento de uma etiqueta de pontos ("falar 2" é um Falar); undefined: não é de figura. */
 export const moveOfTag = (tag: string | undefined): MoveId | undefined => {
@@ -65,7 +67,7 @@ export function readFigure(raw: unknown): FigureInfo | null {
   if (!r || typeof r !== 'object' || typeof r.id !== 'string' || !NAME.test(r.id)) return null;
   const colors = Object.fromEntries(Object.entries(r.colors ?? {}).filter(([k, v]) => NAME.test(k) && typeof v === 'string' && HEX.test(v)));
   const moves = Object.fromEntries(Object.entries(r.moves ?? {}).flatMap(([k, v]) => (moveOfTag(k) ? [[k, readLook(v)]] : [])));
-  return { id: r.id, ...(Object.keys(colors).length ? { colors } : {}), ...(Object.keys(moves).length ? { moves } : {}) };
+  return { id: r.id, ...(Object.keys(colors).length ? { colors } : {}), ...(Object.keys(moves).length ? { moves } : {}), ...(r.flip === true ? { flip: true as const } : {}) };
 }
 export function readJoint(raw: unknown): JointInfo | null {
   const r = raw as Partial<JointInfo> | undefined;

@@ -4,6 +4,23 @@ Este arquivo registra mudanças para quem usa o Diretor e para continuar o traba
 
 ## Ainda não publicado
 
+- **Estilo "Recorte de papel": ilustrar o que você fala** (Mídia › **Estilos** › **Recorte de papel**). Você grava falando, diz qual parte quer ver ilustrada e a IA põe a cena animada por cima, com a sua voz continuando.
+  - **Peça do seu jeito:** "ilustra a parte em que eu falo de Jesus no meio do povo". A IA acha o trecho pela fala, monta a cena, acerta os avisos e confere as imagens antes de dizer que está pronto.
+  - **Cenas prontas**, para vídeo deitado e em pé, no campo ou no deserto: Falando ao povo, Pastor e ovelhas, Caminhando e Conversa a dois. Um clique põe na agulha; esticar ou encurtar a ponta refaz os movimentos no tamanho novo.
+  - **Personagens novos sempre no mesmo traço e na mesma luz:** cabelo, barba, véu, pano, coroa, capacete, manto, cajado, sentado, de costas, mulher, homem e criança se combinam, com a cor que você quiser.
+  - **Movimento novo, Ouvir:** quem ouve respira, vira a cabeça e concorda de vez em quando.
+  - **Conferência da cena:** a IA recebe um aviso quando um rosto fica tapado, uma mão encosta em alguém, uma cabeça sai do quadro ou duas pessoas se mexem iguais.
+  - **Mexer numa pessoa só:** dois cliques nela, na prévia. A cena ocupa uma barra só na linha do tempo.
+  - Os **personagens saíram do Adicionar** e agora ficam dentro deste estilo, com as regras dele em outra aba.
+  - Para a IA: `addScene`, `pessoa-...` e `inside` no `addFigure`, e `warnings` no `propose_edit`.
+- **Prévia mais leve com muitas camadas:** uma cena cheia de gente toca mais de duas vezes mais rápido, e escolher um grupo com centenas de camadas não trava mais o Diretor.
+- **Filtro de Vídeos Curtos, primeira prova calculada (arquivo 0.3.4 em diante):** com dois cortes colados (menos de 0,35 s um do outro), o segundo da primeira prova ia para o corte vizinho, que é outra imagem. No teste da 0.3.4, a prova do equity 4.3 era a imagem de 1,58s e saiu em 1,42s. Agora vale sempre o segundo da primeira imagem com "sim": os cortes contam um a um, e a prova não encosta numa mudança que está mais perto de outra candidata. Se a IA aponta o segundo da candidata vizinha, a troca fica registrada.
+- **Filtro de Vídeos Curtos, roteiro escrito:** em **Avaliar um vídeo curto** há uma quarta origem, **Um roteiro escrito**. O vídeo passa pelo filtro antes de gravar: uma linha por frase, com as partes separadas por `|` (fala | o que aparece na tela | texto na tela | segundos).
+  - Quais critérios o texto deixa avaliar vem do **arquivo de critérios** (chave `roteiro_escrito`, a partir da 0.3.3). Com os critérios embutidos (0.3.2) a tela avisa que faltam as regras.
+  - **Sem a descrição do que aparece, o critério da imagem fica "não observado", nunca "faltou".** O que depende do vídeo pronto (som, ritmo, montagem) também fica sem nota, com o que faltou para avaliar.
+  - O tempo é estimado pela fala (palavras por segundo do arquivo). Linha sem fala precisa da duração; sem ela, os critérios de tempo ficam sem nota.
+  - O veredito de um roteiro é sempre **parcial**, e o **público e o objetivo são obrigatórios**.
+  - Para a IA: `check_short_script`.
 - **Diretor no celular: assistir sem travar.** O vídeo leve baixa inteiro antes de tocar (mostra a porcentagem), e uma queda da internet continua de onde parou. Os últimos 5 ficam no celular: abrir de novo não baixa outra vez.
 - **Diretor no celular: acompanhar a edição.** Enquanto a IA edita, o celular mostra as últimas etapas e uma imagem de como o vídeo está ficando. O vídeo novo aparece sozinho quando fica pronto.
 - **Diretor no celular: Novo projeto**, no pé da tela: nome, formato (em pé, deitado ou quadrado), o que você quer no vídeo, estilo, vídeos, fotos e sons do celular (até 20 arquivos e 1,5 GB por vez) e um link.
@@ -13,13 +30,6 @@ Este arquivo registra mudanças para quem usa o Diretor e para continuar o traba
   - Ao tocar, o vídeo do celular já pula o que vai sair. **Aplicar** manda para o notebook, que faz na hora, sem a IA, e devolve uma versão nova. A anterior continua guardada.
   - A Música não pula num corte do meio, como no Diretor, e acaba junto com o vídeo.
 - **Diretor no celular: o vídeo vai sozinho.** Com o Diretor parado há 5 minutos, ele gera o vídeo leve dos projetos mexidos na última semana (de até 5 minutos). Se você voltar a usar o computador, ele para.
-- **Filtro de Vídeos Curtos, primeira prova calculada (arquivo 0.3.4 em diante):** com dois cortes colados (menos de 0,35 s um do outro), o segundo da primeira prova ia para o corte vizinho, que é outra imagem. No teste da 0.3.4, a prova do equity 4.3 era a imagem de 1,58s e saiu em 1,42s. Agora vale sempre o segundo da primeira imagem com "sim": os cortes contam um a um, e a prova não encosta numa mudança que está mais perto de outra candidata. Se a IA aponta o segundo da candidata vizinha, a troca fica registrada.
-- **Filtro de Vídeos Curtos, roteiro escrito:** em **Avaliar um vídeo curto** há uma quarta origem, **Um roteiro escrito**. O vídeo passa pelo filtro antes de gravar: uma linha por frase, com as partes separadas por `|` (fala | o que aparece na tela | texto na tela | segundos).
-  - Quais critérios o texto deixa avaliar vem do **arquivo de critérios** (chave `roteiro_escrito`, a partir da 0.3.3). Com os critérios embutidos (0.3.2) a tela avisa que faltam as regras.
-  - **Sem a descrição do que aparece, o critério da imagem fica "não observado", nunca "faltou".** O que depende do vídeo pronto (som, ritmo, montagem) também fica sem nota, com o que faltou para avaliar.
-  - O tempo é estimado pela fala (palavras por segundo do arquivo). Linha sem fala precisa da duração; sem ela, os critérios de tempo ficam sem nota.
-  - O veredito de um roteiro é sempre **parcial**, e o **público e o objetivo são obrigatórios**.
-  - Para a IA: `check_short_script`.
 - **Diretor no celular, desligar:** se um envio para a nuvem ainda estava a caminho na hora de desligar, ele chegava depois da limpeza e deixava um arquivo lá (e a Cloudflare não apaga um depósito com arquivo dentro). Agora o Diretor para de mandar e espera o envio acabar antes de apagar tudo.
 - **Filtro de Vídeos Curtos, pergunta ao criador:** quando o arquivo de critérios traz um critério essencial que só o criador responde (a fala clara e natural), a IA não dá nota a ele e a tela da avaliação pergunta: **Ouviu o vídeo inteiro? A fala soa natural?**
   - Sem resposta, o veredito vale e aparece **falta ouvir** ao lado dele (não conta como avaliação parcial). **Não** vale "faltou" e mostra **Não poste antes de corrigir a fala**; **Sim** vale "passou". Num vídeo em que ninguém fala, o critério não se aplica.
@@ -30,7 +40,7 @@ Este arquivo registra mudanças para quem usa o Diretor e para continuar o traba
   - **Frases completas** (até o ponto final): só nas divisas entre elas a IA corta ou muda um pedaço de lugar. Corte numa vírgula é só proposta, com aviso.
   - **Tempo acertado pelo som:** onde há pausa, a frase acaba onde o som acaba e começa onde ele começa (a voz sozinha errava de 0,1 a 0,45 s). Onde não há pausa entre as palavras, o corte encosta no ponto mais baixo do som e a IA avisa que ele precisa ser ouvido.
   - As legendas do **Legendar pela fala** e o ditado do chat continuam como eram.
-- **Personagens que se mexem, em recorte de papel** (Adicionar › **Personagens**): homem de túnica, três ovelhas, árvore, folhagem, nuvem, pedra, campo com céu e a textura de papel. Cada um já entra com movimento e é feito de partes com juntas.
+- **Personagens que se mexem, em recorte de papel** (Estilos › **Recorte de papel**): homem de túnica, três ovelhas, árvore, folhagem, nuvem, pedra, campo com céu e a textura de papel. Cada um já entra com movimento e é feito de partes com juntas.
   - **Movimentos prontos**, nas Propriedades: Falar, Acenar, Respirar, Andar, Pastar, Abaixar a cabeça, Vento e Passear. Cada um tem começo, fim, força e ritmo, e **Outros gestos** sorteia de novo.
   - **A roupa acompanha o braço:** o pano sobe e desce junto com ele em qualquer pose e continua preso no ombro e na cintura. Num pedaço escolhido do personagem, **Dobra junto com** mostra com que parte ele anda, quanto e até onde; o anel na prévia é onde os dois se tocam. Ao andar, a túnica e os braços vão com o passo.
   - **Seguir a voz:** com a gravação na linha do tempo, o personagem gesticula só onde há fala e para nas pausas.

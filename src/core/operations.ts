@@ -16,9 +16,10 @@ import { ADD_CHAT_KEYS, type AddChatSpec, chatClips, chatMessageOf, planChat, SE
 import { chatErrors, type ChatInfo, isChat, readChatInfo } from './chatInfo';
 import { type MapInfo, readMapInfo } from './mapInfo';
 import { ADD_MAP_KEYS, ADD_TO_MAP_KEYS, type AddMapSpec, type AddToMapSpec, addToMapOps, mapErrors, mapOps } from './maps';
+import { ADD_SCENE_KEYS, type AddSceneSpec, sceneErrors, sceneOps, SCENES } from './figureScenes';
 import { ADD_FIGURE_KEYS, type AddFigureSpec, figureDef, figureErrors, figureOps, paintErrors, type PaintFigureSpec, paintOps } from './figures';
-import { type FigureInfo, followErrors, type FollowSpec, type JointInfo, MOVE_LABEL, moveOfTag, readFigure, readJoint } from './figureInfo';
-import { moveErrors, MOVE_FIGURE_KEYS, type MoveFigureSpec, moveOps } from './figureMoves';
+import { type FigureInfo, figureInfo, followErrors, type FollowSpec, type JointInfo, MOVE_LABEL, moveOfTag, readFigure, readJoint } from './figureInfo';
+import { moveErrors, MOVE_FIGURE_KEYS, type MoveFigureSpec, moveOps, runsOf } from './figureMoves';
 import { ADD_PIECE_KEYS, type AddPieceSpec, CLICK_KEYS, type ClickSpec, clickErrors, clickOps, pieceDef, pieceErrors, pieceOps } from './kit';
 import { changeExtras, extrasErrors, LEVEL_MAX, type LayerRepeat, type LayerShadow, readExtras } from './layerExtras';
 import { type MorphSpec, morphErrors, normalizeMorph } from './morph';
@@ -1056,11 +1057,12 @@ export type Op =
   | ({ op: 'addPiece' } & AddPieceSpec)
   | ({ op: 'addDrawing' } & AddDrawingSpec)
   /**
-   * Personagem ou cenário de recorte de papel (Adicionar › Personagens, src/core/figures.ts): um grupo com uma junta por parte do
+   * Personagem ou cenário de recorte de papel (Estilos › Recorte de papel, src/core/figures.ts): um grupo com uma junta por parte do
    * corpo. moveFigure escreve nele um movimento pronto (falar, pastar, vento...) em pontos de animação comuns; paintFigure troca
    * a cor da roupa, da pele, da lã.
    */
   | ({ op: 'addFigure' } & AddFigureSpec)
+  | ({ op: 'addScene' } & AddSceneSpec)
   | ({ op: 'moveFigure' } & MoveFigureSpec)
   | ({ op: 'paintFigure' } & PaintFigureSpec)
   /**
@@ -1279,6 +1281,7 @@ const OP_KEYS: Record<Op['op'], string[]> = {
   addPiece: ADD_PIECE_KEYS,
   addDrawing: ADD_DRAWING_KEYS,
   addFigure: ADD_FIGURE_KEYS,
+  addScene: ADD_SCENE_KEYS,
   moveFigure: MOVE_FIGURE_KEYS,
   paintFigure: ['clipId', 'colors'],
   addMap: ADD_MAP_KEYS,
@@ -3351,6 +3354,11 @@ export function validateOp(p: Project, o: Op, index = 0): OpError[] {
       break;
     case 'addFigure':
       for (const e of figureErrors(o as unknown as Record<string, unknown>)) push('invalid_param', e);
+      if (o.inside !== undefined && !(isStr(o.inside) && (findClip(p, o.inside) as ShapeClip | undefined)?.group)) push('invalid_param', 'inside: o id de um grupo (uma cena de addScene).');
+      if (o.id !== undefined && (!isStr(o.id) || findClip(p, o.id))) push('invalid_param', `id "${String(o.id)}" já existe ou não vale.`);
+      break;
+    case 'addScene':
+      for (const e of sceneErrors(o as unknown as Record<string, unknown>)) push('invalid_param', e);
       if (o.id !== undefined && (!isStr(o.id) || findClip(p, o.id))) push('invalid_param', `id "${String(o.id)}" já existe ou não vale.`);
       break;
     case 'moveFigure':
@@ -3988,6 +3996,42 @@ function withItemAt(c: Clip, i: number, it: MaskItem): ClipMask {
 /** Aplica e devolve só o projeto (para quem monta camadas num projeto de rascunho). */
 const plainApply = (p: Project, ops: Op[]): Project => applyOps(p, ops).project;
 
+/**
+ * Aparar um grupo com personagens (uma cena pronta, ou um personagem só): o que ia até a ponta vai junto, e os movimentos
+ * são refeitos no tamanho novo, para a cena esticada não acabar parada. null: não é um grupo assim.
+ */
+function trimFigures(p: Project, o: Extract<Op, { op: 'trimClip' }>): Op[] | null {
+  const root = findClip(p, o.clipId)!;
+  if (root.kind !== 'shape' || !isGroup(root)) return null;
+  const all = [root, ...groupMembers(p, root.id)];
+  const figures = all.filter((c) => figureInfo(c));
+  if (!figures.length) return null;
+  const edge = (c: Clip) => (o.edge === 'start' ? c.start : c.start + c.duration);
+  const left = (c: Clip) => c.duration + (o.edge === 'start' ? -o.delta : o.delta);
+  const going = all.filter((c) => Math.abs(edge(c) - edge(root)) < 0.01 && left(c) >= MIN_DURATION - EPS);
+  const ids = new Set(going.map((c) => c.id));
+  // Só o grupo e as legendas (a fala que os gestos seguem): o resto do projeto não muda.
+  let q: Project = structuredClone({ ...p, tags: [], clips: [...all, ...p.clips.filter((c) => c.kind === 'caption' && !all.includes(c))] });
+  for (const c of going) applyPrimitive(q, { ...o, clipId: c.id, ripple: false });
+  const moves: Op[] = [];
+  const shift = o.edge === 'start' ? -o.delta : 0;
+  for (const f of figures) {
+    if (!ids.has(f.id)) continue;
+    const now = findClip(q, f.id)!;
+    const tags = runsOf(q, now).map((r) => r.tag);
+    for (const r of runsOf(p, f)) {
+      const from = r.from < 0.05 ? 0 : round(Math.max(0, r.from + shift));
+      const to = r.to > f.duration - 0.05 ? now.duration : round(Math.min(now.duration, r.to + shift));
+      if (o.edge === 'end' && to === r.to) continue;
+      const tag = tags.includes(r.tag) ? { tag: r.tag } : {};
+      if (to - from >= 0.5) moves.push({ op: 'moveFigure', clipId: f.id, move: r.move, from, to, force: r.force, speed: r.speed, seed: r.seed, ...tag, ...(r.speech ? { speech: r.speech.map(([a, b]): [number, number] => [round(a + shift), round(b + shift)]) } : {}) });
+      else if ('tag' in tag) moves.push({ op: 'moveFigure', clipId: f.id, move: null, ...tag });
+    }
+  }
+  if (moves.length) q = applyOps(q, moves).project;
+  return q.clips.filter((c) => ids.has(c.id)).map((clip): Op => ({ op: 'writeClip', clip }));
+}
+
 export function expandOp(p: Project, o: Op): Op[] {
   if (o.op === 'addClip') {
     const s = o.clip;
@@ -4074,7 +4118,13 @@ export function expandOp(p: Project, o: Op): Op[] {
   if (o.op === 'addPiece') return applyOps(p, pieceOps(p, o)).applied;
   if (o.op === 'addDrawing') return applyOps(p, drawingOps(p, o)).applied;
   if (o.op === 'addFigure') return applyOps(p, figureOps(p, o)).applied;
+  // Montada à parte: ela só depende do projeto no nível, no nome e no que há embaixo dela.
+  if (o.op === 'addScene') return applyOps({ ...p, clips: [], tags: [] }, sceneOps(p, o)).applied;
   if (o.op === 'moveFigure') return applyOps(p, moveOps(p, o)).applied;
+  if (o.op === 'trimClip') {
+    const figures = trimFigures(p, o);
+    if (figures) return figures;
+  }
   if (o.op === 'paintFigure') return applyOps(p, paintOps(p, o)).applied;
   if (o.op === 'addMap') return applyOps(p, mapOps(p, o)).applied;
   if (o.op === 'addToMap') return applyOps(p, addToMapOps(p, o)).applied;
@@ -5843,7 +5893,7 @@ export function touchedClipIds(ops: Op[]): string[] {
     if (o.op === 'addSoundEffect' && isStr(o.id)) ids.add(o.id);
     if (o.op === 'cameraPass' && isStr(o.id)) ids.add(o.id);
     if ((o.op === 'arrange' || o.op === 'beatCut') && Array.isArray(o.clipIds)) for (const id of o.clipIds) ids.add(id);
-    if ((o.op === 'addPiece' || o.op === 'addDrawing' || o.op === 'addFigure' || o.op === 'addMap' || o.op === 'addChat' || o.op === 'click') && isStr(o.id)) ids.add(o.id);
+    if ((o.op === 'addPiece' || o.op === 'addDrawing' || o.op === 'addFigure' || o.op === 'addScene' || o.op === 'addMap' || o.op === 'addChat' || o.op === 'click') && isStr(o.id)) ids.add(o.id);
     if (o.op === 'writeClip') ids.add(o.clip.id);
     if (o.op === 'addShine' && isStr(o.id) && o.clipId === undefined) ids.add(o.id);
   }
@@ -6037,6 +6087,8 @@ export function describeOp(o: Op): string {
       return o.name ? `Desenho: ${o.name}` : 'Desenho';
     case 'addFigure':
       return figureDef(o.figure)?.label ?? 'Personagem';
+    case 'addScene':
+      return `Cena: ${SCENES.find((d) => d.id === o.scene)?.label ?? o.scene}`;
     case 'moveFigure':
       return o.move ? `Movimento: ${MOVE_LABEL[o.move] ?? o.move}` : 'Tirar o movimento';
     case 'paintFigure':

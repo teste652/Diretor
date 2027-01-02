@@ -887,6 +887,12 @@ export function Timeline() {
   /** O que as faixas desenham: a view ou, durante o arrasto de uma borda, a prévia dele. */
   const drawn = useMemo(() => {
     if (!trimId || Math.abs(trimDelta) <= 1e-6) return view;
+    // Uma cena tem centenas de camadas dentro: enquanto a ponta anda, só a barra dela muda; o resto é refeito ao soltar.
+    const bar = view.clips.find((c) => c.id === trimId);
+    if (bar && isGroup(bar)) {
+      const [start, duration] = trimEdge === 'start' ? [bar.start + trimDelta, bar.duration - trimDelta] : [bar.start, bar.duration + trimDelta];
+      return { ...view, clips: view.clips.map((c) => (c === bar ? { ...c, start, duration } : c)) };
+    }
     try {
       return applyOps(view, [{ op: 'trimClip', clipId: trimId, edge: trimEdge, delta: trimDelta }]).project;
     } catch {

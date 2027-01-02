@@ -7,7 +7,7 @@ import { type FollowSpec, figureInfo, figureOf } from './figureInfo';
 import type { AnimProp, Clip, Project, ShapeClip, ShapeSpec } from './model';
 import { evalClipProp } from './properties';
 import { polysD, shapePolys } from './shapePath';
-import { type P2, polyBox } from './svgPath';
+import { type P2, type Poly, polyBox } from './svgPath';
 
 export const follows = (c: Clip): c is ShapeClip => c.kind === 'shape' && !!c.shape.follow?.length && !c.group;
 
@@ -88,6 +88,14 @@ const still = (value: number): AnimProp => ({ value, keyframes: [] });
 /** O maior pedaço reto (px) na parte que dobra: acima disso ele é dividido, para a borda curvar por igual. */
 const STEP = 14;
 
+/** As linhas da forma parada: o desenho de origem não muda de um quadro para o outro. */
+const outlines = new WeakMap<ShapeSpec, Poly[]>();
+function outlineOf(s: ShapeSpec): Poly[] {
+  let l = outlines.get(s);
+  if (!l) outlines.set(s, (l = shapePolys(s)));
+  return l;
+}
+
 /** A forma no instante `t`, dobrada pelas juntas que ela acompanha (a mesma, se nenhuma saiu do lugar). */
 export function resolveFollow(ix: FollowIndex, c: ShapeClip, t: number): ShapeClip {
   if (c.anchor) return c;
@@ -138,7 +146,7 @@ export function resolveFollow(ix: FollowIndex, c: ShapeClip, t: number): ShapeCl
     moved = true;
     return back([q[0] + x, q[1] + y]);
   };
-  const polys = shapePolys(c.shape).map((l) => {
+  const polys = outlineOf(c.shape).map((l) => {
     const pts: P2[] = [];
     l.pts.forEach((b, i) => {
       const a = l.pts[i - 1];
