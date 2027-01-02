@@ -468,8 +468,12 @@ const api = {
   phoneCurrent: (project: string, n: number): Promise<{ ok: true } | { error: string }> => ipcRenderer.invoke('phone:current', project, n),
   phoneHasVideo: (project: string, n: number): Promise<boolean> => ipcRenderer.invoke('phone:hasVideo', project, n),
   /** Onde exportar o vídeo leve; `phoneSend` manda esse arquivo para a caixa. */
-  phoneTemp: (): Promise<string> => ipcRenderer.invoke('phone:temp'),
+  phoneTemp: (sound = false): Promise<string> => ipcRenderer.invoke('phone:temp', sound),
+  /** Só o som mudou: o vídeo leve da versão `n` com o som exportado em phoneTemp(true) fica pronto para o phoneSend. */
+  phoneSound: (project: string, n: number): Promise<{ ok: true } | { error: string }> => ipcRenderer.invoke('phone:sound', project, n),
   phoneSend: (project: string, n: number): Promise<{ ok: true } | { error: string }> => ipcRenderer.invoke('phone:send', project, n),
+  /** Uma capa que está no celular, com o jeito como foi montada. */
+  phoneCover: (project: string, id: string): Promise<import('../shared/phone').PhoneCover | { error: string }> => ipcRenderer.invoke('phone:cover', project, id),
   /** Manda capas prontas (o JPG e a miniatura) para o celular. */
   phoneCovers: (project: string, made: { cover: import('../shared/phone').PhoneCover; big: Uint8Array; small: Uint8Array }[]): Promise<{ ok: true } | { error: string }> => ipcRenderer.invoke('phone:covers', project, made),
   /** Manda o vídeo em alta qualidade (exportado em phoneTemp) do pedido `id`, da versão `n`. */

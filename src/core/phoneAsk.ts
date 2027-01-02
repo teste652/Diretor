@@ -53,7 +53,7 @@ export function phoneLabel(r: PhoneRequest): string {
   if (r.fresh) return 'Primeira edição';
   if (r.kind === 'quick') {
     const n = r.cuts?.length ?? 0;
-    return [n ? (n === 1 ? '1 corte' : `${n} cortes`) : '', PHONE_EFFECTS.find((e) => e.id === r.fx?.id)?.label ?? ''].filter(Boolean).join(' e ');
+    return [n ? (n === 1 ? '1 corte' : `${n} cortes`) : '', PHONE_EFFECTS.find((e) => e.id === r.fx?.id)?.label ?? '', r.sound?.add || r.sound?.set ? 'música' : r.sound ? 'volume' : ''].filter(Boolean).join(' e ');
   }
   const n = r.marks?.length ?? 0;
   const all = r.general ? 'pedido geral' : r.style ? `estilo ${r.style}` : '';

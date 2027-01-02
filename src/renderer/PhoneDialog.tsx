@@ -4,7 +4,7 @@ import qrcode from 'qrcode-generator';
 import { useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import type { PhoneInfo, PhoneTask } from '../main/phone';
 import { phoneLabel } from '../core/phoneAsk';
-import { phoneClock, type PhoneJob } from '../shared/phone';
+import { phoneClock, type PhoneJob, PHONE_VOLUMES } from '../shared/phone';
 import { phoneStudio, usePhone } from './phoneStudio';
 
 const R2_URL = 'https://dash.cloudflare.com/?to=/:account/r2';
@@ -21,6 +21,7 @@ const TOKEN_URL = `https://dash.cloudflare.com/profile/api-tokens?permissionGrou
 const openUrl = (url: string) => void window.diretor?.openUrl(url);
 
 const doing = (j: PhoneJob): string => {
+  if (j.paused) return 'Pausado no celular';
   if (j.step === 'limit') return 'O uso do Claude acabou. Tenta de novo sozinho';
   if (j.step === 'opening') return j.kind === 'create' ? 'Buscando o que o celular mandou' : 'Abrindo o projeto';
   if (j.kind === 'create' && j.step === 'rendering') return `Baixando o link${j.percent ? `: ${j.percent}%` : ''}`;
@@ -35,8 +36,9 @@ const wanted = ({ request: r }: PhoneTask): string => {
   if (r.kind === 'quick') return phoneLabel(r);
   if (r.kind === 'restore') return `Voltar para a versão ${r.version}`;
   if (r.kind === 'cover') return `Capa do instante ${phoneClock(r.time ?? 0)}`;
+  if (r.fix) return `Ajustar uma capa: ${r.general}`;
   if (r.kind === 'covers') return r.general ? `Sugerir capas: ${r.general}` : 'Sugerir capas';
-  if (r.kind === 'final') return 'Vídeo em alta qualidade, para baixar';
+  if (r.kind === 'final') return `Vídeo em alta qualidade, para baixar${r.volume ? ` · som ${PHONE_VOLUMES.find((v) => v.id === r.volume)!.label}` : ''}`;
   return r.marks?.[0]?.text ?? r.general ?? `Estilo ${r.style}`;
 };
 

@@ -59,7 +59,11 @@ describe('a caixa do celular', () => {
     expect(ask({ kind: 'cover', time: 4.20049, version: 2, captions: true })).toMatchObject({ kind: 'cover', time: 4.2, version: 2, captions: true });
     expect(ask({ kind: 'cover', time: 'x' })).toBeNull();
     expect(ask({ kind: 'covers', general: ' só o rosto ' })).toMatchObject({ kind: 'covers', general: 'só o rosto' });
-    expect(ask({ kind: 'final', version: 3 })).toMatchObject({ kind: 'final', version: 3 });
+    expect(ask({ kind: 'final', version: 3, volume: 'original' })).toMatchObject({ kind: 'final', version: 3, volume: 'original' });
+    expect(ask({ kind: 'final', volume: 'altissimo' })).not.toHaveProperty('volume');
+    expect(ask({ kind: 'control', act: 'pause', target: 'pedido-8' })).toMatchObject({ kind: 'control', act: 'pause', target: 'pedido-8' });
+    expect(ask({ kind: 'control', act: 'pause', target: '../state' })).toBeNull();
+    expect(ask({ kind: 'control', act: 'apagar', target: 'pedido-8' })).toBeNull();
     // Para falar, a marcação pode vir sem texto; para a IA do Diretor, não.
     const marks = [{ n: 1, at: 1, text: '' }, { n: 2, at: 2, text: 'zoom' }];
     expect(ask({ kind: 'talk', marks })?.marks).toEqual(marks);

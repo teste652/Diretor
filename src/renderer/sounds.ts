@@ -116,6 +116,9 @@ export async function importSoundLink(link: string, quit: () => void): Promise<I
   return 'error' in f ? f : toMedia({ path: f.path, name: f.title, title: f.title });
 }
 
+/** Um arquivo de som do computador para a Mídia. */
+export const importSoundFile = (path: string, name: string): Promise<Imported> => toMedia({ path, name, title: name });
+
 /** Traz um som guardado, um pronto ou um da busca para a Mídia (sem linha do tempo). Usado pela IA. */
 export async function importSound(id: string): Promise<Imported> {
   const api = window.diretor;

@@ -67,6 +67,8 @@ if (codex ? !argv.some((a) => a.startsWith('mcp_servers.')) : !valueOf('--mcp-co
     copyFileSync(from, join(dir, 'exec-1.png'));
     end('pronto');
   }
+  // Ajuste de uma capa: outro quadro da folha e a frase nova.
+  if (/^A pessoa já tem uma capa/.test(ask)) end(`Feito: ${JSON.stringify({ covers: [{ frame: 2, lines: [{ text: '1 MILHÃO', color: '#ffffff' }], place: 'baixo', hide: [], why: 'O número chegou.' }] })}`);
   // Capa do vídeo curto: a frase em cima de três quadros da folha; a primeira tira o título que repete o preço.
   if (/^A imagem é uma folha com/.test(ask)) {
     const n = Number(/folha com (\d+)/.exec(ask)[1]);

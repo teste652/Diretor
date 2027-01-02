@@ -9,7 +9,8 @@ import { extname, join } from 'node:path';
 import { Readable } from 'node:stream';
 import { pipeline } from 'node:stream/promises';
 import { spokenIds } from '../core/coverPicks';
-import { bestSettings, DEFAULT_EXPORT_SETTINGS, outputFormat } from '../core/exportSettings';
+import { parseMySounds } from '../core/mySounds';
+import { soundOf } from '../core/phoneSound';
 import { cleanPhoneRequest, PHONE_GOP, PHONE_ID, PHONE_NEW, PHONE_POLL_MS, PHONE_SIDE, type PhoneAnswer, type PhoneCover, type PhoneJob, type PhoneMark, type PhoneProject, type PhoneRequest, type PhoneState, type PhoneStep } from '../shared/phone';
 import { CloudError, type Fetch, PhoneCloud, sha256Hex } from './phoneCloud';
 import { coverKeys, finalKey, PhoneFiles } from './phoneFiles';
@@ -17,7 +18,7 @@ import { makeStrip, smoothArgs } from './phoneStrip';
 import { PhoneVersions, projectHash } from './phoneVersions';
 import { runFfmpeg } from './referenceAnalyzer';
 import { listProjects, projectsDir, writeAtomic } from './projects';
-import { type Project, projectDuration } from '../core/model';
+import { parseProject, type Project, projectDuration } from '../core/model';
 import type { ProjectCard } from '../core/projectList';
 
 interface Config {
@@ -78,11 +79,11 @@ const MAX_CLOUD_BYTES = 8_000_000_000;
 /** O maior vídeo em alta que vai para a caixa, e o tamanho de cada parte do envio. */
 const MAX_FINAL_BYTES = 2_000_000_000;
 const PART_BYTES = 24 << 20;
+/** Um vídeo pausado segura o que já fez por este tempo; depois, continuar recomeça. */
+const PAUSE_MS = 10 * 60_000;
 const EDITING_MS = 60_000;
 /** Os vídeos que vão sozinhos: só de projetos mexidos nesta semana, curtos (um longo prenderia o computador), e com folga na caixa. */
 const AUTO = { days: 7, projects: 8, seconds: 300, cloud: 6_000_000_000, tries: 2 };
-/** O Rastro ao andar ligado em alguma camada. */
-const TRAIL = /"motionBlur":\s*(?:[1-9]|0\.)/;
 const ENDED: PhoneStep[] = ['done', 'failed'];
 const hasCaptions = (project: unknown): boolean => {
   try {
@@ -91,10 +92,9 @@ const hasCaptions = (project: unknown): boolean => {
     return false;
   }
 };
-/** O tamanho do vídeo para baixar. */
-const outOf = (project: unknown): PhoneProject['out'] => {
+const soundIn = (project: unknown): PhoneProject['sound'] => {
   try {
-    return outputFormat(project as Project, bestSettings(project as Project, DEFAULT_EXPORT_SETTINGS));
+    return soundOf(parseProject(project));
   } catch {
     return undefined;
   }
@@ -191,17 +191,17 @@ export function registerPhone(deps: { window: () => BrowserWindow | null; workin
   const workerCode = () => readFileSync(join(__dirname, '..', 'phone', 'worker.js'), 'utf8');
 
   // ---------- o estado para o celular ----------
-  const hashes = new Map<string, { mtime: number; hash: string; trail: boolean; captions: boolean; out?: PhoneProject['out'] }>();
-  const fileOf = (c: ProjectCard): { hash: string; trail: boolean; captions: boolean; out?: PhoneProject['out'] } | null => {
+  const hashes = new Map<string, { mtime: number; hash: string; captions: boolean; sound?: PhoneProject['sound'] }>();
+  const fileOf = (c: ProjectCard): { hash: string; captions: boolean; sound?: PhoneProject['sound'] } | null => {
     const h = hashes.get(c.id);
     if (h?.mtime === c.updatedAt) return h;
     // Gravado agora há pouco: a pessoa está editando. Mudou, e a conta do arquivo inteiro espera ela parar (este processo
     // entrega o mouse à janela).
-    if (Date.now() - c.updatedAt < EDITING_MS) return { hash: '', trail: h?.trail ?? false, captions: h?.captions ?? false, out: h?.out };
+    if (Date.now() - c.updatedAt < EDITING_MS) return { hash: '', captions: h?.captions ?? false, sound: h?.sound };
     try {
       const raw = readFileSync(c.path, 'utf8');
       const project = JSON.parse(raw);
-      const f = { mtime: c.updatedAt, hash: projectHash(project), trail: TRAIL.test(raw), captions: hasCaptions(project), out: outOf(project) };
+      const f = { mtime: c.updatedAt, hash: projectHash(project), captions: hasCaptions(project), sound: soundIn(project) };
       hashes.set(c.id, f);
       return f;
     } catch {
@@ -213,7 +213,7 @@ export function registerPhone(deps: { window: () => BrowserWindow | null; workin
     const c = cardOf(id);
     const v = versions.current(id);
     const project = v && versions.read(id, v.n);
-    if (v) hashes.set(id, { mtime: c.updatedAt, hash: v.hash, trail: TRAIL.test(JSON.stringify(project)), captions: hasCaptions(project), out: outOf(project) });
+    if (v) hashes.set(id, { mtime: c.updatedAt, hash: v.hash, captions: hasCaptions(project), sound: soundIn(project) });
   };
   const cards = (): ProjectCard[] => listProjects().filter((c) => !c.missing);
   let stylesSeen = { at: -1, names: [] as string[] };
@@ -237,10 +237,23 @@ export function registerPhone(deps: { window: () => BrowserWindow | null; workin
       return [];
     }
   };
+  let soundsSeen = { at: -1, list: [] as NonNullable<PhoneState['sounds']> };
+  /** As músicas dos Meus sons (os efeitos ficam de fora). */
+  const soundNames = (): NonNullable<PhoneState['sounds']> => {
+    const file = join(app.getPath('userData'), 'meus-sons.json');
+    try {
+      const at = statSync(file).mtimeMs;
+      if (at !== soundsSeen.at) soundsSeen = { at, list: parseMySounds(read(file)).filter((s) => s.kind === 'music').slice(0, 60).map(({ id, name, secs }) => ({ id, name, secs })) };
+      return soundsSeen.list;
+    } catch {
+      return [];
+    }
+  };
   const stateNow = (list: ProjectCard[]): PhoneState => ({
     at: 0,
     alone: !!config?.alone,
     styles: styleNames(),
+    sounds: soundNames(),
     projects: list.slice(0, MAX_PROJECTS).map((c): PhoneProject => {
       const v = versions.list(c.id);
       const mine = tasks.filter((t) => t.job.project === c.id).map((t) => t.job);
@@ -259,12 +272,11 @@ export function registerPhone(deps: { window: () => BrowserWindow | null; workin
         thumb: sentThumbs[c.id] ?? 0,
         version: v.current,
         ...(now && file?.hash !== now.hash ? { changed: true } : {}),
-        ...(file?.out ? { out: file.out } : {}),
-        ...(file?.trail ? { trail: true } : {}),
         versions: v.versions,
         ...(job ? { job } : {}),
         ...(last[c.id] ? { last: last[c.id] } : {}),
         ...(file?.captions ? { captions: true } : {}),
+        ...(file?.sound ? { sound: file.sound } : {}),
         ...files.list(c.id),
         ...(side.length ? { side } : {}),
         ...(sideLast[c.id] ? { sideLast: sideLast[c.id] } : {}),
@@ -434,6 +446,7 @@ export function registerPhone(deps: { window: () => BrowserWindow | null; workin
     delete t.job.percent;
     delete t.job.retryAt;
     tasks = tasks.filter((x) => x !== t);
+    if (t.job.kind === 'quick' && t.request.files?.length) void box(`/pc/material/${t.job.id}`, { method: 'DELETE' }).catch(() => undefined);
     if (t.job.kind === 'create') {
       if (step === 'failed') createFailed = t.job;
       void box(`/pc/material/${t.job.id}`, { method: 'DELETE' }).catch(() => undefined);
@@ -443,6 +456,19 @@ export function registerPhone(deps: { window: () => BrowserWindow | null; workin
     else if (step === 'failed' || t.job.note) sideLast[t.job.project] = t.job;
     else delete sideLast[t.job.project];
     saveQueue();
+  };
+  /** Pausar, continuar, cancelar ou excluir, pela tela Baixados do celular. */
+  const control = async (r: PhoneRequest): Promise<void> => {
+    const t = tasks.find((x) => x.request.id === r.target && PHONE_SIDE.includes(x.job.kind));
+    if (r.act === 'delete') return drop(files.remove(r.project, r.target!));
+    if (!t) return;
+    // Quem está gerando o vídeo vê que o pedido saiu da fila e para.
+    if (r.act === 'cancel') tasks = tasks.filter((x) => x !== t);
+    else if (r.act === 'pause') t.job = { ...t.job, paused: true };
+    else {
+      t.job = { ...t.job };
+      delete t.job.paused;
+    }
   };
   let polling = false;
   const poll = async (): Promise<void> => {
@@ -457,8 +483,19 @@ export function registerPhone(deps: { window: () => BrowserWindow | null; workin
         if (r && !known.includes(r.id)) {
           const card = cards().find((c) => c.id === r.project);
           known = [...known, r.id].slice(-DONE_IDS);
-          const double = (r.kind === 'video' || r.kind === 'final') && tasks.some((t) => t.request.kind === r.kind && t.job.project === r.project && t.job.step === 'waiting');
-          if (r.kind === 'create') {
+          // O mesmo pedido outra vez (um toque repetido, a resposta que se perdeu): já há um na fila que serve.
+          const double = tasks.some(
+            (t) =>
+              t.request.kind === r.kind &&
+              t.job.project === r.project &&
+              ((r.kind === 'video' && t.job.step === 'waiting') ||
+                (r.kind === 'final' && t.request.version === r.version && t.request.volume === r.volume) ||
+                (r.kind === 'cover' && t.request.version === r.version && t.request.time === r.time && t.request.captions === r.captions)),
+          );
+          if (r.kind === 'control') {
+            await control(r);
+            got = true;
+          } else if (r.kind === 'create') {
             createFailed = null;
             tasks.push({ request: r, job: { id: r.id, project: PHONE_NEW, kind: 'create', at: r.at, step: 'waiting', marks: 0, name: r.name }, projectName: r.name!, path: '' });
             got = true;
@@ -467,7 +504,7 @@ export function registerPhone(deps: { window: () => BrowserWindow | null; workin
             talks = [{ id: r.id, at: r.at, project: r.project, projectName: card.name, ...(r.version ? { version: r.version } : {}), marks: r.marks ?? [], ...(r.general ? { general: r.general } : {}) }, ...talks.filter((t) => t.project !== r.project)];
             got = true;
           } else if (card && !double) {
-            tasks.push({ request: r, job: { id: r.id, project: r.project, kind: r.kind, at: r.at, step: 'waiting', marks: r.marks?.length ?? 0 }, projectName: card.name, path: card.path });
+            tasks.push({ request: r, job: { id: r.id, project: r.project, kind: r.kind, at: r.at, step: 'waiting', marks: r.marks?.length ?? 0, ...(r.kind === 'final' ? { of: r.version, volume: r.volume } : {}) }, projectName: card.name, path: card.path });
             got = true;
           }
           saveQueue();
@@ -776,10 +813,24 @@ export function registerPhone(deps: { window: () => BrowserWindow | null; workin
   });
   handle('phone:hasVideo', (id: string, n: number) => !!versions.list(cardOf(id).id).versions.find((v) => v.n === n)?.video);
   const tempVideo = () => join(dir(), 'video-leve.mp4');
-  handle('phone:temp', () => {
+  const tempSound = () => join(dir(), 'som.wav');
+  handle('phone:temp', (sound?: boolean) => {
+    const file = sound ? tempSound() : tempVideo();
     mkdirSync(dir(), { recursive: true });
-    rmSync(tempVideo(), { force: true });
-    return tempVideo();
+    rmSync(file, { force: true });
+    return file;
+  });
+  /** Só o som mudou: o vídeo leve da versão `n`, que já está na caixa, com o som novo (phoneTemp), sem desenhar nada de novo. */
+  handle('phone:sound', async (project: string, n: number) => {
+    const was = join(dir(), 'video-de-antes.mp4');
+    try {
+      await writeFile(was, new Uint8Array(await (await box(`/pc/${videoKeys(cardOf(project).id, n)[0]}`, { slow: true })).arrayBuffer()));
+      rmSync(tempVideo(), { force: true });
+      await runFfmpeg(deps.ffmpegPath(), ['-y', '-i', was, '-i', tempSound(), '-map', '0:v:0', '-map', '1:a:0', '-c:v', 'copy', '-c:a', 'aac', '-b:a', '96k', '-movflags', '+faststart', tempVideo()], 0);
+      return { ok: true };
+    } finally {
+      for (const f of [was, tempSound()]) rmSync(f, { force: true });
+    }
   });
   handle('phone:send', async (project: string, n: number) => {
     const file = tempVideo();
@@ -796,6 +847,7 @@ export function registerPhone(deps: { window: () => BrowserWindow | null; workin
     await drop(versions.videoSent(id, n, body.length, strip?.every).flatMap((old) => videoKeys(id, old)));
     return { ok: true };
   });
+  handle('phone:cover', (project: string, id: string) => files.cover(cardOf(project).id, id) ?? { error: 'Esta capa não está mais na lista.' });
   handle('phone:covers', async (project: string, made: { cover: PhoneCover; big: Uint8Array<ArrayBuffer>; small: Uint8Array<ArrayBuffer> }[]) => {
     const id = cardOf(project).id;
     if (made.some((m) => !PHONE_ID.test(m.cover.id))) throw new Error('Esta capa veio com um nome inválido.');
@@ -828,6 +880,9 @@ export function registerPhone(deps: { window: () => BrowserWindow | null; workin
     try {
       const parts: unknown[] = [];
       for (let pos = 0; pos < bytes; pos += PART_BYTES) {
+        for (const since = Date.now(); t.job.paused && tasks.includes(t); await new Promise((r) => setTimeout(r, 300)))
+          // Pausado por muito tempo, ou com outro pedido esperando: larga o envio, e ele recomeça quando a pessoa continuar.
+          if (Date.now() - since > PAUSE_MS || tasks.some((x) => x !== t && !x.job.paused)) throw new Error('pausado');
         if (!tasks.includes(t)) throw new Error('O pedido foi tirado da fila.');
         const part = new Uint8Array(Math.min(PART_BYTES, bytes - pos));
         await f.read(part, 0, part.length, pos);
@@ -843,7 +898,7 @@ export function registerPhone(deps: { window: () => BrowserWindow | null; workin
       await f.close();
     }
     rmSync(file, { force: true });
-    files.setFinal(id, { id: taskId, version: n, at: Date.now(), bytes });
+    files.addFinal(id, { id: taskId, version: n, at: Date.now(), bytes, ...(t.request.volume ? { volume: t.request.volume } : {}) });
     return { ok: true };
   });
   /** Um pedido que nasce aqui: o Claude de fora terminou e quer o vídeo no celular. As marcações que ele leu estão atendidas. */

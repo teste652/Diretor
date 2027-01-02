@@ -88,6 +88,19 @@ function stripOf(seen: readonly PickFrame[], duration: number): string[] {
 }
 
 /** Olha o vídeo em vários instantes, sem a legenda, e dá nota a cada quadro. */
+/** Os quadros destes instantes, na ordem, sem a legenda falada. Um que não abriu fica de fora. */
+export async function framesAt(project: Project, times: readonly number[], signal: AbortSignal): Promise<PickFrame[]> {
+  const clean = without(project, spokenIds(project));
+  const out: PickFrame[] = [];
+  for (let i = 0; i < times.length; i += BATCH) {
+    const part = times.slice(i, i + BATCH);
+    const r = await renderProjectFrames(clean, part, signal, [], SIDE);
+    signal.throwIfAborted();
+    if (!r.mediaPlaceholders) out.push(...[...r.frames].map((canvas, k) => ({ t: part[k], canvas, look: { score: 1, tiny: [] }, bonus: 0, titles: titlesAt(clean, part[k]) })));
+  }
+  return out;
+}
+
 export async function lookAround(project: Project, signal: AbortSignal, onPart: (part: number) => void): Promise<{ seen: PickFrame[]; spoken: string[]; failed: string }> {
   const spoken = spokenIds(project);
   const clean = without(project, spoken);

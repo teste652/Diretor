@@ -97,11 +97,17 @@ export type ExportResult = {
   seconds?: number;
 };
 
+/** `paused`: o vídeo espera no quadro em que está, e continua dele. */
+export interface ExportSignal {
+  cancelled: boolean;
+  paused?: boolean;
+}
+
 /**
  * Exportação em andamento. O botão Cancelar age em qualquer fase: conferência dos
  * vídeos, medida do volume, quadros e finalização. `jobId` só existe depois de escolhido o arquivo.
  */
-let current: { jobId: number | null; scanId: number | null; signal: { cancelled: boolean }; abort: AbortController; cache: boolean } | null = null;
+let current: { jobId: number | null; scanId: number | null; signal: ExportSignal; abort: AbortController; cache: boolean } | null = null;
 let scanSeq = 0;
 
 /** Há um ffmpeg gravando um vídeo (fechar a janela agora cancelaria a exportação). O cache de render não conta. */
@@ -162,13 +168,13 @@ export async function stopCacheJob(signal?: { cancelled: boolean }): Promise<voi
  */
 export async function exportProject(
   project: Project,
-  opts: { outPath?: string; onProgress?: (p: ExportProgress) => void; signal?: { cancelled: boolean }; output?: ExportOutput; cache?: CacheTarget; look?: ExportLook } = {},
+  opts: { outPath?: string; onProgress?: (p: ExportProgress) => void; signal?: ExportSignal; output?: ExportOutput; cache?: CacheTarget; look?: ExportLook } = {},
 ): Promise<ExportResult> {
   const api = window.diretor;
   if (!api) return { ok: false, error: 'Exportação disponível apenas no aplicativo.' };
   if (project.clips.length === 0) return { ok: false, error: 'O projeto está vazio.' };
   // O cache automático usa o mesmo exportador; uma exportação pedida pela pessoa tem prioridade.
-  const signal = opts.signal ?? { cancelled: false };
+  const signal: ExportSignal = opts.signal ?? { cancelled: false };
   if (current?.cache && !opts.cache) await stopCacheJob(signal);
   if (signal.cancelled) return { ok: false, cancelled: true };
   if (current) return { ok: false, error: 'Já há uma exportação em andamento.' };
@@ -292,7 +298,7 @@ async function startJob(start: ReturnType<NonNullable<typeof window.diretor>['ex
  */
 async function encodeAudioOnly(
   project: Project,
-  me: { jobId: number | null; signal: { cancelled: boolean }; abort: AbortController },
+  me: { jobId: number | null; signal: ExportSignal; abort: AbortController },
   opts: { outPath?: string; onProgress?: (p: ExportProgress) => void; output?: ExportOutput },
   loudness: LoudnessMeasure | null,
   swapped?: { frames: number; readMs: number },
@@ -382,7 +388,7 @@ const SURFACE_CHECK_FRAMES = 120;
 async function renderAndEncode(
   project: Project,
   pool: VideoPool,
-  me: { jobId: number | null; signal: { cancelled: boolean }; abort: AbortController },
+  me: { jobId: number | null; signal: ExportSignal; abort: AbortController },
   opts: { outPath?: string; onProgress?: (p: ExportProgress) => void; output?: ExportOutput; cache?: CacheTarget; look?: ExportLook },
   loudness: LoudnessMeasure | null,
   swapped?: { frames: number; readMs: number },
@@ -498,6 +504,7 @@ async function renderAndEncode(
       // Depois de um quadro demorado, a vez é dos cliques e do mouse que ficaram esperando: só então olha se a pessoa mexeu.
       if (cache?.hold && lastMs > SLOW_FRAME_MS) await new Promise((r) => setTimeout(r, 0));
       for (let wait = cache?.hold?.(lastMs); wait && !signal.cancelled; wait = cache?.hold?.(lastMs)) await wait;
+      while (signal.paused && !signal.cancelled) await new Promise((r) => setTimeout(r, 200));
       const began = performance.now();
       if (signal.cancelled) return await stop('Cancelado.');
       // O Quick Sync usa a mesma placa que desenha o quadro. Se a espera pela placa já é grande, os dois disputam e o

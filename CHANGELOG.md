@@ -42,6 +42,14 @@ Este arquivo registra mudanças para quem usa o Diretor e para continuar o traba
   - O veredito de um roteiro é sempre **parcial**, e o **público e o objetivo são obrigatórios**.
   - Para a IA: `check_short_script`.
 - **Diretor no celular: assistir sem travar.** O vídeo leve baixa inteiro antes de tocar (mostra a porcentagem), e uma queda da internet continua de onde parou. Os últimos 5 ficam no celular: abrir de novo não baixa outra vez.
+- **Diretor no celular: Baixados.** Uma área nova, ao lado de Projetos, com tudo que foi feito para baixar: a galeria dos Vídeos e a das Capas, de todos os projetos. Um vídeo que ainda está sendo feito mostra a barra de andamento, e nos três pontinhos dá para pausar (continua do quadro em que parou), cancelar ou excluir. Excluir pede um segundo toque e apaga da nuvem; o que já foi para a galeria do celular continua lá.
+- **Diretor no celular: baixar com um toque.** O Baixar tem os mesmos sons do Exportar (Redes sociais, Confortável e Original) e, quando o vídeo fica pronto, ele desce sozinho para o celular. Ficam até 4 vídeos por projeto.
+- **Diretor no celular: o toque responde na hora.** A Capa daqui trava no primeiro toque e mostra o quadro escolhido no lugar da capa até ela chegar: tocar de novo não faz duas. Os outros pedidos ao notebook também mudam a tela no toque, sem esperar a internet.
+- **Diretor no celular: música com barra própria.** Cada música aparece numa barra embaixo da tira. No botão Música dá para pôr uma (do celular, dos Meus sons ou de um link) no ponto da agulha, escolher o trecho que toca, mudar de lugar, tirar, e acertar o volume dela e o do vídeo. Quando só o som muda, a imagem não é refeita: o vídeo volta bem mais rápido.
+- **Diretor no celular: quantas capas.** As sugestões da IA saem na quantidade escolhida, de 1 a 6.
+- **Diretor no celular: Ajustar uma capa.** Numa capa aberta, a pessoa diz em palavras o que mudar e recebe uma capa nova ao lado da de antes. As sugestões também esperam um contador chegar ao número final: nada de 999.989 no lugar de 1.000.000.
+- **Diretor no celular: barrinha de andamento** em toda espera do notebook, junto com o que ele está fazendo.
+- **Diretor no celular: telas sem textos explicativos.**
 - **Diretor no celular: acompanhar a edição.** Enquanto a IA edita, o celular mostra as últimas etapas e uma imagem de como o vídeo está ficando. O vídeo novo aparece sozinho quando fica pronto.
 - **Diretor no celular: Novo projeto**, no pé da tela: nome, formato (os mesmos do computador: 9:16, 16:9, 9:16 com 4:3, 1:1 e 4:5), o que você quer no vídeo, estilo, vídeos, fotos e sons do celular (até 20 arquivos e 1,5 GB por vez) e um link.
   - O notebook busca os arquivos (ficam em **Do celular**, na pasta dos projetos), monta os vídeos em sequência, as fotos depois deles e o som na Música, e a IA faz a primeira edição. Sem pedido, o projeto chega só com o material, pronto para você marcar.
