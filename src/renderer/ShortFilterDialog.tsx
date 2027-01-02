@@ -3,14 +3,14 @@
 // shortFilterStudio.ts; os critérios, num arquivo de dados com versão (src/core/shortFilter/filtro-videos-curtos-<versão>.json).
 import { useEffect, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore } from 'react';
 import { projectDuration } from '../core/model';
-import { answeredNo, criterionSecond, type Evaluation, type EvaluationEntry, evaluationJson, FILTER_MAX_SECONDS, HOOK_WORDS, postIndicators, reportText, SCRIPT_NOTICE, secText, sortedCriteria, SOURCE_WORDS, SPEECH_WARNING_LIMIT, warningsLimited, SPEECH_STOP, verdictWhy, waitingAnswer, WAITING_WORDS, warningLines } from '../core/shortFilter';
+import { answeredNo, criterionSecond, type Evaluation, type EvaluationEntry, evaluationJson, FILTER_MAX_SECONDS, HOOK_WORDS, postIndicators, READINGS_NOTICE, reportText, SCRIPT_NOTICE, secText, sortedCriteria, SOURCE_WORDS, SPEECH_WARNING_LIMIT, warningsLimited, SPEECH_STOP, verdictWhy, waitingAnswer, WAITING_WORDS, warningLines } from '../core/shortFilter';
 import { answeredByText } from '../shared/aiModels';
 import { AskModel } from './AskModel';
 import { studio } from './coverStudio';
 import { updateTool } from './downloads';
 import { mediaKind } from './MediaPanel';
 import { parseScriptText, timeScript } from '../core/shortScript';
-import { type FilterStep, shortFilter, type StepState, useShortFilter } from './shortFilterStudio';
+import { CONFIRM_READINGS, type FilterStep, shortFilter, type StepState, useShortFilter } from './shortFilterStudio';
 import { useSession } from './store';
 import { Icon, showToast } from './ui';
 import './styles-dialog.css';
@@ -493,6 +493,8 @@ function Detail({ e, onDelete }: { e: Evaluation; onDelete: (x: EvaluationEntry)
   const tall = e.video.altura > e.video.largura;
   const notes = sortedCriteria(e);
   const why = verdictWhy(e);
+  /** Os critérios em que as leituras da IA não deram a mesma nota, com a nota de cada uma. */
+  const split = new Map((e.leituras?.divididos ?? []).map((d) => [d.codigo, d.nomes.join(', ')]));
   const blockName = (id: string) => e.criterios.find((c) => c.bloco === id)?.bloco_nome ?? spec.blocos.find((b) => b.id === id)?.nome ?? id;
   return (
     <div className="st-detail sf-detail" data-testid="filter-detail">
@@ -552,7 +554,21 @@ function Detail({ e, onDelete }: { e: Evaluation; onDelete: (x: EvaluationEntry)
             Sugestões, sem mudar o veredito: {why.sugestoes}.
           </p>
         )}
+        {e.leituras && (
+          <p className="sf-why" title={`${READINGS_NOTICE}.`} data-testid="filter-readings">
+            A IA leu {e.leituras.total} vezes. Veredito de cada leitura: {e.leituras.nomes.join(', ')}.{' '}
+            {e.leituras.divididos.length ? `As leituras discordaram em ${e.leituras.divididos.map((d) => d.codigo).join(', ')}: vale a nota que se repetiu.` : 'As leituras deram as mesmas notas.'}
+          </p>
+        )}
         {e.resumo && <p>{e.resumo}</p>}
+        {shortFilter.canConfirm(e) && (
+          <p className="sf-confirm">
+            <button className="btn small" title={`A IA lê o vídeo mais ${CONFIRM_READINGS - 1} vezes, sem medir de novo. Em cada critério fica a nota que se repetiu.`} onClick={() => void shortFilter.confirm()} data-testid="filter-confirm">
+              Conferir com mais {CONFIRM_READINGS - 1} leituras
+            </button>
+            <span className="hint">Uma leitura só. As notas da IA mudam um pouco de uma leitura para outra; conferir gasta cerca de {CONFIRM_READINGS} vezes mais.</span>
+          </p>
+        )}
       </div>
 
       {e.origem.tipo === 'roteiro' && (
@@ -716,6 +732,11 @@ function Detail({ e, onDelete }: { e: Evaluation; onDelete: (x: EvaluationEntry)
                 {c.pesa_no_veredito === false && (
                   <span className="sf-tag sf-weight" title="Vale como sugestão: não muda o veredito.">
                     sugestão
+                  </span>
+                )}
+                {split.has(c.codigo) && (
+                  <span className="sf-tag sf-weight sf-split" title="A nota que cada leitura da IA deu. Vale a que se repetiu." data-testid="filter-split">
+                    leituras: {split.get(c.codigo)}
                   </span>
                 )}
               </td>
