@@ -92,6 +92,8 @@ describe('a caixa do celular', () => {
 
   it('o pedido de um projeto novo: nome, formato e os arquivos que valem', () => {
     const ask = (o: object) => cleanPhoneRequest({ id: 'pedido-9', project: 'novo', kind: 'create', name: ' Viagem ', format: '9x16', ...o }, T);
+    // A IA só edita sozinha quando a pessoa escolhe isso e diz o que quer.
+    expect([ask({ style: 'Calmo' }), ask({ style: 'Calmo', auto: true }), ask({ auto: true }), ask({ style: 'Calmo', auto: 'sim' })].map((r) => r?.auto)).toEqual([undefined, true, undefined, undefined]);
     expect(ask({ general: ' curto ', link: 'https://a.b/c', files: [{ file: 'f1.mp4', name: 'a.mp4' }, { file: '../x.mp4', name: 'b' }] })).toEqual({ id: 'pedido-9', at: T, project: 'novo', kind: 'create', name: 'Viagem', format: '9x16', general: 'curto', link: 'https://a.b/c', files: [{ file: 'f1.mp4', name: 'a.mp4' }] });
     expect(ask({ link: 'file:///c:/x' })).not.toHaveProperty('link');
     expect([ask({ name: ' ' }), ask({ format: '21x9' })]).toEqual([null, null]);

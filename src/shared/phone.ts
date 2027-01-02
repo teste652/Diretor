@@ -113,6 +113,8 @@ export interface PhoneRequest {
   format?: string;
   files?: PhoneFile[];
   link?: string;
+  /** create: a IA já faz a primeira edição, pelo pedido e pelo estilo. Sem isto, o projeto nasce só com o material, para a pessoa marcar antes. */
+  auto?: true;
   /** final: como o som sai. */
   volume?: PhoneVolume;
   /** control: o que fazer com qual pedido, vídeo ou capa. */
@@ -223,6 +225,8 @@ export interface PhoneProject {
   updatedAt: number;
   /** Marca da miniatura (muda quando ela muda; 0: sem miniatura). */
   thumb: number;
+  /** O pedido do celular que criou o projeto (só os últimos). */
+  born?: string;
   /** A versão de agora (null: nunca foi ao celular). */
   version: number | null;
   /** O projeto mudou no computador depois do vídeo da versão de agora. */
@@ -361,7 +365,7 @@ export function cleanPhoneRequest(raw: unknown, at: number): PhoneRequest | null
       if (typeof file === 'string' && PHONE_FILE.test(file) && !files.some((x) => x.file === file)) files.push({ file, name: text((f as PhoneFile).name, 120) || file });
     }
     if (!name || !PHONE_FORMATS.some((f) => f.id === r.format)) return null;
-    return { ...base, project: PHONE_NEW, kind: 'create', name, format: r.format as string, ...(general ? { general } : {}), ...(style ? { style } : {}), ...(/^https?:\/\/\S+$/i.test(link) ? { link } : {}), ...(files.length ? { files } : {}) };
+    return { ...base, project: PHONE_NEW, kind: 'create', name, format: r.format as string, ...(general ? { general } : {}), ...(style ? { style } : {}), ...(r.auto === true && (general || style) ? { auto: true as const } : {}), ...(/^https?:\/\/\S+$/i.test(link) ? { link } : {}), ...(files.length ? { files } : {}) };
   }
   const talk = r.kind === 'talk';
   if (r.kind !== 'edit' && !talk) return null;

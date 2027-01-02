@@ -52,6 +52,8 @@ Este arquivo registra mudanças para quem usa o Diretor e para continuar o traba
 - **Diretor no celular: quantas capas.** As sugestões da IA saem na quantidade escolhida, de 1 a 6.
 - **Diretor no celular: Ajustar uma capa.** Numa capa aberta, a pessoa diz em palavras o que mudar e recebe uma capa nova ao lado da de antes. As sugestões também esperam um contador chegar ao número final: nada de 999.989 no lugar de 1.000.000.
 - **Diretor no celular: barrinha de andamento** em toda espera do notebook, junto com o que ele está fazendo.
+- **Diretor no celular: quem edita um projeto novo.** "Eu marco antes" (já escolhido) cria o projeto com o material e espera as marcações, com o pedido e o estilo já guardados; "IA edita sozinha" começa a primeira edição na hora. Antes, escolher um estilo já fazia a IA começar.
+- **Diretor no celular: o envio do projeto novo aparece no toque.** A tela "Criando o seu projeto" mostra a barrinha andando o tempo todo, dá para cancelar ou continuar de onde parou, e o projeto abre sozinho quando nasce. Antes, a tela parecia travada.
 - **Diretor no celular: telas sem textos explicativos.**
 - **Diretor no celular: acompanhar a edição.** Enquanto a IA edita, o celular mostra as últimas etapas e uma imagem de como o vídeo está ficando. O vídeo novo aparece sozinho quando fica pronto.
 - **Diretor no celular: Novo projeto**, no pé da tela: nome, formato (os mesmos do computador: 9:16, 16:9, 9:16 com 4:3, 1:1 e 4:5), o que você quer no vídeo, estilo, vídeos, fotos e sons do celular (até 20 arquivos e 1,5 GB por vez) e um link.
