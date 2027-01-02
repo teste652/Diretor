@@ -4,7 +4,7 @@
 // arquivo, o que foi medido no vídeo, o que se pede à IA, a leitura da resposta e o veredito, que é conta do código e não
 // opinião da IA. Nunca sai nota única nem "chance de viralizar". Sem DOM nem Electron.
 // As versões ficam lado a lado na pasta; a que vem com o Diretor é a desta linha.
-import builtIn from './shortFilter/filtro-videos-curtos-0.3.7.json';
+import builtIn from './shortFilter/filtro-videos-curtos-0.3.8.json';
 import type { AnsweredBy } from '../shared/aiModels';
 
 /** O filtro lê o vídeo inteiro (a estrutura não cabe num pedaço): até 3 minutos. */
