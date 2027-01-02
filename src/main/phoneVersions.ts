@@ -15,6 +15,8 @@ interface Item {
   video?: boolean;
   /** O tamanho do vídeo leve na caixa. */
   bytes?: number;
+  /** Quantos segundos vale cada quadrinho da tira dele, que também está na caixa. */
+  strip?: number;
 }
 interface Index {
   current: number | null;
@@ -66,7 +68,7 @@ export class PhoneVersions {
 
   list(id: string): { current: number | null; versions: PhoneVersion[] } {
     const x = this.index(id);
-    return { current: x.current, versions: x.items.map(({ n, at, label, video }) => ({ n, at, label, ...(video ? { video } : {}) })) };
+    return { current: x.current, versions: x.items.map(({ n, at, label, video, strip }) => ({ n, at, label, ...(video ? { video, ...(strip ? { strip } : {}) } : {}) })) };
   }
 
   /** Guarda o projeto como a versão de agora. Igual à de agora: nada novo. */
@@ -107,10 +109,10 @@ export class PhoneVersions {
   }
 
   /** O vídeo desta versão chegou à caixa. Devolve os números dos que já podem sair de lá. */
-  videoSent(id: string, n: number, bytes: number): number[] {
+  videoSent(id: string, n: number, bytes: number, strip?: number): number[] {
     const x = this.index(id);
     const it = x.items.find((v) => v.n === n);
-    if (it) Object.assign(it, { video: true, bytes });
+    if (it) Object.assign(it, { video: true, bytes, strip });
     const extra = x.items
       .filter((v) => v.video && v.n !== x.current && v.n !== n)
       .sort((a, b) => b.n - a.n)

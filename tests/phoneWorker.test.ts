@@ -29,7 +29,7 @@ describe('a caixa do celular', () => {
   it('sem a chave, nada do Diretor abre; sem o cookie, nada do celular abre', async () => {
     expect((await call('/pc/inbox')).status).toBe(401);
     expect((await call('/pc/state', { method: 'PUT', body: '{}', headers: { authorization: `Bearer ${'cd'.repeat(32)}` } })).status).toBe(401);
-    for (const p of ['/api/state', '/api/video/proj-1/1.mp4', '/api/thumb/proj-1.jpg']) expect((await call(p)).status).toBe(401);
+    for (const p of ['/api/state', '/api/strip/proj-1/1.jpg', '/api/video/proj-1/1.mp4', '/api/thumb/proj-1.jpg']) expect((await call(p)).status).toBe(401);
     expect((await call('/api/requests', jsonPost(edit))).status).toBe(401);
     expect((await call('/')).status).toBe(200);
   });
@@ -123,6 +123,11 @@ describe('a caixa do celular', () => {
   it('o vídeo sai em pedaços, e some com o projeto', async () => {
     const cookie = await pairUp();
     await pc('/pc/video/proj-1/1.mp4', 'PUT', new Uint8Array([...Array(100).keys()]));
+    // A tira da linha do tempo mora junto do vídeo, e o Diretor consegue buscar um vídeo antigo para fazer a dele.
+    await pc('/pc/video/proj-1/1.jpg', 'PUT', 'tira');
+    const strip = await call('/api/strip/proj-1/1.jpg', { headers: { cookie } });
+    expect([strip.headers.get('content-type'), await strip.text()]).toEqual(['image/jpeg', 'tira']);
+    expect((await (await pc('/pc/video/proj-1/1.mp4', 'GET')).arrayBuffer()).byteLength).toBe(100);
     const part = async (range: string) => {
       const r = await call('/api/video/proj-1/1.mp4', { headers: { cookie, range } });
       return [r.status, r.headers.get('content-range'), [...new Uint8Array(await r.arrayBuffer())]];

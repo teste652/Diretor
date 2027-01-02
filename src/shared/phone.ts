@@ -130,7 +130,16 @@ export interface PhoneVersion {
   label: string;
   /** O vídeo leve desta versão está na caixa. */
   video?: boolean;
+  /** E a tira dele (/api/strip/<projeto>/<n>.jpg): quantos segundos cada quadrinho vale. */
+  strip?: number;
 }
+
+/** Os quadrinhos da linha do tempo do celular, em pontos da tela: a imagem tem `cols` por linha, com o som embaixo de cada um. */
+export const PHONE_CELL = { width: 44, height: 56, wave: 18, cols: 10 };
+/** Quantos segundos cada quadrinho vale. Um vídeo longo fica com até 300, para a imagem não pesar no celular. */
+export const phoneStripEvery = (duration: number): number => (duration <= 30 ? 0.5 : Math.max(1, duration / 300));
+/** Quadros entre os pontos de parada do vídeo leve: perto um do outro, arrastar mostra a imagem na hora. */
+export const PHONE_GOP = 15;
 
 /** Uma capa pronta na caixa: /api/cover/<projeto>/<id>.jpg (e -p.jpg, a miniatura). */
 export interface PhoneCover {

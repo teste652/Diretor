@@ -4,17 +4,19 @@
 import { app, type BrowserWindow, ipcMain, net, powerMonitor, powerSaveBlocker, safeStorage } from 'electron';
 import { randomBytes } from 'node:crypto';
 import { createWriteStream, existsSync, mkdirSync, readdirSync, readFileSync, renameSync, rmSync, statSync } from 'node:fs';
-import { open, readFile } from 'node:fs/promises';
+import { open, readFile, writeFile } from 'node:fs/promises';
 import { extname, join } from 'node:path';
 import { Readable } from 'node:stream';
 import { pipeline } from 'node:stream/promises';
 import { spokenIds } from '../core/coverPicks';
-import { cleanPhoneRequest, PHONE_ID, PHONE_NEW, PHONE_POLL_MS, PHONE_SIDE, type PhoneAnswer, type PhoneCover, type PhoneJob, type PhoneMark, type PhoneProject, type PhoneRequest, type PhoneState, type PhoneStep } from '../shared/phone';
+import { cleanPhoneRequest, PHONE_GOP, PHONE_ID, PHONE_NEW, PHONE_POLL_MS, PHONE_SIDE, type PhoneAnswer, type PhoneCover, type PhoneJob, type PhoneMark, type PhoneProject, type PhoneRequest, type PhoneState, type PhoneStep } from '../shared/phone';
 import { CloudError, type Fetch, PhoneCloud, sha256Hex } from './phoneCloud';
 import { coverKeys, finalKey, PhoneFiles } from './phoneFiles';
+import { makeStrip, smoothArgs } from './phoneStrip';
 import { PhoneVersions, projectHash } from './phoneVersions';
+import { runFfmpeg } from './referenceAnalyzer';
 import { listProjects, projectsDir, writeAtomic } from './projects';
-import type { Project } from '../core/model';
+import { type Project, projectDuration } from '../core/model';
 import type { ProjectCard } from '../core/projectList';
 
 interface Config {
@@ -88,9 +90,11 @@ const hasCaptions = (project: unknown): boolean => {
     return false;
   }
 };
+/** O vídeo leve de uma versão e a tira dele. */
+const videoKeys = (id: string, n: number): [string, string] => [`video/${id}/${n}.mp4`, `video/${id}/${n}.jpg`];
 const errorOf = (e: unknown) => (e instanceof Error ? e.message : String(e));
 
-export function registerPhone(deps: { window: () => BrowserWindow | null; working: (on: boolean) => void }) {
+export function registerPhone(deps: { window: () => BrowserWindow | null; working: (on: boolean) => void; ffmpegPath: () => string; exporting: () => boolean }) {
   const dir = () => join(app.getPath('userData'), 'celular');
   const configFile = () => join(dir(), 'config.json');
   const filesFile = () => join(dir(), 'arquivos.json');
@@ -147,11 +151,11 @@ export function registerPhone(deps: { window: () => BrowserWindow | null; workin
   const EVERYTHING = '/pc/everything';
   /** Os arquivos grandes a caminho da caixa: desligar cancela, para nenhum chegar depois da limpeza. */
   let sending = new AbortController();
-  const box = async (path: string, init: { method?: string; body?: string | Uint8Array<ArrayBuffer>; url?: string; key?: string } = {}): Promise<Response> => {
+  const box = async (path: string, init: { method?: string; body?: string | Uint8Array<ArrayBuffer>; url?: string; key?: string; slow?: boolean } = {}): Promise<Response> => {
     if ((!config || (leaving && path !== EVERYTHING)) && !init.url) throw new Error('desligado');
     const big = init.body instanceof Uint8Array && init.body.length > 1_000_000;
-    const time = AbortSignal.timeout(init.body instanceof Uint8Array ? 15 * 60_000 : 30_000);
-    const r = await fetcher(`${init.url ?? config!.url}${path}`, { method: init.method ?? 'GET', headers: { authorization: `Bearer ${init.key ?? unseal(config!.key)}` }, body: init.body, signal: big ? AbortSignal.any([time, sending.signal]) : time });
+    const time = AbortSignal.timeout(init.slow || init.body instanceof Uint8Array ? 15 * 60_000 : 30_000);
+    const r = await fetcher(`${init.url ?? config!.url}${path}`, { method: init.method ?? 'GET', headers: { authorization: `Bearer ${init.key ?? unseal(config!.key)}` }, body: init.body, signal: big || init.slow ? AbortSignal.any([time, sending.signal]) : time });
     if (!r.ok) throw new Error(`a caixa respondeu ${r.status}`);
     return r;
   };
@@ -172,7 +176,7 @@ export function registerPhone(deps: { window: () => BrowserWindow | null; workin
   /** Abre lugar para um arquivo que vai chegar: primeiro saem os vídeos em alta mais antigos, depois os leves. */
   const makeRoom = async (bytes: number, final?: string) => {
     const out = files.makeRoom(MAX_CLOUD_BYTES, versions.total(), bytes, final);
-    out.push(...versions.trim(MAX_CLOUD_BYTES - files.total() - bytes).map((v) => `video/${v.id}/${v.n}.mp4`));
+    out.push(...versions.trim(MAX_CLOUD_BYTES - files.total() - bytes).flatMap((v) => videoKeys(v.id, v.n)));
     await drop(out);
   };
   const workerCode = () => readFileSync(join(__dirname, '..', 'phone', 'worker.js'), 'utf8');
@@ -338,6 +342,46 @@ export function registerPhone(deps: { window: () => BrowserWindow | null; workin
     return pushing;
   };
 
+  /** Quanto dura o vídeo de uma versão guardada. */
+  const lengthOf = (id: string, n: number): number => projectDuration(versions.read(id, n) as Project);
+  const stripTried = new Map<string, number>();
+  let stripping = false;
+  /** O último envio da tira de um vídeo antigo: desligar espera por ele. */
+  let stripSent: Promise<unknown> = Promise.resolve();
+  /** Os vídeos que foram para o celular antes de existir a tira: um por vez, sem gerar o projeto de novo. */
+  const oldVideos = async (): Promise<void> => {
+    if (!config || leaving || stripping || offline || deps.exporting() || tasks.some((t) => t.job.step !== 'waiting' && t.job.step !== 'limit')) return;
+    const c = cards().find((x) => {
+      const v = versions.current(x.id);
+      return v?.video && !v.strip && (stripTried.get(`${x.id}:${v.n}`) ?? 0) < 2;
+    });
+    if (!c) return;
+    stripping = true;
+    const { n } = versions.current(c.id)!;
+    stripTried.set(`${c.id}:${n}`, (stripTried.get(`${c.id}:${n}`) ?? 0) + 1);
+    const was = join(dir(), 'video-antigo.mp4');
+    const better = join(dir(), 'video-antigo-novo.mp4');
+    try {
+      const [video, picture] = videoKeys(c.id, n);
+      await writeFile(was, new Uint8Array(await (await box(`/pc/${video}`, { slow: true })).arrayBuffer()));
+      await runFfmpeg(deps.ffmpegPath(), smoothArgs(was, better, PHONE_GOP), 0);
+      const strip = await makeStrip(deps.ffmpegPath(), better, lengthOf(c.id, n));
+      const body = new Uint8Array(await readFile(better));
+      const send = async () => {
+        await box(`/pc/${picture}`, { method: 'PUT', body: strip.jpg });
+        await box(`/pc/${video}`, { method: 'PUT', body });
+      };
+      await (stripSent = send());
+      await drop(versions.videoSent(c.id, n, body.length, strip.every).flatMap((old) => videoKeys(c.id, old)));
+      changed();
+    } catch {
+      /* fica com a linha do tempo lisa; tenta mais uma vez */
+    } finally {
+      for (const f of [was, better]) rmSync(f, { force: true });
+      stripping = false;
+    }
+  };
+
   const info = (): PhoneInfo => ({
     connected: !!config,
     url: config?.url ?? '',
@@ -459,7 +503,7 @@ export function registerPhone(deps: { window: () => BrowserWindow | null; workin
   let timer: NodeJS.Timeout | null = null;
   const every = Number(process.env.DIRETOR_CELULAR_MS) || PHONE_POLL_MS;
   const begin = () => {
-    timer ??= setInterval(() => void poll().then(() => push()), every);
+    timer ??= setInterval(() => void poll().then(() => push()).then(() => oldVideos()), every);
     keepAwake();
     void poll().then(() => push(true));
     void loadPhones();
@@ -575,6 +619,7 @@ export function registerPhone(deps: { window: () => BrowserWindow | null; workin
     soon = null;
     try {
       await pushing;
+      await stripSent.catch(() => undefined);
       await box(EVERYTHING, { method: 'DELETE' }).catch(() => undefined);
       await new PhoneCloud(unseal(config.token), fetcher, apiBase).remove(config.accountId);
       openWithSystem(false);
@@ -732,9 +777,13 @@ export function registerPhone(deps: { window: () => BrowserWindow | null; workin
     if (!existsSync(file) || !statSync(file).size) throw new Error('O vídeo leve não foi gerado.');
     const body = new Uint8Array(await readFile(file));
     await makeRoom(body.length);
-    await upload(`/pc/video/${id}/${n}.mp4`, { method: 'PUT', body });
+    const [video, picture] = videoKeys(id, n);
+    // Sem a tira o vídeo vai do mesmo jeito: a linha do tempo do celular fica lisa.
+    const strip = await makeStrip(deps.ffmpegPath(), file, lengthOf(id, n)).catch(() => null);
+    if (strip) await upload(`/pc/${picture}`, { method: 'PUT', body: strip.jpg });
+    await upload(`/pc/${video}`, { method: 'PUT', body });
     rmSync(file, { force: true });
-    await drop(versions.videoSent(id, n, body.length).map((old) => `video/${id}/${old}.mp4`));
+    await drop(versions.videoSent(id, n, body.length, strip?.every).flatMap((old) => videoKeys(id, old)));
     return { ok: true };
   });
   handle('phone:covers', async (project: string, made: { cover: PhoneCover; big: Uint8Array<ArrayBuffer>; small: Uint8Array<ArrayBuffer> }[]) => {

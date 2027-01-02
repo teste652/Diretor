@@ -27,23 +27,49 @@ header { display: flex; align-items: center; gap: 8px; height: 56px; padding: 0 
 .stage { position: relative; display: flex; justify-content: center; background: #000; height: 52vh; height: 52svh; }
 .stage video, .stage img { max-width: 100%; height: 100%; object-fit: contain; }
 .stage.novideo img { opacity: 0.45; }
-.play { position: absolute; inset: 0; margin: auto; width: 64px; height: 64px; border: 0; border-radius: 50%; background: rgba(0, 0, 0, 0.6); }
-.play::after { content: ''; position: absolute; left: 25px; top: 19px; border-style: solid; border-width: 13px 0 13px 21px; border-color: transparent transparent transparent #fff; }
-.playing .play { opacity: 0; }
 
-.bar { padding: 0 20px; }
-.track { position: relative; height: 62px; touch-action: none; }
-.line, .fill { position: absolute; left: 0; top: 41px; height: 5px; border-radius: 5px; }
-.line { right: 0; background: #3a414b; }
-.fill { background: var(--text); }
-.knob { position: absolute; top: 33px; width: 21px; height: 21px; margin-left: -10px; border-radius: 50%; background: #fff; }
-.pin { position: absolute; top: 2px; width: 26px; height: 32px; margin-left: -13px; padding: 0 0 7px; border: 0; background: var(--c); color: #10151b; font-size: 14px; font-weight: 700; clip-path: polygon(0 0, 100% 0, 100% 72%, 50% 100%, 0 72%); }
-.cuts i { position: absolute; top: 37px; height: 13px; border-radius: 3px; background: rgba(255, 92, 92, 0.75); pointer-events: none; }
-/* Cortando: o vídeo menor, para os botões caberem junto dele na tela. */
-.cutting .stage { height: 34vh; height: 34svh; }
-.steps { align-items: center; justify-content: center; font-variant-numeric: tabular-nums; }
-.steps b { min-width: 76px; text-align: center; font-size: 17px; }
-.clock { display: block; margin-top: -4px; color: var(--muted); font-size: 13.5px; font-variant-numeric: tabular-nums; }
+/* A tela do projeto e a da capa cabem inteiras no celular: o vídeo fica com o que sobra, e só o miolo rola. */
+.edit { display: flex; flex-direction: column; height: 100vh; height: 100svh; overflow: hidden; }
+.edit > * { flex: none; }
+.edit > .stage { flex: 1 0 30%; min-height: 0; height: auto; padding: 0 12px; background: none; }
+.edit > .stage video { min-height: 0; border-radius: 12px; }
+.edit > .below { flex: 0 1 auto; min-height: 0; overflow-y: auto; }
+.edit > .below:empty { padding: 0; }
+.edit > .below:has(> .foot) { padding-bottom: 0; }
+.edit > .below > .foot { margin-bottom: 0; }
+.edit > .below > * { flex: none; }
+.edit > .picker { flex: none; overflow: visible; }
+
+.ctl { display: flex; align-items: center; justify-content: space-between; height: 54px; padding: 0 8px; }
+.play, .step { width: 48px; height: 48px; border: 0; background: none; }
+.play::after { content: ''; display: block; width: 0; margin: 0 auto; border-style: solid; border-width: 11px 0 11px 18px; border-color: transparent transparent transparent #fff; }
+.playing .play::after { width: 17px; height: 20px; border: solid #fff; border-width: 0 6px; }
+.clock { display: flex; flex-direction: column; align-items: center; line-height: 1.25; font-variant-numeric: tabular-nums; }
+.clock b { font-weight: 500; font-size: 15px; }
+.steps, .play { min-width: 96px; }
+.play { padding: 0 64px 0 14px; }
+.steps { display: flex; }
+.step { color: var(--text); font-size: 30px; line-height: 1; }
+/* A linha do tempo corre embaixo da agulha, que fica parada no meio. */
+.time { position: relative; }
+.roll { display: flex; overflow-x: auto; overflow-y: hidden; overscroll-behavior: contain; scrollbar-width: none; touch-action: pan-x; }
+.roll::-webkit-scrollbar { display: none; }
+.roll > i { flex: 0 0 50%; }
+.film { position: relative; flex: none; height: 110px; }
+.cells { position: absolute; inset: 30px 0 6px; overflow: hidden; border-radius: 6px; background-color: var(--panel); }
+.cells i { position: absolute; top: 0; bottom: 0; background-repeat: no-repeat; }
+.cells.plain { background-image: linear-gradient(90deg, #3a414b 1px, transparent 1px); }
+.needle { position: absolute; left: 50%; top: 24px; bottom: 0; width: 3px; margin-left: -1.5px; border-radius: 3px; background: #fff; box-shadow: 0 0 4px rgba(0, 0, 0, 0.6); pointer-events: none; }
+.pin { position: absolute; top: 0; width: 28px; height: 32px; margin-left: -14px; padding: 0 0 7px; border: 0; background: var(--c); color: #10151b; font-size: 14px; font-weight: 700; clip-path: polygon(0 0, 100% 0, 100% 72%, 50% 100%, 0 72%); }
+.cuts i { position: absolute; top: 30px; bottom: 6px; background: rgba(226, 56, 56, 0.62); pointer-events: none; }
+
+.tools { display: flex; justify-content: space-around; max-width: 100%; padding: 4px 2px calc(8px + env(safe-area-inset-bottom)); border-top: 1px solid var(--panel-3); overflow-x: auto; scrollbar-width: none; }
+.tools:empty { display: none; }
+.tools > * { display: flex; flex: 1 0 auto; flex-direction: column; align-items: center; justify-content: center; gap: 4px; min-width: 52px; min-height: 56px; padding: 0 3px; border: 0; background: none; color: var(--text); font-size: 12px; text-decoration: none; white-space: nowrap; }
+.tools svg { display: block; width: 25px; height: 25px; }
+.tools .pri { color: var(--accent); font-weight: 600; }
+.tools .ok { color: var(--ok); }
+.tools .work { color: var(--muted); }
 
 .below { display: flex; flex-direction: column; gap: 10px; padding: 10px 12px 20px; }
 .btn { display: flex; align-items: center; justify-content: center; flex: 1; min-height: 52px; padding: 0 14px; border: 0; border-radius: 12px; background: var(--panel-3); font-weight: 600; }
@@ -55,8 +81,8 @@ a.btn { color: inherit; text-decoration: none; }
 a.btn.pri { color: var(--ink); }
 .btn.ok { color: var(--ok); }
 .btn.wide { flex: 2; }
-.btn.step { flex: none; width: 56px; font-size: 26px; }
 .foot-row { display: flex; gap: 10px; }
+.edit .foot-row .btn { padding: 0 8px; font-size: 15px; }
 .picker { padding-bottom: 0; }
 .check { display: flex; align-items: center; gap: 12px; min-height: 44px; padding: 0 4px; }
 .check input { width: 22px; height: 22px; margin: 0; accent-color: var(--accent); }
@@ -70,7 +96,9 @@ a.btn.pri { color: var(--ink); }
 .mark, .answer { display: flex; gap: 11px; align-items: flex-start; text-align: left; }
 .mark { width: 100%; padding: 8px 4px; border: 0; background: none; }
 .mark > span:last-child { min-width: 0; overflow-wrap: anywhere; }
-.mark small { display: block; }
+.mark { align-items: baseline; min-height: 42px; }
+.mark > span:last-child { display: flex; flex: 1; align-items: baseline; justify-content: space-between; gap: 12px; }
+.mark small { flex: none; max-width: 50%; }
 .n { display: grid; place-items: center; flex: none; width: 26px; height: 26px; border-radius: 8px; color: #10151b; font-size: 14.5px; font-weight: 700; }
 .n.all { background: var(--text); }
 .note { display: flex; flex-direction: column; gap: 3px; padding: 4px; }
@@ -93,7 +121,6 @@ a.btn.pri { color: var(--ink); }
 .list { padding-bottom: 100px; }
 .stage .load { display: none; position: absolute; inset: auto 16px 16px; min-height: 44px; border: 0; border-radius: 12px; background: rgba(0, 0, 0, 0.72); font-size: 14.5px; }
 .stage.loading .load { display: block; }
-.stage.loading .play { display: none; }
 .work-panel figure { display: flex; flex-direction: column; align-items: center; gap: 6px; margin: 6px 0; }
 /* Sem vídeo ainda, a imagem da edição é o que há para ver. */
 .stage.novideo:empty, .stage.novideo:has(+ .below figure) { display: none; }

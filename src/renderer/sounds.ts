@@ -6,6 +6,7 @@ import { type AudioClip, findClip, type MediaItem, newId, type Project } from '.
 import type { Op } from '../core/operations';
 import type { SoundResult } from '../core/stockSounds';
 import { round } from '../core/time';
+import { fetchLink } from './downloads';
 import { revealClip } from './reveal';
 import { mediaUrl } from './video';
 import { playback, session } from './store';
@@ -100,19 +101,30 @@ export function soundStart(t: number, hit = 0): { start: number; in?: number } {
   return t >= hit ? { start: round(t - hit) } : { start: 0, in: round(hit - t) };
 }
 
-/** Traz o som para a Mídia (sem linha do tempo). Usado pela IA. */
-export async function importSound(id: string): Promise<{ mediaId: string; name: string; duration: number; credit?: string } | { error: string }> {
+type Imported = { mediaId: string; name: string; duration: number; credit?: string } | { error: string };
+/** O som para a Mídia (sem linha do tempo). */
+async function toMedia(f: File): Promise<Imported> {
+  const m = await mediaFor(f);
+  if (!m) return { error: 'Não consegui ler o som.' };
+  if (m.ops.length && !run(m.ops, `Importar ${m.media.name}`)) return { error: 'O projeto não aceitou o som.' };
+  return { mediaId: m.media.id, name: m.media.name, duration: m.media.duration, ...(m.media.credit ? { credit: m.media.credit } : {}) };
+}
+
+/** Só o som de um link que a pessoa mandou. Usado pela IA. */
+export async function importSoundLink(link: string, quit: () => void): Promise<Imported> {
+  const f = await fetchLink(link, () => undefined, quit, 'audio');
+  return 'error' in f ? f : toMedia({ path: f.path, name: f.title, title: f.title });
+}
+
+/** Traz um som guardado, um pronto ou um da busca para a Mídia (sem linha do tempo). Usado pela IA. */
+export async function importSound(id: string): Promise<Imported> {
   const api = window.diretor;
   const own = mySoundIdOf(id);
   const mine = own ? (await loadMySounds()).find((x) => x.id === own) : undefined;
   if (own && !mine) return { error: 'Este som não está nos sons guardados do usuário (Meus sons). Veja a lista com search_sounds e "mine": true.' };
   const f: File | { error: string } | undefined = mine ? fileOfMine(mine) : readySound(id) ? await api?.soundReady(id) : await api?.soundDownload(id);
   if (!f) return { error: 'Esta versão do Diretor não traz sons.' };
-  if ('error' in f) return f;
-  const m = await mediaFor(f);
-  if (!m) return { error: 'Não consegui ler o som.' };
-  if (m.ops.length && !run(m.ops, `Importar ${m.media.name}`)) return { error: 'O projeto não aceitou o som.' };
-  return { mediaId: m.media.id, name: m.media.name, duration: m.media.duration, ...(m.media.credit ? { credit: m.media.credit } : {}) };
+  return 'error' in f ? f : toMedia(f);
 }
 
 const show = (id: string) => {

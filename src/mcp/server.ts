@@ -504,8 +504,11 @@ export function createServer(call: typeof callEditor = callEditor): McpServer {
 
   server.tool(
     'add_sound',
-    `Traz um som para a Mídia: um som guardado do usuário ("meu:...", de search_sounds), um som pronto do Diretor (feito na hora, sem internet e sem crédito) ou um achado pelo search_sounds. Devolve o mediaId; ponha na linha do tempo com addClip (kind "audio"; som pronto e efeito com "track":"sounds", a faixa Sons, em 0 dB; música sem track, na faixa Música) em propose_edit, no tempo que o usuário pediu. Sons prontos: ${READY_SOUNDS_HELP}. Os de fundo repetem sem emenda: ponha um depois do outro para cobrir mais tempo.`,
-    { soundId: z.string().min(1).max(256).describe('Um som guardado ("meu:..."), um som pronto (ex.: "batida") ou o soundId do search_sounds.') },
+    `Traz um som para a Mídia: um som guardado do usuário ("meu:...", de search_sounds), um som pronto do Diretor (feito na hora, sem internet e sem crédito) ou um achado pelo search_sounds. Com link, baixa SÓ O ÁUDIO de um endereço que o usuário mandou (YouTube e outros sites); só o link que ele escreveu, nunca um que você achou ou supôs; state "pending": chame de novo com o mesmo link. Devolve o mediaId; ponha na linha do tempo com addClip (kind "audio"; som pronto e efeito com "track":"sounds", a faixa Sons, em 0 dB; música sem track, na faixa Música) em propose_edit, no tempo que o usuário pediu. Sons prontos: ${READY_SOUNDS_HELP}. Os de fundo repetem sem emenda: ponha um depois do outro para cobrir mais tempo.`,
+    {
+      soundId: z.string().min(1).max(256).optional().describe('Um som guardado ("meu:..."), um som pronto (ex.: "batida") ou o soundId do search_sounds.'),
+      link: z.string().min(1).max(2000).optional().describe('Em vez de soundId: o link que o usuário mandou, para trazer só o áudio.'),
+    },
     async (args, extra) => text(await call('add_sound', args, extra.signal)),
   );
 
