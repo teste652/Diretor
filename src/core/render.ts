@@ -36,6 +36,8 @@ import {
 import { paintAt, paintOn } from './cutoutPaint';
 import type { TuneColor } from './cutoutTune';
 import { type MatteEdge, matteEdgeCpu, matteEdgeIdle } from './matteEdge';
+import { paintRim } from './rim';
+import { softCanvas, softImage } from './softCache';
 import { type GlassField, type GlassFrame, glassFrame, type GlassSpec, halveField, type Mat3, packField, signedDistance } from './glass';
 import { groupMembers, groupOf, isGroup, rootProject, settle } from './attach';
 import { hasWaves, isWave, type WaveClip, type WaveCut, waveProgress, waveState } from './waves';
@@ -944,6 +946,12 @@ export function shapeRect(p: Project, c: ShapeClip, t: number, drag?: RenderOpti
 /** O contorno da forma, num retângulo (x, y, w, h). `k`: quanto o canvas ainda amplia (para a curva do traçado sair lisa). */
 export function shapePath(ctx: Ctx2D, c: ShapeClip, x: number, y: number, w: number, h: number, k = 1): void {
   ctx.beginPath();
+  shapeOutline(ctx, c, x, y, w, h, k);
+}
+/** O que identifica o contorno, para guardar a sombra da beirada. */
+const rimKey = ({ shape: s }: ShapeClip): string => (s.type === 'path' ? `${s.width}|${s.d}` : `${s.type}|${s.width}|${s.radius}`);
+/** O mesmo contorno, somado ao caminho que já está no canvas. */
+function shapeOutline(ctx: Ctx2D, c: ShapeClip, x: number, y: number, w: number, h: number, k: number): void {
   if (c.shape.type === 'ellipse') {
     ctx.ellipse(x + w / 2, y + h / 2, w / 2, h / 2, 0, 0, Math.PI * 2);
     return;
@@ -952,7 +960,7 @@ export function shapePath(ctx: Ctx2D, c: ShapeClip, x: number, y: number, w: num
   if (c.shape.type === 'path') return addPolys(ctx, shapePolys(c.shape, sc * k), x + w / 2, y + h / 2, sc);
   const r = Math.max(0, Math.min(c.shape.radius * sc, w / 2, h / 2));
   if (r <= 0) ctx.rect(x, y, w, h);
-  else roundRect(ctx, x, y, w, h, r);
+  else addRoundRect(ctx, x, y, w, h, r);
 }
 
 function addPolys(ctx: Ctx2D, polys: readonly Poly[], x: number, y: number, sc: number): void {
@@ -1006,6 +1014,28 @@ function strokeShape(ctx: Ctx2D, c: ShapeClip, x: number, y: number, w: number, 
   ctx.restore();
 }
 
+/** Desfoque (px) na imagem guardada de uma forma desfocada. */
+const SOFT_BLUR = 5;
+/** A forma só com cor e desfoque, pela imagem guardada. `false`: ela tem mais coisa, ou é grande demais para o desfoque que tem. */
+function paintSoft(ctx: Ctx2D, c: ShapeClip, x: number, y: number, w: number, h: number, sc: number): boolean {
+  const { blur = 0, ...sh } = c.shape;
+  if (sh.hollow || sh.lights || sh.pattern || sh.rim || sh.keyboard || sh.stroke || sh.spin || sh.points) return false;
+  const q = SOFT_BLUR / blur;
+  const pad = blur * 3;
+  const [fw, fh] = [w / sc, h / sc];
+  if (Math.max(fw, fh) * q > 1500) return false;
+  const got = softImage(`blur|${blur}|${Math.round(fh * 10)}|${JSON.stringify(sh)}`, () => {
+    const made = softCanvas(fw, fh, pad, q);
+    const g = made.cv.getContext('2d')!;
+    g.filter = `blur(${SOFT_BLUR}px)`;
+    g.scale(q, q);
+    paintShape(g, { ...c, shape: sh }, pad, pad, fw, fh, q);
+    return made;
+  });
+  ctx.drawImage(got.cv, x - pad * sc, y - pad * sc, (got.cv.width / q) * sc, (got.cv.height / q) * sc);
+  return true;
+}
+
 /**
  * Pinta a forma em (x, y, w, h): cor sólida ou degradê, luzes, quadriculado, contorno e desfoque. `k` é a escala do
  * canvas que as transformações não alcançam (o desfoque do filtro é em pixels do canvas); `local` é o tempo do clipe
@@ -1015,6 +1045,7 @@ export function paintShape(ctx: Ctx2D, c: ShapeClip, x: number, y: number, w: nu
   const sh = c.shape;
   const sc = w / Math.max(1e-6, sh.width);
   const blur = (sh.blur ?? 0) * sc * k;
+  if (blur >= 1.5 && paintSoft(ctx, c, x, y, w, h, sc)) return;
   if (blur > 0.01) ctx.filter = `blur(${Math.round(blur * 100) / 100}px)`;
   shapePath(ctx, c, x, y, w, h, k);
   const rule = sh.evenodd ? 'evenodd' : 'nonzero';
@@ -1050,6 +1081,10 @@ export function paintShape(ctx: Ctx2D, c: ShapeClip, x: number, y: number, w: nu
       ctx.restore();
       shapePath(ctx, c, x, y, w, h, k);
     }
+  }
+  if (sh.rim && !sh.points) {
+    paintRim(ctx, sh.rim, x, y, w, h, sc, rule, rimKey(c), (g, dx, dy) => shapeOutline(g, c, x + dx, y + dy, w, h, k));
+    shapePath(ctx, c, x, y, w, h, k);
   }
   if (sh.keyboard) {
     ctx.save();
@@ -3033,6 +3068,10 @@ export function layoutText(ctx: Ctx2D, p: Project, c: TitleClip | CaptionClip, t
 
 function roundRect(ctx: Ctx2D, x: number, y: number, w: number, h: number, r: number): void {
   ctx.beginPath();
+  addRoundRect(ctx, x, y, w, h, r);
+}
+/** O mesmo, somado ao caminho que já está no canvas. */
+function addRoundRect(ctx: Ctx2D, x: number, y: number, w: number, h: number, r: number): void {
   ctx.moveTo(x + r, y);
   ctx.arcTo(x + w, y, x + w, y + h, r);
   ctx.arcTo(x + w, y + h, x, y + h, r);

@@ -50,7 +50,7 @@ const num = (v: unknown, a: number, b: number, d: number) => (typeof v === 'numb
 export const FORCE = [0.1, 3] as const;
 export const SPEED = [0.3, 3] as const;
 const HEX = /^#[0-9a-f]{6}$/i;
-const NAME = /^[a-z][a-z0-9_-]{0,59}$/i;
+const NAME = /^[a-z][a-z0-9_-]{0,119}$/i;
 
 /** O movimento de uma etiqueta de pontos ("falar 2" é um Falar); undefined: não é de figura. */
 export const moveOfTag = (tag: string | undefined): MoveId | undefined => {

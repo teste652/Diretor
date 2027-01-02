@@ -59,12 +59,14 @@ export function shapeD(sh: ShapeSpec): string {
   );
 }
 
+/** Uma cena cheia de personagens tem perto de mil formas: um teto menor que ela refaz todas as contas a cada quadro. */
+const CACHED = 4000;
 const cache = new Map<string, Poly[]>();
 const remember = (key: string, make: () => Poly[]): Poly[] => {
   let v = cache.get(key);
   if (!v) {
     v = make();
-    if (cache.size > 800) cache.delete(cache.keys().next().value!);
+    if (cache.size > CACHED) cache.delete(cache.keys().next().value!);
     cache.set(key, v);
   }
   return v;

@@ -606,21 +606,24 @@ const BLOCK_WORDS: Record<BlockId, RegExp> = {
 };
 const wordsIn = (t: string): BlockId[] => BLOCK_IDS.filter((id) => BLOCK_WORDS[id].test(t));
 
+/** Os outros nomes do estilo dos personagens (o nome antigo e o jeito curto de falar). */
+const KIT_NAMES = ['Nutshell', 'Recorte de papel'];
+
 /**
  * Os estilos guardados que o pedido cita pelo nome, com as partes ditas perto de cada um. `sure`: o pedido já diz o que
  * quer ("só o design", "tudo"); sem isso, o chat mostra as partes para marcar antes de mandar.
  */
 export function mentionedStyles(message: string, styles: (Pick<StyleEntry, 'id' | 'name' | 'blocks' | 'kit'> & { source?: Pick<StyleSource, 'kind'> })[]): { picks: StylePick[]; sure: boolean } | null {
   const t = ` ${fold(message).replace(/[^a-z0-9]+/g, ' ')} `;
-  // O nome do recorte de papel já diz tudo: "ilustra em recorte de papel" não precisa da palavra estilo.
+  // O nome da Animação Nutshell já diz tudo: "anima essa parte no Nutshell" não precisa da palavra estilo.
   const named = / (estilos?|inspiracao|inspirad[oa]|meu jeito) /.test(t);
   const found: { s: (typeof styles)[number]; at: number; end: number }[] = [];
   // O nome mais comprido primeiro: "Neon 2" não é "Neon".
-  for (const s of [...styles].sort((a, b) => b.name.length - a.name.length)) {
-    const name = fold(s.name).replace(/[^a-z0-9]+/g, ' ').trim();
+  const names = styles.flatMap((s) => [s.name, ...(s.kit ? KIT_NAMES : [])].map((n) => ({ s, name: fold(n).replace(/[^a-z0-9]+/g, ' ').trim() })));
+  for (const { s, name } of names.sort((a, b) => b.name.length - a.name.length)) {
     if (!name || (!named && !s.kit)) continue;
     const at = t.indexOf(` ${name} `);
-    if (at < 0 || found.some((f) => at < f.end && at + name.length > f.at)) continue;
+    if (at < 0 || found.some((f) => f.s === s) || found.some((f) => at < f.end && at + name.length > f.at)) continue;
     found.push({ s, at, end: at + name.length + 1 });
   }
   // "no meu estilo", "do meu jeito": o estilo que a própria pessoa escreveu, mesmo com outro nome (só quando há um).

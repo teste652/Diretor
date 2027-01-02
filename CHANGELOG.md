@@ -13,10 +13,20 @@ Este arquivo registra mudanças para quem usa o Diretor e para continuar o traba
   - **A fala agora pesa:** em vídeo com fala, o Diretor pergunta a você, depois de ouvir o vídeo inteiro, se a fala soa natural. "Não" dá "ajustar" com o aviso "Não poste antes de corrigir a fala". A IA não dá essa nota.
   - **Repetição:** frase repetida que pode sair inteira, sem o resto perder sentido, passa a dar "faltou". As correções nunca sugerem corte no meio de uma frase.
 - **Filtro de Vídeos Curtos, critérios 0.3.5:** o Diretor passa a vir com a versão 0.3.5 do arquivo de critérios. A primeira prova é calculada pelo Diretor (a IA aponta as imagens candidatas e o tipo do hook) e a análise de roteiro escrito já funciona sem trocar arquivo.
+- **Animação Nutshell** (Mídia › **Estilos**): é o novo nome do estilo "Recorte de papel", com o desenho refeito. Quem já tinha o estilo recebe o nome, as regras e as imagens novas, sem perder o que escreveu nele. Pedir pelo nome antigo continua funcionando.
+  - **Peça pelas palavras:** "de *e Jesus subiu ao monte* até *e os ensinava*, quero ele sentado na pedra com o povo em volta". A IA acha o trecho na sua fala (mesmo que as palavras não sejam idênticas), junta o que você descreveu com o que é dito ali e divide em mais de uma cena quando o trecho é longo.
+  - **Traço novo** em gente, bichos, casas, mesas e árvores: linhas longas que acabam em canto de quadrado arredondado, sombra macia na beirada de cada peça, fibras de papel, coroa reta de quatro pontas e os dois braços da mesma cor.
+  - **Na tela do estilo** você vê a imagem de referência, as cenas e os personagens. O texto com as regras fica na aba **Texto para a IA**.
+  - **O que não vem pronto** (um barco, um poço, um altar) a IA desenha na hora com o mesmo acabamento, no lugar certo da cena: atrás de quem está na frente e embaixo da textura de papel.
+  - Para a IA: `comeca` e `termina` em `get_speech`; `paper`, `ground`, `inside`, `behind`, `over` e `front` em `addDrawing` e `addFigure`.
 - **Estilo "Recorte de papel": ilustrar o que você fala** (Mídia › **Estilos** › **Recorte de papel**). Você grava falando, diz qual parte quer ver ilustrada e a IA põe a cena animada por cima, com a sua voz continuando.
   - **Peça do seu jeito:** "ilustra a parte em que eu falo de Jesus no meio do povo". A IA acha o trecho pela fala, monta a cena, acerta os avisos e confere as imagens antes de dizer que está pronto.
-  - **Cenas prontas**, para vídeo deitado e em pé, no campo ou no deserto: Falando ao povo, Pastor e ovelhas, Caminhando e Conversa a dois. Um clique põe na agulha; esticar ou encurtar a ponta refaz os movimentos no tamanho novo.
+  - **Cenas prontas**, para vídeo deitado e em pé, no campo ou no deserto: Falando ao povo, Pastor e ovelhas, Caminhando, Conversa a dois, Dentro de casa e No pasto. Um clique põe na agulha; esticar ou encurtar a ponta refaz os movimentos no tamanho novo.
   - **Personagens novos sempre no mesmo traço e na mesma luz:** cabelo, barba, véu, pano, coroa, capacete, manto, cajado, sentado, de costas, mulher, homem e criança se combinam, com a cor que você quiser.
+  - **Rosto novo:** olhos pretos e sobrancelhas, no traço do desenho original. Os olhos piscam e olham de lado, e a sobrancelha sobe na palavra forte.
+  - **Mais perto do desenho original:** cada peça escurece de leve na beirada, o cabelo escurece perto do rosto, e a textura tem fibras finas de papel.
+  - **Guarda-roupa da época**, pesquisado (docs/roupas-da-epoca.md): pescador, pastor, patriarca, mestre da lei, sacerdote, sumo sacerdote, soldado, centurião e mulher com jarro já prontos; turbante, xale, franja, listras, rede, rolo, escudo e outras peças para a IA combinar. O rosto e o traço não mudam.
+  - **Lugares, bichos e objetos no mesmo traço:** casa por fora e por dentro, mesa, banco, vaso, pães, lamparina, vaca e boi.
   - **Movimento novo, Ouvir:** quem ouve respira, vira a cabeça e concorda de vez em quando.
   - **Conferência da cena:** a IA recebe um aviso quando um rosto fica tapado, uma mão encosta em alguém, uma cabeça sai do quadro ou duas pessoas se mexem iguais.
   - **Mexer numa pessoa só:** dois cliques nela, na prévia. A cena ocupa uma barra só na linha do tempo.

@@ -1,4 +1,4 @@
-import { paperStyle } from '../src/core/paperStyle';
+import { paperStyle, refreshPaper } from '../src/core/paperStyle';
 import { describe, expect, it } from 'vitest';
 import { type AnimEvent, designTimes, eventStats, findAnimations, findCuts, flatColors, hookTimes, pickCuts, pickEvents, snapColor, tonesOf, withCuts } from '../src/core/styleMeasure';
 import type { ReferenceAnalysis } from '../src/core/referenceAnalysis';
@@ -245,13 +245,22 @@ describe('meu estilo (escrito pela pessoa, sem vídeo)', () => {
   });
 });
 
-describe('recorte de papel (o estilo que vem com cenas e personagens)', () => {
+describe('Animação Nutshell (o estilo que vem com cenas e personagens)', () => {
   const paper = paperStyle('est_papel0001', 5, [PIC]);
   const list = [A, paper].map(styleEntry);
   it('volta igual do arquivo, com a marca das cenas', () => {
     expect(parseStyle(JSON.parse(JSON.stringify(paper)))).toEqual(paper);
-    expect(styleEntry(paper)).toMatchObject({ kit: 'recorte', name: 'Recorte de papel' });
+    expect(styleEntry(paper)).toMatchObject({ kit: 'recorte', name: 'Animação Nutshell' });
     expect(parseStyle({ ...JSON.parse(JSON.stringify(A)), kit: 'outro' })!.kit).toBeUndefined();
+  });
+  it('o guardado de antes recebe o nome, as regras e as imagens novas, sem perder o que a pessoa escreveu', () => {
+    const point = 'Formas grandes, cores foscas, bordas nítidas e uma textura fina de papel por cima de tudo. Nunca contorno preto.';
+    const old = { ...paper, name: 'Recorte de papel', always: true as const, blocks: { ...paper.blocks, design: { summary: 'antigo', points: [{ text: 'As curvas são feitas de lados retos com cantos levemente arredondados: nem círculo liso, nem ponta afiada. Vale para gente, cabelo, bicho, árvore, nuvem e mato.' }, { text: point }, { text: 'Sempre uma pomba no céu.' }] } } };
+    const now = refreshPaper(old, [PIC, PIC]);
+    expect(now).toMatchObject({ id: old.id, at: old.at, name: 'Animação Nutshell', kit: 'recorte', always: true });
+    expect(now.prints).toHaveLength(2);
+    expect(now.blocks.design!.points).toEqual([...paper.blocks.design!.points, { text: 'Sempre uma pomba no céu.' }]);
+    expect(refreshPaper({ ...old, name: 'Meu papel' }, []).name).toBe('Meu papel');
   });
   it('o pedido leva o passo a passo para montar a cena; sem design nem animações, não', () => {
     const t = styleRequest([{ style: paper, blocks: styleEntry(paper).blocks }]);
@@ -259,7 +268,7 @@ describe('recorte de papel (o estilo que vem com cenas e personagens)', () => {
     expect(styleRequest([{ style: paper, blocks: ['cor'] }])).not.toContain('addScene');
   });
   it('entende o pedido do jeito que ele é falado', () => {
-    for (const m of ['faz essa parte em recorte de papel', 'Ilustra no estilo recorte de papel Jesus falando no meio do povo', 'ilustra a parte em que eu falo de Jesus no meio do povo', 'quero ilustrar quando eu falo do pastor com as ovelhas'])
+    for (const m of ['faz essa parte em recorte de papel', 'anima essa parte no Nutshell', 'quero uma animação nutshell de quando eu digo isso', 'Ilustra no estilo recorte de papel Jesus falando no meio do povo', 'ilustra a parte em que eu falo de Jesus no meio do povo', 'quero ilustrar quando eu falo do pastor com as ovelhas'])
       expect(mentionedStyles(m, list), m).toEqual({ sure: true, picks: [{ id: paper.id, blocks: styleEntry(paper).blocks }] });
     for (const m of ['ilustra com uma foto de Jerusalém', 'põe um título', 'corta as respirações']) expect(mentionedStyles(m, list), m).toBeNull();
     expect(mentionedStyles('ilustra essa parte no estilo Neon', list)).toMatchObject({ picks: [{ id: A.id }] });

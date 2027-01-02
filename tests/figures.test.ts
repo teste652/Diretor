@@ -1,6 +1,7 @@
 import { describe, expect, it } from 'vitest';
-import { FIGURES, figureTints, retint } from '../src/core/figures';
+import { FIGURES, figureArt, figureTints, retint } from '../src/core/figures';
 import { FIGURE_ART } from '../src/core/figureArt';
+import { LOOKS, lookErrors } from '../src/core/figureCast';
 import { jointsOf } from '../src/core/figureInfo';
 import { movesFor, runsOf } from '../src/core/figureMoves';
 import { foldsAlone } from '../src/core/groupFold';
@@ -30,7 +31,7 @@ describe('figuras de recorte de papel', () => {
   it('cada figura entra como um grupo com as juntas, e volta igual do arquivo', () => {
     for (const f of FIGURES.filter((x) => x.id !== 'papel')) {
       const p = withFigure(f.id);
-      const art = FIGURE_ART.find((a) => a.id === f.id);
+      const art = FIGURE_ART.find((a) => a.id === f.id) ?? (f.kind === 'cenario' ? figureArt(f.id) : undefined);
       const root = by(p, 'f');
       expect(root.group?.figure?.id).toBe(f.id);
       if (art || f.kind !== 'personagens') expect(jointsOf(p, root).length).toBe(art ? art.parts.filter((q) => q.at).length : 0);
@@ -296,5 +297,47 @@ describe('vento', () => {
       for (const [x, y] of all) expect(Math.hypot(x - all[0][0], y - all[0][1])).toBeLessThan(1);
     }
     expect(Math.abs(evalClipProp(tops[0], 'rotZ', 3))).toBeGreaterThan(0.1);
+  });
+});
+
+describe('o rosto e o guarda-roupa', () => {
+  const words = Object.values(LOOKS).flat();
+  it('toda peça se desenha sozinha e em par, ou é recusada com palavras', () => {
+    const face = (id: string) => JSON.stringify(figureArt(id)!.parts.find((q) => q.key === 'olhos')?.planes.map((x) => x[0]));
+    for (const a of words)
+      for (const b of words) {
+        const id = `pessoa-${a === b ? a : `${a}-${b}`}`;
+        if (lookErrors(id).length) expect(figureArt(id)).toBeUndefined();
+        else if (!id.includes('costas')) expect(face(id), id).toBe(face('homem'));
+        else expect(figureArt(id)!.parts.some((q) => q.key === 'olhos'), id).toBe(false);
+      }
+  });
+  it('a barba nunca encosta na orelha', () => {
+    for (const b of ['barba', 'barbao']) {
+      const xs = figureArt(`pessoa-${b}`)!.parts.flatMap((q) => q.planes).filter((x) => x[0].startsWith('Barba') && !x[0].includes('túnica')).flatMap((x) => x[2].split(' ').map((q) => Number(q.split(',')[0])));
+      expect(Math.min(...xs)).toBeGreaterThan(505);
+    }
+  });
+  it('os olhos piscam, abrem de novo, e tirar o movimento tira a piscada', () => {
+    const p = run(withFigure('homem'), { op: 'moveFigure', clipId: 'f', move: 'ouvir' });
+    const lid = keys(by(p, 'f_olhos_1'), 'stretchY');
+    expect(Math.min(...lid.map((k) => k.v))).toBeCloseTo(0.1);
+    expect([lid[0].v, lid.at(-1)!.v]).toEqual([1, 1]);
+    expect(keys(by(p, 'f_olhos'), 'x').every((k) => k.v <= 0)).toBe(true);
+    expect(runsOf(p, by(p, 'f')).map((r) => r.tag)).toEqual(['ouvir']);
+    const q = run(p, { op: 'moveFigure', clipId: 'f', move: null });
+    expect(keys(by(q, 'f_olhos_1'), 'stretchY')).toEqual([]);
+  });
+  it('a sombra da beirada troca de cor com a tinta, cresce com a figura e recusa número errado', () => {
+    const rims = (p: Project) => p.clips.flatMap((c) => (c.kind === 'shape' && c.shape.rim ? [c.shape.rim] : []));
+    const p = withFigure('homem');
+    expect(rims(p).length).toBeGreaterThan(5);
+    const q = run(p, { op: 'paintFigure', clipId: 'f', colors: { cabelo: '#e9e0d4' } });
+    expect(rims(q).some((r, i) => r.color !== rims(p)[i].color)).toBe(true);
+    const back = run(q, { op: 'paintFigure', clipId: 'f', colors: { cabelo: figureTints('homem').cabelo } });
+    expect(rims(back)).toEqual(rims(p));
+    expect(rims(withFigure('homem', { scale: 2 }))[0].size).toBeCloseTo(rims(p)[0].size * 2, 0);
+    const id = p.clips.find((c) => c.kind === 'shape' && c.shape.rim)!.id;
+    expect(errors(p, { op: 'updateClip', clipId: id, set: { shape: { rim: { size: -3 } } } })).toContain('shape.rim.size');
   });
 });

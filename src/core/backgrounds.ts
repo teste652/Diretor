@@ -160,7 +160,7 @@ export function shapeMoves(sh: ShapeSpec): boolean {
   return !!(sh.spin || sh.lights?.colors.length || (sh.pattern && (sh.pattern.moveX || sh.pattern.moveY)) || (sh.stroke && sh.dash && sh.dashMove));
 }
 
-/** O azulejo da textura de papel: grão fino com fibras largas por baixo, parado (o mesmo em toda prévia e exportação). */
+/** O azulejo da textura de papel, parado (o mesmo em toda prévia e exportação). */
 const PAPER = 256;
 const papers = new Map<string, OffscreenCanvas>();
 forgetOnCanvasLoss(() => papers.clear());
@@ -170,7 +170,15 @@ function paperTile(color: string): OffscreenCanvas | null {
   cv = new OffscreenCanvas(PAPER, PAPER);
   const g = cv.getContext('2d');
   if (!g) return null;
-  const rgb = toRgb(color);
+  drawPaper(g, PAPER, toRgb(color));
+  papers.set(color, cv);
+  return cv;
+}
+/**
+ * Grão fino e, por cima, fibras curvas claras que se cruzam (as da imagem que deu origem ao estilo Animação Nutshell: quase
+ * somem na roupa clara e aparecem no cabelo escuro). Não usa nada de fora da função: a folha de conferência desenha com ela.
+ */
+export function drawPaper(g: Ctx2D, side: number, [r, gg, b]: [number, number, number]): void {
   let a = 20270101;
   const rnd = () => {
     a = (a + 0x6d2b79f5) | 0;
@@ -178,29 +186,32 @@ function paperTile(color: string): OffscreenCanvas | null {
     t = (t + Math.imul(t ^ (t >>> 7), 61 | t)) ^ t;
     return ((t ^ (t >>> 14)) >>> 0) / 4294967296;
   };
-  const raw = Float32Array.from({ length: PAPER * PAPER }, () => rnd() - 0.5);
-  // Média dos vizinhos, dando a volta nas bordas (o azulejo emenda sem linha).
-  const blur = (src: Float32Array, rx: number, ry: number) => {
-    const out = new Float32Array(src.length);
-    const n = (2 * rx + 1) * (2 * ry + 1);
-    for (let y = 0; y < PAPER; y++)
-      for (let x = 0; x < PAPER; x++) {
-        let s = 0;
-        for (let j = -ry; j <= ry; j++) for (let i = -rx; i <= rx; i++) s += src[((y + j + PAPER) % PAPER) * PAPER + ((x + i + PAPER) % PAPER)];
-        out[y * PAPER + x] = (s / n) * Math.sqrt(n);
-      }
-    return out;
-  };
-  const [fine, long, tall] = [blur(raw, 1, 1), blur(raw, 5, 0), blur(raw, 0, 5)];
-  const img = g.createImageData(PAPER, PAPER);
-  for (let i = 0; i < raw.length; i++) {
-    const v = raw[i] * 0.5 + fine[i] * 0.5 + (i % 2 ? long[i] : tall[i]) * 0.35;
-    const [r, gg, b] = v > 0 ? [255, 255, 255] : rgb;
-    img.data.set([r, gg, b, Math.min(255, Math.abs(v) * 330)], i * 4);
-  }
+  const raw = Float32Array.from({ length: side * side }, () => rnd() - 0.5);
+  const img = g.createImageData(side, side);
+  for (let y = 0; y < side; y++)
+    for (let x = 0; x < side; x++) {
+      // Cada ponto com a média dos vizinhos, dando a volta nas bordas (o azulejo emenda sem linha).
+      let near = 0;
+      for (let j = -1; j <= 1; j++) for (let i = -1; i <= 1; i++) near += raw[((y + j + side) % side) * side + ((x + i + side) % side)];
+      const v = raw[y * side + x] * 0.4 + near * 0.2;
+      img.data.set([...(v > 0 ? [255, 255, 255] : [r, gg, b]), Math.min(255, Math.abs(v) * (v > 0 ? 200 : 130))], (y * side + x) * 4);
+    }
   g.putImageData(img, 0, 0);
-  papers.set(color, cv);
-  return cv;
+  g.lineCap = 'round';
+  for (let n = 0; n < (side * side) / 55; n++) {
+    const [x, y, turn, long, bend] = [rnd() * side, rnd() * side, rnd() * Math.PI * 2, 8 + rnd() * 15, (rnd() - 0.5) * 16];
+    const [dx, dy] = [Math.cos(turn), Math.sin(turn)];
+    g.strokeStyle = n % 5 ? `rgba(255,255,255,${0.3 + rnd() * 0.6})` : `rgba(${r},${gg},${b},${0.1 + rnd() * 0.25})`;
+    g.lineWidth = 0.5 + rnd() * 0.5;
+    for (const ox of [-side, 0, side])
+      for (const oy of [-side, 0, side]) {
+        if (Math.abs(x + ox - side / 2) > side || Math.abs(y + oy - side / 2) > side) continue;
+        g.beginPath();
+        g.moveTo(x + ox - (dx * long) / 2, y + oy - (dy * long) / 2);
+        g.quadraticCurveTo(x + ox - dy * bend, y + oy + dx * bend, x + ox + (dx * long) / 2, y + oy + (dy * long) / 2);
+        g.stroke();
+      }
+  }
 }
 function toRgb(color: string): [number, number, number] {
   const m = /^#([0-9a-f]{6})/i.exec(color);

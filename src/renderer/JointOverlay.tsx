@@ -34,7 +34,8 @@ export function JointOverlay({ project: p, root, time: t, k, offX, offY, width, 
   if (!isActiveAt(root, t)) return null;
   const { width: W, height: H } = p.settings;
   const S = ([x, y]: P2): P2 => [offX + (x + W / 2) * k, offY + (y + H / 2) * k];
-  const list = jointsOf(p, root).flatMap((g) => {
+  // Olhos e sobrancelhas não giram com o mouse: as bolinhas deles só tapariam o rosto.
+  const list = jointsOf(p, root).filter((g) => !/^(olhos|sobrancelhas)$/.test(g.group!.joint!.role)).flatMap((g) => {
     const sim = isActiveAt(g, t) ? groupPlaneSim(p, g, t) : null;
     if (!sim) return [];
     const { x, y, joint } = g.group!;
