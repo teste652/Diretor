@@ -152,7 +152,7 @@ describe('as cenas do batismo', () => {
   it('na voz do céu as nuvens cobrem o quadro inteiro, deitado e em pé', () => {
     const inPoly = (P: number[][], x: number, y: number) => P.reduce((n, [x1, y1], i) => { const [x2, y2] = P[(i + 1) % P.length]; return y1 > y !== y2 > y && x < ((x2 - x1) * (y - y1)) / (y2 - y1) + x1 ? !n : n; }, false);
     const art = figureArt('ceuVoz')!;
-    const clouds = art.parts.filter((q) => /^nuvem/.test(q.key)).flatMap((q) => q.planes.filter((p) => p[0] === 'Nuvem' || p[0] === 'Nuvem: embaixo').map((p) => p[2].split(' ').map((t) => t.split(/[,:]/).slice(0, 2).map(Number))));
+    const clouds = art.parts.filter((q) => /^nuvem/.test(q.key)).flatMap((q) => q.planes.filter((p) => p[0] === 'Nuvem' || p[0] === 'Nuvem: embaixo' || p[0] === 'Nuvem pequena').map((p) => p[2].split(' ').map((t) => t.split(/[,:]/).slice(0, 2).map(Number))));
     const [cx, cy] = art.foot!;
     for (const [w, h] of [[1673, 941], [941, 1673]] as const)
       for (let x = cx - w / 2; x <= cx + w / 2; x += 12) for (let y = cy - h / 2; y <= cy + h / 2; y += 12) expect(clouds.some((P) => inPoly(P, x, y)), `${w}x${h}: ${x}, ${y}`).toBe(true);

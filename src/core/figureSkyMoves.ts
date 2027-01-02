@@ -97,7 +97,7 @@ export function shine(r: Rig, c: Ctx, out: Out): void {
   };
   lamps.forEach((q, i) => {
     // A do meio acende em toda palavra; as de volta, uma de cada lado, mais fracas e um instante depois.
-    const pick = beats.map((_, n) => (i === 0 ? 0.82 + c.rnd() * 0.18 : n % 2 === i % 2 ? 0.62 + c.rnd() * 0.3 : 0.26 + c.rnd() * 0.14));
+    const pick = beats.map((_, n) => (i === 0 ? 0.82 + c.rnd() * 0.18 : n % 2 === i % 2 ? 0.55 + c.rnd() * 0.3 : 0.2 + c.rnd() * 0.12));
     out(q, 'opacity', line((n) => pick[n], i === 0 ? 0.34 : 0.14, i === 0 ? 0 : 0.03 + (i % 3) * 0.03));
   });
   out(r.by('clarao'), 'opacity', line(() => 0.7, 0.3, 0.02));

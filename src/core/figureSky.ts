@@ -8,8 +8,8 @@ const SEED = FIGURE_ART.find((a) => a.id === 'nuvem')!.parts[0].planes;
 const f1 = (v: number) => Math.round(v * 10) / 10 || 0;
 /** A nuvem do campo com o meio em (x, y), `k` vezes maior; `flip`: virada. `tone`: as cores de cima, da sombra e de baixo. */
 type Tone = [top: string, shade: string, low: string];
-const cloud = (x: number, y: number, k: number, flip = false, tone: Tone = DAY, seed: Plane[] = SEED): Plane[] =>
-  seed.map(([name, tint, pts]): Plane => [name, tint, pts.replace(/(-?[\d.]+),(-?[\d.]+)(?::([\d.]+))?/g, (_, a, b, r) => `${f1(x + (Number(a) - 162) * k * (flip ? -1 : 1))},${f1(y + (Number(b) - 142) * k)}:${f1(Number(r ?? 2) * k)}`), name.includes('embaixo') ? tone[2] : name.includes('sombra') ? tone[1] : tone[0]]);
+const cloud = (x: number, y: number, k: number, flip = false, tone: Tone = DAY): Plane[] =>
+  SEED.map(([name, tint, pts]): Plane => [name, tint, pts.replace(/(-?[\d.]+),(-?[\d.]+)(?::([\d.]+))?/g, (_, a, b, r) => `${f1(x + (Number(a) - 162) * k * (flip ? -1 : 1))},${f1(y + (Number(b) - 142) * k)}:${f1(Number(r ?? 2) * k)}`), name.includes('embaixo') ? tone[2] : name.includes('sombra') ? tone[1] : tone[0]]);
 const DAY: Tone = ['#fdeee2', '#dbdfe4', '#84baca'];
 const FAR: Tone = ['#eef1f3', '#cdd9e2', '#9cc8d8'];
 const bank = (key: string, name: string, at: [number, number], planes: Plane[], more: Partial<FigurePart> = {}): FigurePart => ({ key, name, at, tip: [at[0] + 150, at[1]], planes, ...more });
@@ -32,56 +32,52 @@ const OPENING: FigureArt = { id: 'ceuAberto', foot: [MID, 470], parts: [
   bank('nuvemD1', 'Nuvens da direita', [1470, 60], [...cloud(1340, 20, 2.5, true), ...cloud(1730, 102, 3.1), ...cloud(2210, 40, 3.1, true)]),
 ] };
 
-// ---- a voz do céu: as nuvens enchem o quadro inteiro, umas na frente das outras, e algumas têm a sua luz de dentro
+// ---- a voz do céu: seis nuvens grandes no meio, cada uma com a sua luz de dentro, e mais nuvens iguais em volta, até encher o quadro
 
-/** A nuvem cheia: cinco gomos de topo reto, para um céu só de nuvens não parecer de pedras. */
+const LOUD: Tone = ['#dfe7f2', '#b3c4de', '#6a92c4'];
+const BACK: Tone = ['#c3d2e7', '#9ab2d3', '#5f86b9'];
+const FARTHER: Tone = ['#b4c7e1', '#8fa9ce', '#577eb3'];
+/** A sombra que a nuvem faz nas de trás: marca a beirada de cada uma. */
+const cast = (x: number, y: number, k: number, flip: boolean): Plane[] => {
+  const all = cloud(x + 1.5 * k, y + 4 * k, k * 1.02, flip);
+  return [all[1], all[3], all[0]].map(([, tint, pts]): Plane => ['Sombra atrás', tint, pts, '#33629f8c', undefined, undefined, 6 * k]);
+};
+type Spot = [x: number, y: number, k: number, flip: boolean, tone: Tone];
+/** As que enchem o quadro, da mais longe para a mais perto. O quadro em pé usa as de cima e as de baixo; o deitado, as dos lados. */
 // prettier-ignore
-const PUFFY: Plane[] = [
-  ['Nuvem: embaixo', 'nuvem', '14,156 30,165 290,165 304,160 305,182:4 294,196:4 280,199 40,199:3 24,192:4 14,176:4', ''],
-  ['Nuvem', 'nuvem', '17,171:4 12,151:4 22,137:4 43,134:2.5 47,115:4 61,102:4 89,101:2.5 96,83:4 113,73:4 151,74:4 167,84:4 175,97:2.5 205,96:4 221,107:4 226,121:2.5 256,120:4 271,131:4 276,144:2.5 296,146:4 307,159:4 301,175:4 287,180 32,180:4', ''],
-  ['Nuvem: sombra', 'nuvem', '32,180 58,168:3 93,168:3 106,152:4 138,151:3 152,159:2.5 166,138:4 198,137:3 212,148:2.5 232,138:4 254,142:3 266,156:2.5 292,156:3 305,164 301,175:4 287,180', ''],
+const AROUND: Spot[] = [
+  [347, -400, 3.6, false, FARTHER], [641, -269, 3.3, true, BACK], [953, -393, 3.0, true, BACK], [355, -107, 3.8, false, FARTHER],
+  [1207, -249, 3.3, false, FARTHER], [120, 41, 3.3, true, BACK], [1330, 32, 3.8, true, BACK], [934, -116, 3.8, true, BACK],
+  [-141, 217, 3.3, false, FARTHER], [1075, 178, 3.0, false, FARTHER], [737, 39, 3.8, false, FARTHER], [175, 338, 3.3, true, BACK],
+  [1331, 372, 3.3, true, BACK], [428, 186, 3.8, true, BACK], [1669, 191, 3.3, true, BACK], [-123, 502, 3.3, false, FARTHER],
+  [1030, 487, 3.8, false, FARTHER], [740, 340, 3.6, false, FARTHER], [172, 666, 3.6, true, LOUD], [1324, 647, 3.6, true, LOUD],
+  [421, 501, 3.6, true, BACK], [1624, 499, 3.6, true, BACK], [-128, 797, 3.6, false, BACK], [1050, 808, 3.3, false, BACK],
+  [758, 671, 3.0, false, BACK], [180, 950, 3.0, true, LOUD], [1343, 952, 3.8, true, LOUD], [464, 798, 3.8, true, LOUD],
+  [1623, 794, 3.3, true, LOUD], [328, 1080, 3.0, false, BACK], [721, 963, 3.8, false, BACK], [648, 1243, 3.0, true, LOUD],
+  [939, 1090, 3.3, true, LOUD], [357, 1411, 3.6, false, BACK], [1222, 1260, 3.8, false, BACK], [949, 1407, 3.6, true, LOUD],
 ];
-const puff = (x: number, y: number, k: number, flip: boolean, tone: Tone): Plane[] => cloud(x, y, k, flip, tone, PUFFY);
-const LOUD: Tone = ['#d9e2f0', '#aabedb', '#5f88bd'];
-const MILD: Tone = ['#c6d4e9', '#9ab1d5', '#567eb4'];
-const BACK: Tone = ['#b3c5e0', '#88a2cb', '#4d75ab'];
-/** A luz de dentro, por cima das peças da nuvem: nasce apagada, e acende devagar com a voz. */
-const lamp = (n: number, x: number, y: number, k: number, flip: boolean): FigurePart => ({ ...bank(`luz${n}`, `Luz de dentro ${n}`, [x, y], [
-  // A nuvem inteira clareia um pouco, e o meio dela, muito.
-  ...puff(x, y, k, flip, ['#fff8da', '#ffecb0', '#f5d8a2']),
-  glow('Luz de dentro', x - 14 * k * (flip ? -1 : 1), y + 2 * k, 170 * k, 66 * k, '#fffdf0', 15 * k),
-]), in: `nuvem${n}`, faint: true });
-/**
- * As fileiras, da mais longe (em cima) para a mais perto (embaixo): a altura, o tamanho e onde fica cada nuvem. Cada uma tampa
- * a barriga da de trás. O meio serve ao vídeo deitado e ao em pé: por isso as duas de cima e as duas de baixo são estreitas.
- */
-const ROWS: [y: number, k: number, tone: Tone, xs: number[]][] = [
-  [-330, 3.5, BACK, [450, 890, 1290]],
-  [-170, 3.6, BACK, [340, 760, 1200]],
-  [0, 3.7, BACK, [60, 500, 960, 1400, 1760]],
-  [165, 3.5, BACK, [-60, 330, 790, 1180, 1610]],
-  [330, 3.7, MILD, [120, 590, 1040, 1490, 1800]],
-  [505, 3.9, MILD, [-90, 330, 850, 1310, 1700]],
-  [680, 3.7, LOUD, [90, 590, 1080, 1560]],
-  [850, 3.9, LOUD, [-100, 340, 830, 1300, 1760]],
-  [1020, 3.9, LOUD, [110, 580, 1070, 1550]],
-  [1190, 3.9, LOUD, [380, 850, 1300]],
-  [1360, 3.9, LOUD, [500, 1000]],
+/** As do meio, que acendem. */
+// prettier-ignore
+const MIDDLE: Spot[] = [
+  [420, 330, 2.5, true, BACK], [1260, 310, 2.5, false, BACK], [840, 240, 2.4, false, BACK],
+  [470, 590, 3, false, LOUD], [1230, 600, 3, true, LOUD], [850, 480, 3.9, false, LOUD],
 ];
-/** A sombra que a nuvem faz nas de trás: é ela que marca a beirada de cada uma. */
-const cast = (x: number, y: number, k: number, flip: boolean): Plane => ['Sombra atrás', 'nuvem', puff(x + 2 * k, y + 5 * k, k * 1.03, flip, DAY)[1][2], '#2f5d9ec0', undefined, undefined, 7 * k];
-// Em cada fileira, metade passa na frente da fileira de baixo: aparece a barriga reta, e elas não viram morros.
-const SKYFUL = ROWS.flatMap(([y, k, tone, xs], row) => xs.map((x, i) => ({ x, y: y + [0, -26, 18, -12, 24][(i * 2 + row) % 5], k: f1(k * [1, 0.94, 1.06][(i + row) % 3]), flip: (i + row) % 2 === 1, tone, row, near: row + (i % 2 ? 1.5 : 0) }))).sort((a, b) => a.near - b.near);
-/** As nuvens que acendem, da do meio para as de volta (o número é a ordem em que entram no desenho). */
-export const LAMPS = SKYFUL.map((c, i) => ({ n: i + 1, far: Math.hypot((c.x - MID) * 0.7, c.y - 500) })).sort((a, b) => a.far - b.far).slice(0, 8).map((c) => c.n);
+/** A nuvem e, por cima das peças dela, a luz de dentro: nasce apagada, e acende devagar com a voz. */
+const lamp = (n: number, [x, y, k, flip, tone]: Spot): FigurePart[] => [
+  bank(`nuvem${n}`, `Nuvem ${n}`, [x, y], [...cast(x, y, k, flip), ...cloud(x, y, k, flip, tone)]),
+  { ...bank(`luz${n}`, `Luz de dentro ${n}`, [x, y], [
+    // A nuvem inteira clareia um pouco, e o meio dela, muito.
+    ...cloud(x, y, k, flip, ['#fff8da', '#ffecb0', '#f5d8a2']),
+    glow('Luz de dentro', x - 14 * k, y + 2 * k, 170 * k, 66 * k, '#fffdf0', 15 * k),
+  ]), in: `nuvem${n}`, faint: true },
+];
 const VOICE: FigureArt = { id: 'ceuVoz', foot: [MID, 470], parts: [
-  ...SKYFUL.flatMap((c, i): FigurePart[] => [
-    bank(`nuvem${i + 1}`, `Nuvem ${i + 1}`, [c.x, c.y], [cast(c.x, c.y, c.k, c.flip), ...puff(c.x, c.y, c.k, c.flip, c.tone)]),
-    ...(LAMPS.includes(i + 1) ? [lamp(i + 1, c.x, c.y, c.k, c.flip)] : []),
-  ]),
-  // O clarão passa por cima de todas: as vizinhas também clareiam.
-  bank('clarao', 'Clarão', [MID, 470], [glow('Clarão', MID, 470, 1350, 800, '#fff0b85c', 110), glow('Clarão: meio', MID, 470, 760, 420, '#fff8dc78', 70)], { faint: true }),
+  ...AROUND.map(([x, y, k, flip, tone], i) => bank(`nuvem${i + 7}`, `Nuvem ${i + 7}`, [x, y], [...cast(x, y, k, flip), ...cloud(x, y, k, flip, tone)])),
+  bank('clarao', 'Clarão', [MID, 450], [glow('Clarão', MID, 450, 1500, 860, '#fff0b8a0', 90), glow('Clarão: meio', MID, 440, 900, 500, '#fff8dcd0', 60)], { faint: true }),
+  ...MIDDLE.flatMap((c, i) => lamp(i + 1, c)),
 ] };
+/** As luzes de dentro, com as vizinhas de cada uma: o clarão passa de uma para a outra. */
+export const LAMPS = [6, 4, 5, 3, 1, 2];
 /** Só o céu, do tamanho do quadro. */
 export const SKY_ART: FigureArt = { id: 'ceu', parts: [{ key: 'fundo', name: '', planes: [['Céu', 'ceu', '0,-20:0 1671,-20:0 1671,960:0 0,960:0', '#8fcbee', '#cdebf9', 90]] }] };
 export const SKY_SCENERY: FigureArt[] = [OPENING, VOICE];
