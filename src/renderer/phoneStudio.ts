@@ -2,7 +2,7 @@
 // espera ela terminar, gera o vídeo leve e manda para a caixa. A fila e o envio moram em src/main/phone.ts.
 import { useSyncExternalStore } from 'react';
 import { volumeMode } from '../core/export';
-import { presetFor } from '../core/exportSettings';
+import { bestSettings } from '../core/exportSettings';
 import { projectDuration, parseProject, type Project } from '../core/model';
 import { isHiccup, isLimit, lightVideo, phoneLabel, phoneMessage, phoneShown, phoneTagName, readAnswers } from '../core/phoneAsk';
 import type { PhoneInfo, PhoneTask } from '../main/phone';
@@ -282,7 +282,7 @@ async function runSide(t: PhoneTask): Promise<void> {
     const old = r.version ? await ok(api().phoneVersion(where, r.version)) : null;
     const project = parseProject(old ?? (await ok(api().phoneVersion(where, 0))));
     if (kind === 'final') {
-      const output = await outputFor(project, { ...exportQueue.prefs(), preset: presetFor(project), width: 0, height: 0, content: 'both', draft: false });
+      const output = await outputFor(project, bestSettings(project, { ...exportQueue.prefs(), preset: 'custom', content: 'both' }));
       await render(project, output, (percent) => void step({ step: 'rendering', percent }));
       await step({ step: 'sending' });
       await ok(api().phoneFinal(id, old ? r.version! : 0));

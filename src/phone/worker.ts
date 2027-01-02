@@ -210,6 +210,8 @@ async function phoneApi(req: Request, env: Env, path: string, now: number): Prom
   }
   const video = /^\/api\/video\/([\w-]+)\/(\d+)\.mp4$/.exec(path);
   if (video && PHONE_ID.test(video[1]) && req.method === 'GET') return sendFile(req, b, `video/${video[1]}/${video[2]}.mp4`, 'video/mp4');
+  const strip = /^\/api\/strip\/([\w-]+)\/(\d+)\.jpg$/.exec(path);
+  if (strip && PHONE_ID.test(strip[1]) && req.method === 'GET') return sendFile(req, b, `video/${strip[1]}/${strip[2]}.jpg`, 'image/jpeg');
   const cover = /^\/api\/cover\/([\w-]+)\/([\w-]+)\.jpg$/.exec(path);
   if (cover && PHONE_ID.test(cover[1]) && req.method === 'GET') return sendFile(req, b, `cover/${cover[1]}/${cover[2]}.jpg`, 'image/jpeg');
   const final = /^\/api\/final\/([\w-]+)\/([\w-]+)\.mp4$/.exec(path);
@@ -243,7 +245,7 @@ async function pcApi(req: Request, env: Env, path: string, now: number): Promise
     await b.delete(k);
     return json({ ok: true });
   }
-  const file = /^\/pc\/(video\/[\w-]+\/\d+\.mp4|thumb\/[\w-]+\.jpg|cover\/[\w-]+\/[\w-]+\.jpg|final\/[\w-]+\/[\w-]+\.mp4)$/.exec(path);
+  const file = /^\/pc\/(video\/[\w-]+\/\d+\.(?:mp4|jpg)|thumb\/[\w-]+\.jpg|cover\/[\w-]+\/[\w-]+\.jpg|final\/[\w-]+\/[\w-]+\.mp4)$/.exec(path);
   if (file && (m === 'POST' || new URL(req.url).searchParams.get('envio'))) return inParts(req, b, file[1]);
   // O material de um projeto novo: o Diretor busca e apaga.
   const material = /^\/pc\/material\/([\w-]+)(?:\/([\w.]+))?$/.exec(path);
@@ -253,6 +255,8 @@ async function pcApi(req: Request, env: Env, path: string, now: number): Promise
     if (keys.length) await b.delete(keys);
     return json({ ok: true });
   }
+  // Um vídeo leve de antes da tira: o Diretor busca para fazer a dele.
+  if (file?.[1].startsWith('video/') && m === 'GET') return sendFile(req, b, file[1], 'application/octet-stream');
   if (file && m === 'PUT') {
     if (!req.body) return fail(400, 'invalid');
     await b.put(file[1], req.body);

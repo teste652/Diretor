@@ -29,6 +29,8 @@ export interface EncodeRequest {
   fps: number;
   videoBitrate: number;
   audioBitrate: number;
+  /** Quadros entre os pontos de parada do vídeo. */
+  gop?: number;
   quickSync: boolean;
   loudness: LoudnessMeasure | null;
   /** Vídeo e áudio (padrão), só o vídeo (sem som) ou só o áudio (MP3 ou WAV, sem quadros). */

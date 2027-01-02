@@ -134,6 +134,8 @@ export interface EncodeOptions {
   /** Taxa média do vídeo em bits/s (a tela Exportar sempre manda; o tamanho do arquivo fica previsível). */
   videoBitrate?: number;
   audioBitrate?: number;
+  /** Quadros entre os pontos de parada (sem isto, o padrão do codificador). */
+  gop?: number;
   /** Medida da primeira passada, com o alvo: a exportação acerta o volume num ganho só. */
   loudness?: LoudnessMeasure | null;
   /** Só este trecho da linha do tempo (s), com o som dele: o cache de render da prévia. */
@@ -254,6 +256,7 @@ export function buildFfmpegArgs(p: Project, outPath: string, scriptPath: string,
   const rateArgs = (b: number) => ['-b:v', String(b), '-maxrate', String(Math.round(b * 1.5)), '-bufsize', String(b * 2)];
   if (qsv) args.push('-c:v', 'h264_qsv', '-preset', 'medium', '-profile:v', 'high', ...(rate ? rateArgs(rate) : ['-global_quality', '20']));
   else args.push('-c:v', 'libx264', '-preset', 'veryfast', ...(rate ? rateArgs(rate) : ['-crf', '18']), '-pix_fmt', 'yuv420p');
+  if (enc.gop) args.push('-g', String(enc.gop));
   args.push(
     '-colorspace', 'bt709', '-color_primaries', 'bt709', '-color_trc', 'bt709', '-color_range', 'tv',
     '-movflags', '+faststart', '-t', total.toFixed(3), '-f', 'mp4', outPath,

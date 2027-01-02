@@ -155,6 +155,8 @@ registerShortFilter({ ffmpegPath: () => ffmpegPath() || null, window: () => win 
 let phoneWorking = false;
 const phone = registerPhone({
   window: () => win,
+  ffmpegPath: () => ffmpegPath(),
+  exporting: () => jobs.size > 0,
   working: (on) => {
     phoneWorking = on;
     exportPace();
@@ -852,6 +854,8 @@ interface EncodeRequest {
   fps: number;
   videoBitrate: number;
   audioBitrate: number;
+  /** Quadros entre os pontos de parada do vídeo. */
+  gop?: number;
   /** Usar o Quick Sync se ele funciona neste computador. */
   quickSync: boolean;
   loudness: LoudnessMeasure | null;

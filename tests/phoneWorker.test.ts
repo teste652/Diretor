@@ -29,7 +29,7 @@ describe('a caixa do celular', () => {
   it('sem a chave, nada do Diretor abre; sem o cookie, nada do celular abre', async () => {
     expect((await call('/pc/inbox')).status).toBe(401);
     expect((await call('/pc/state', { method: 'PUT', body: '{}', headers: { authorization: `Bearer ${'cd'.repeat(32)}` } })).status).toBe(401);
-    for (const p of ['/api/state', '/api/video/proj-1/1.mp4', '/api/thumb/proj-1.jpg']) expect((await call(p)).status).toBe(401);
+    for (const p of ['/api/state', '/api/strip/proj-1/1.jpg', '/api/video/proj-1/1.mp4', '/api/thumb/proj-1.jpg']) expect((await call(p)).status).toBe(401);
     expect((await call('/api/requests', jsonPost(edit))).status).toBe(401);
     expect((await call('/')).status).toBe(200);
   });
@@ -90,7 +90,7 @@ describe('a caixa do celular', () => {
     const ask = (o: object) => cleanPhoneRequest({ id: 'pedido-9', project: 'novo', kind: 'create', name: ' Viagem ', format: '9x16', ...o }, T);
     expect(ask({ general: ' curto ', link: 'https://a.b/c', files: [{ file: 'f1.mp4', name: 'a.mp4' }, { file: '../x.mp4', name: 'b' }] })).toEqual({ id: 'pedido-9', at: T, project: 'novo', kind: 'create', name: 'Viagem', format: '9x16', general: 'curto', link: 'https://a.b/c', files: [{ file: 'f1.mp4', name: 'a.mp4' }] });
     expect(ask({ link: 'file:///c:/x' })).not.toHaveProperty('link');
-    expect([ask({ name: ' ' }), ask({ format: '4x3' })]).toEqual([null, null]);
+    expect([ask({ name: ' ' }), ask({ format: '21x9' })]).toEqual([null, null]);
   });
 
   it('o QR code vale uma vez e por pouco tempo', async () => {
@@ -123,6 +123,11 @@ describe('a caixa do celular', () => {
   it('o vídeo sai em pedaços, e some com o projeto', async () => {
     const cookie = await pairUp();
     await pc('/pc/video/proj-1/1.mp4', 'PUT', new Uint8Array([...Array(100).keys()]));
+    // A tira da linha do tempo mora junto do vídeo, e o Diretor consegue buscar um vídeo antigo para fazer a dele.
+    await pc('/pc/video/proj-1/1.jpg', 'PUT', 'tira');
+    const strip = await call('/api/strip/proj-1/1.jpg', { headers: { cookie } });
+    expect([strip.headers.get('content-type'), await strip.text()]).toEqual(['image/jpeg', 'tira']);
+    expect((await (await pc('/pc/video/proj-1/1.mp4', 'GET')).arrayBuffer()).byteLength).toBe(100);
     const part = async (range: string) => {
       const r = await call('/api/video/proj-1/1.mp4', { headers: { cookie, range } });
       return [r.status, r.headers.get('content-range'), [...new Uint8Array(await r.arrayBuffer())]];

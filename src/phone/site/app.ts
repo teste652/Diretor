@@ -1,6 +1,6 @@
-// O Diretor no celular: ver os projetos, assistir ao vídeo leve e marcar o que mudar. Sem linha do tempo e sem edição.
+// O Diretor no celular: ver os projetos, andar pelo vídeo leve na linha do tempo e marcar o que mudar. A edição é no notebook.
 // Feito para um celular simples: nenhuma biblioteca, e a tela só muda o pedaço que mudou (o vídeo tocando não é refeito).
-import { phoneClock, PHONE_EFFECTS, PHONE_FILE, PHONE_FORMATS, PHONE_MAX_CUTS, PHONE_MAX_FILES, PHONE_MAX_GENERAL, PHONE_MAX_MARKS, PHONE_MAX_MATERIAL, PHONE_MAX_NAME, PHONE_MAX_TEXT, PHONE_NEW, PHONE_OFFLINE_MS, PHONE_PART, PHONE_SIDE, type PhoneCover, type PhoneJob, type PhoneMark, type PhoneProject, type PhoneRequest, phoneTall, type PhoneView } from '../../shared/phone';
+import { PHONE_CELL, phoneClock, PHONE_EFFECTS, PHONE_FILE, PHONE_FORMATS, PHONE_MAX_CUTS, PHONE_MAX_FILES, PHONE_MAX_GENERAL, PHONE_MAX_MARKS, PHONE_MAX_MATERIAL, PHONE_MAX_NAME, PHONE_MAX_TEXT, PHONE_NEW, PHONE_OFFLINE_MS, PHONE_PART, PHONE_SIDE, type PhoneCover, type PhoneJob, type PhoneMark, type PhoneProject, type PhoneRequest, phoneStripEvery, phoneTall, type PhoneView } from '../../shared/phone';
 
 // ---------- a tela, sem biblioteca ----------
 type Child = Node | string | null | undefined | false;
@@ -207,7 +207,7 @@ function listScreen(): void {
       'a',
       { class: 'card', href: `#p/${p.id}`, 'data-testid': 'phone-project' },
       p.thumb ? h('img', { src: `/api/thumb/${p.id}.jpg?v=${p.thumb}`, alt: '', loading: 'lazy' }) : h('span', { class: 'nothumb' }),
-      h('span', { class: 'info' }, h('b', {}, p.name), h('small', {}, `${phoneClock(p.duration)}${p.version ? ` · versão ${p.version}` : ''}`), line),
+      h('span', { class: 'info' }, h('b', {}, p.name), h('small', {}, `${phoneClock(p.duration)}`), line),
     );
   });
   const making = [...(view?.creating ?? []), ...(view?.inbox ?? []).filter((x) => x.kind === 'create' && !view?.creating?.some((j) => j.id === x.id)).map((x): PhoneJob => ({ ...x, step: 'waiting', marks: 0 }))];
@@ -230,29 +230,37 @@ function listScreen(): void {
 const seen = (j: PhoneJob): boolean => read(`visto:${j.project}`, '') === j.id;
 
 /** A tela de um projeto aberta agora: o vídeo fica, só os pedaços de baixo são refeitos. */
-let open: { id: string; cover: boolean; src: string; video: HTMLVideoElement | null; bar: HTMLElement | null; below: HTMLElement; side: HTMLElement; title: HTMLElement; cutting?: boolean } | null = null;
+let open: { id: string; cover: boolean; src: string; play: Player | null; below: HTMLElement; tools: HTMLElement; side: HTMLElement; title: HTMLElement; cutting?: 'cut' | 'fx' } | null = null;
+/** O vídeo da tela e a linha do tempo dele. */
+interface Player {
+  video: HTMLVideoElement;
+  stage: HTMLElement;
+  bar: HTMLElement;
+  /** O instante embaixo da agulha (o vídeo pode ainda estar chegando nele). */
+  now(): number;
+  seek(t: number): void;
+}
 
-const needVideo = (p: PhoneProject): boolean => !p.versions.find((v) => v.n === p.version)?.video;
+const versionOf = (p: PhoneProject) => p.versions.find((v) => v.n === p.version);
+const needVideo = (p: PhoneProject): boolean => !versionOf(p)?.video;
+/** Um vídeo que ganhou a tira depois foi refeito para arrastar melhor: outro endereço, para não valer o guardado. */
+const srcOf = (p: PhoneProject): string => (p.version && !needVideo(p) ? `/api/video/${p.id}/${p.version}.mp4${versionOf(p)?.strip ? '?tira' : ''}` : '');
 
 function projectScreen(p: PhoneProject): void {
-  const src = p.version && !needVideo(p) ? `/api/video/${p.id}/${p.version}.mp4` : '';
+  root.classList.add('edit');
+  const src = srcOf(p);
   if (!open || open.cover || open.id !== p.id || open.src !== src || !root.contains(open.below)) {
     const title = h('h1', {}, p.name);
     const side = h('button', { class: 'vers', type: 'button', onclick: () => versionsSheet(p.id) });
     const below = h('section', { class: 'below' });
-    let video: HTMLVideoElement | null = null;
-    let bar: HTMLElement | null = null;
-    let stage: HTMLElement;
-    if (src) {
-      ({ video, bar, stage } = player(src, p));
-    } else {
-      stage = h('div', { class: 'stage novideo' }, p.thumb ? h('img', { src: `/api/thumb/${p.id}.jpg?v=${p.thumb}`, alt: '' }) : null);
-    }
-    open = { id: p.id, cover: false, src, video, bar, below, side, title };
-    root.replaceChildren(h('header', {}, h('button', { class: 'back', type: 'button', 'aria-label': 'Voltar', onclick: () => (location.hash = '') }, '‹'), title, side), stage, ...(bar ? [bar] : []), below);
+    const tools = h('nav', { class: 'tools' });
+    const play = src ? player(src, p, 0.1) : null;
+    const stage = play?.stage ?? h('div', { class: 'stage novideo' }, p.thumb ? h('img', { src: `/api/thumb/${p.id}.jpg?v=${p.thumb}`, alt: '' }) : null);
+    open = { id: p.id, cover: false, src, play, below, tools, side, title, cutting: open?.id === p.id ? open.cutting : undefined };
+    root.replaceChildren(h('header', {}, h('button', { class: 'back', type: 'button', 'aria-label': 'Voltar', onclick: () => (location.hash = '') }, '‹'), title, side), stage, ...(play ? [play.bar] : []), below, tools);
   }
   open.title.textContent = p.name;
-  open.side.textContent = p.version ? `versão ${p.version}` : '';
+  open.side.textContent = 'Versões';
   open.side.hidden = !p.version;
   drawBelow(p);
 }
@@ -322,18 +330,17 @@ function whole(src: string, on: (part: number) => void): Promise<string> {
 /** Onde o vídeo estava, para a outra tela do mesmo projeto. */
 let place: { id: string; src: string; at: number } | null = null;
 
-function player(src: string, p: PhoneProject): { video: HTMLVideoElement; bar: HTMLElement; stage: HTMLElement } {
+/** `step`: quanto andam as setinhas do lado do relógio. */
+function player(src: string, p: PhoneProject, step: number): Player {
   const video = h('video', { playsInline: true, preload: 'auto', poster: p.thumb ? `/api/thumb/${p.id}.jpg?v=${p.thumb}` : '', 'data-testid': 'phone-video' });
-  const play = h('button', { class: 'play', type: 'button', 'aria-label': 'Tocar ou pausar' });
   const load = h('button', { class: 'load', type: 'button' });
-  const toggle = () => void (!video.src ? undefined : video.paused ? video.play().catch(() => toast('O vídeo não abriu. Confira a internet.')) : video.pause());
-  const stage = h('div', { class: 'stage loading' }, video, play, load);
+  const stage = h('div', { class: 'stage loading' }, video, load);
   const bring = () => {
     load.disabled = true;
     load.textContent = 'Baixando o vídeo';
     whole(src, (part) => (load.textContent = `Baixando o vídeo · ${Math.round(part * 100)}%`)).then(
       (url) => {
-        if (!root.contains(video) && open?.video !== video) return;
+        if (!root.contains(video) && open?.play?.video !== video) return;
         video.src = url;
         stage.classList.remove('loading');
       },
@@ -346,54 +353,143 @@ function player(src: string, p: PhoneProject): { video: HTMLVideoElement; bar: H
   load.addEventListener('click', bring);
   // Depois que esta tela está montada: o que já está no celular chega na hora.
   queueMicrotask(bring);
-  stage.addEventListener('click', toggle);
-  const fill = h('i', { class: 'fill' });
-  const knob = h('i', { class: 'knob' });
-  const pins = h('div', { class: 'pins' });
-  const cuts = h('div', { class: 'cuts' });
-  const clock = h('span', { class: 'clock' });
-  // Da tela do vídeo para a da capa (e de volta), continua no mesmo ponto.
-  const at0 = place?.id === p.id && place.src === src ? place.at : 0;
-  if (at0) video.addEventListener('loadedmetadata', () => (video.currentTime = at0), { once: true });
-  const track = h('div', { class: 'track', role: 'slider', 'aria-label': 'Posição no vídeo' }, h('i', { class: 'line' }), fill, cuts, knob, pins);
-  const bar = h('div', { class: 'bar' }, track, clock);
+
   const length = () => (Number.isFinite(video.duration) && video.duration > 0 ? video.duration : p.duration || 1);
-  const tick = () => {
-    const at = video.currentTime;
+  const strip = versionOf(p)?.strip;
+  const cells = h('div', { class: `cells${strip ? '' : ' plain'}` });
+  const film = h('div', { class: 'film' }, cells, h('div', { class: 'cuts' }), h('div', { class: 'pins' }));
+  // A rolagem é a do próprio navegador: corre lisa com o dedo, mesmo num celular simples.
+  const roll = h('div', { class: 'roll', 'data-testid': 'phone-roll' }, h('i'), film, h('i'));
+  /** Pontos da tela por segundo de vídeo. */
+  let px = 1;
+  const layout = () => {
+    const every = strip ?? phoneStripEvery(length());
+    px = PHONE_CELL.width / every;
+    film.style.width = `${length() * px}px`;
+    if (!strip) return void (cells.style.backgroundSize = `${PHONE_CELL.width}px 100%`);
+    const tall = PHONE_CELL.height + PHONE_CELL.wave;
+    const wide = PHONE_CELL.width * PHONE_CELL.cols;
+    cells.replaceChildren(
+      ...Array.from({ length: Math.ceil(length() / every / PHONE_CELL.cols) }, (_, row) => {
+        const i = h('i');
+        i.style.left = `${row * wide}px`;
+        i.style.width = `${wide}px`;
+        i.style.backgroundImage = `url(/api/strip/${p.id}/${p.version}.jpg)`;
+        i.style.backgroundSize = `${wide}px auto`;
+        i.style.backgroundPosition = `0 ${-row * tall}px`;
+        return i;
+      }),
+    );
+  };
+
+  /** Para onde o dedo já foi e o vídeo ainda não: uma busca por vez, sempre a mais nova. */
+  let want: number | null = null;
+  const now = () => want ?? video.currentTime;
+  const flush = () => {
+    if (want === null || !video.readyState || video.seeking) return;
+    const t = want;
+    want = null;
+    video.currentTime = t;
+  };
+  /** Onde este código deixou a linha do tempo: uma posição diferente desta é o dedo. */
+  let put = 0;
+  let byHand = 0;
+  const follow = () => {
+    const x = now() * px;
+    if (Math.abs(roll.scrollLeft - x) >= 0.5) roll.scrollLeft = x;
+    put = roll.scrollLeft;
+  };
+  const clock = h('b');
+  const total = h('small');
+  const say = (el: Element, text: string) => {
+    if (el.textContent !== text) el.textContent = text;
+  };
+  const tell = () => {
+    const at = now();
     if (video.readyState) place = { id: p.id, src, at };
+    say(clock, fine(at));
+    say(total, phoneClock(length()));
+    const mark = document.querySelector<HTMLElement>('[data-mark-here]');
+    if (mark) say(mark, `${mark.dataset.markHere} · ${phoneClock(at)}`);
+  };
+  const seek = (t: number) => {
+    video.pause();
+    want = Math.max(0, Math.min(length(), t));
+    byHand = 0;
+    follow();
+    flush();
+    tell();
+  };
+  roll.addEventListener(
+    'scroll',
+    () => {
+      if (Math.abs(roll.scrollLeft - put) < 1) return;
+      if (!video.paused) video.pause();
+      put = roll.scrollLeft;
+      byHand = performance.now();
+      // O último quadro, e não o fim: no fim alguns celulares apagam a imagem.
+      want = Math.max(0, Math.min(length() - 0.02, put / px));
+      flush();
+      tell();
+    },
+    { passive: true },
+  );
+  // Encostar o dedo já para o vídeo, como nos editores de celular.
+  roll.addEventListener('pointerdown', () => video.pause());
+  const run = () => {
+    if (video.paused) return;
+    const at = video.currentTime;
     // Cortando: o vídeo toca já sem os pedaços que vão sair.
-    const out = !video.paused && open?.cutting && open.video === video && quickOf(p).cuts.find(([a, b]) => at >= a - 0.05 && at < b - 0.05);
-    if (out) {
+    const out = open?.cutting && open.play?.video === video && quickOf(p).cuts.find(([a, b]) => at >= a - 0.05 && at < b - 0.05);
+    if (out && !video.seeking) {
       if (out[1] >= length() - 0.1) video.pause();
       else video.currentTime = out[1];
     }
-    const x = `${Math.min(100, (at / length()) * 100)}%`;
-    fill.style.width = x;
-    knob.style.left = x;
-    clock.textContent = `${phoneClock(at)} / ${phoneClock(length())}`;
-    const mark = document.querySelector<HTMLElement>('[data-mark-here]');
-    if (mark) mark.textContent = `${mark.dataset.markHere} · ${phoneClock(at)}`;
-    for (const el of document.querySelectorAll('[data-fine]')) el.textContent = fine(at);
+    follow();
+    tell();
+    requestAnimationFrame(run);
   };
-  const state = () => stage.classList.toggle('playing', !video.paused);
-  for (const e of ['timeupdate', 'seeking', 'loadedmetadata', 'durationchange']) video.addEventListener(e, tick);
-  for (const e of ['play', 'pause', 'ended']) video.addEventListener(e, state);
-  let dragging = false;
-  const seek = (e: PointerEvent) => {
-    const r = track.getBoundingClientRect();
-    video.currentTime = Math.max(0, Math.min(1, (e.clientX - r.left) / r.width)) * length();
-    tick();
+  const toggle = () => {
+    if (!video.src) return;
+    if (!video.paused) return video.pause();
+    if (now() >= length() - 0.05) want = 0;
+    flush();
+    video.play().catch(() => toast('O vídeo não abriu. Confira a internet.'));
   };
-  track.addEventListener('pointerdown', (e) => {
-    if ((e.target as HTMLElement).closest('.pin')) return;
-    dragging = true;
-    track.setPointerCapture(e.pointerId);
-    seek(e);
+  stage.addEventListener('click', toggle);
+  const play = h('button', { class: 'play', type: 'button', 'aria-label': 'Tocar ou pausar', 'data-testid': 'phone-play', onclick: toggle });
+  const nudge = (d: number, label: string, text: string, testid: string) => h('button', { class: 'step', type: 'button', 'aria-label': label, 'data-testid': testid, onclick: () => seek(now() + d) }, text);
+  const bar = h(
+    'div',
+    { class: 'bar' },
+    h('div', { class: 'ctl' }, play, h('div', { class: 'clock' }, clock, total), h('div', { class: 'steps' }, nudge(-step, 'Um pouco antes', '‹', 'phone-cut-less'), nudge(step, 'Um pouco depois', '›', 'phone-cut-plus'))),
+    h('div', { class: 'time' }, roll, h('i', { class: 'needle' })),
+  );
+  const settle = () => {
+    layout();
+    follow();
+    flush();
+    tell();
+  };
+  for (const e of ['loadedmetadata', 'durationchange']) video.addEventListener(e, settle);
+  // A busca veio de outro lugar: a linha do tempo vai junto. Com o dedo nela, quem manda é o dedo.
+  video.addEventListener('seeking', () => {
+    if (want === null && performance.now() - byHand > 400) follow();
+    tell();
   });
-  track.addEventListener('pointermove', (e) => dragging && seek(e));
-  for (const e of ['pointerup', 'pointercancel'] as const) track.addEventListener(e, () => (dragging = false));
-  tick();
-  return { video, bar, stage };
+  video.addEventListener('seeked', () => {
+    flush();
+    tell();
+  });
+  for (const e of ['play', 'pause', 'ended']) video.addEventListener(e, () => bar.classList.toggle('playing', !video.paused));
+  video.addEventListener('play', () => requestAnimationFrame(run));
+  // Da tela do vídeo para a da capa (e de volta), continua no mesmo ponto.
+  if (place?.id === p.id && place.src === src) want = place.at;
+  layout();
+  tell();
+  // Só rola depois de estar na tela.
+  requestAnimationFrame(follow);
+  return { video, stage, bar, now, seek };
 }
 
 // ---------- cortar e efeitos ----------
@@ -410,7 +506,7 @@ const quickOf = (p: PhoneProject): Quick => {
   return q && q.version === p.version ? q : { version: p.version!, cuts: [] };
 };
 const fine = (t: number): string => `${phoneClock(t)},${Math.floor((t % 1) * 10)}`;
-const lengthOf = (p: PhoneProject): number => Math.max(p.duration, Number.isFinite(open?.video?.duration) ? open!.video!.duration : 0);
+const lengthOf = (p: PhoneProject): number => Math.max(p.duration, Number.isFinite(open?.play?.video.duration) ? open!.play!.video.duration : 0);
 /** Junta os que se encostam, na ordem do vídeo. */
 const joined = (cuts: [number, number][]): [number, number][] => {
   const out: [number, number][] = [];
@@ -422,9 +518,9 @@ const joined = (cuts: [number, number][]): [number, number][] => {
   return out;
 };
 
-/** Os pedaços que saem, em vermelho na barra. */
+/** Os pedaços que saem, em vermelho na linha do tempo. */
 function drawCuts(p: PhoneProject, q: Quick | null): void {
-  const el = open?.bar?.querySelector('.cuts');
+  const el = open?.play?.bar.querySelector('.cuts');
   if (!el) return;
   const total = lengthOf(p) || 1;
   el.replaceChildren(
@@ -444,10 +540,10 @@ function quickPanel(p: PhoneProject, q: Quick): void {
     draw();
   };
   const here = (then: (at: number) => void) => () => {
-    const v = open?.video;
-    if (!v?.readyState) return toast('Espere o vídeo terminar de baixar.');
-    v.pause();
-    then(Math.round(v.currentTime * 1000) / 1000);
+    const v = open?.play;
+    if (!v?.video.readyState) return toast('Espere o vídeo terminar de baixar.');
+    v.video.pause();
+    then(Math.round(v.now() * 1000) / 1000);
   };
   const cut = (a: number, b: number) => {
     const cuts = joined([...q.cuts, [a, b]]);
@@ -456,12 +552,11 @@ function quickPanel(p: PhoneProject, q: Quick): void {
     if (cuts.length > PHONE_MAX_CUTS) return toast(`São até ${PHONE_MAX_CUTS} cortes por vez.`);
     save({ ...q, cuts, from: undefined });
   };
-  const nudge = (d: number) => here((at) => (open!.video!.currentTime = Math.max(0, Math.min(lengthOf(p), at + d))));
   const btn = (label: Child[], onclick: () => void, testid: string, cls = 'btn') => h('button', { class: cls, type: 'button', 'data-testid': testid, onclick }, ...label);
   const gone = q.cuts.reduce((t, [a, b]) => t + b - a, 0);
   const close = () => {
     write(`corte:${p.id}`, null);
-    open!.cutting = false;
+    open!.cutting = undefined;
     draw();
   };
   const apply = async (e: Event) => {
@@ -470,37 +565,47 @@ function quickPanel(p: PhoneProject, q: Quick): void {
     if (await send({ project: p.id, kind: 'quick', version: q.version, cuts: q.cuts, fx: q.fx })) return close();
     b.disabled = false;
   };
-  el.replaceChildren(
-    h('div', { class: 'foot-row steps' }, btn(['‹ 0,1 s'], nudge(-0.1), 'phone-cut-less', 'btn small'), h('b', { 'data-fine': '' }, fine(open!.video!.currentTime)), btn(['0,1 s ›'], nudge(0.1), 'phone-cut-plus', 'btn small')),
-    h('div', { class: 'foot-row' }, btn(['Tirar antes daqui'], here((at) => cut(0, at)), 'phone-cut-before'), btn(['Tirar depois daqui'], here((at) => cut(at, lengthOf(p))), 'phone-cut-after')),
-    q.from === undefined
-      ? btn(['Tirar um pedaço: começa aqui'], here((from) => save({ ...q, from })), 'phone-cut-from')
-      : h('div', { class: 'foot-row' }, btn(['Desistir'], () => save({ ...q, from: undefined }), 'phone-cut-no', 'btn small'), btn([`De ${fine(q.from)} até aqui`], here((at) => cut(Math.min(q.from!, at), Math.max(q.from!, at))), 'phone-cut-to', 'btn pri wide')),
-    ...q.cuts.map((c) => h('div', { class: 'file', 'data-testid': 'phone-cut-row' }, h('span', {}, `Sai de ${fine(c[0])} a ${fine(c[1])}`), h('button', { type: 'button', 'aria-label': 'Desfazer este corte', onclick: () => save({ ...q, cuts: q.cuts.filter((x) => x !== c) }) }, '×'))),
-    q.cuts.length ? h('p', { class: 'hint' }, `Ficam ${fine(lengthOf(p) - gone)}. Toque no vídeo para ver como fica.`) : '',
-    h('small', {}, 'Efeito (se quiser)'),
-    h('div', { class: 'chips' }, ...PHONE_EFFECTS.map((e) => h('button', { class: `chip${q.fx?.id === e.id ? ' on' : ''}`, type: 'button', 'data-testid': `phone-fx-${e.id}`, onclick: () => save({ ...q, fx: q.fx?.id === e.id ? undefined : { id: e.id } }) }, e.label))),
-    q.fx && q.fx.id !== 'zoom'
-      ? h(
-          'div',
-          { class: 'chips' },
-          h('button', { class: `chip${q.fx.to === undefined ? ' on' : ''}`, type: 'button', onclick: () => save({ ...q, fx: { id: q.fx!.id } }) }, 'No vídeo todo'),
-          h('button', { class: `chip${q.fx.to === undefined ? '' : ' on'}`, type: 'button', 'data-testid': 'phone-fx-here', onclick: here((from) => save({ ...q, fx: { id: q.fx!.id, from, to: from + 2 } })) }, q.fx.from === undefined ? 'Só 2 s daqui' : `Só 2 s, de ${fine(q.fx.from)}`),
-        )
-      : '',
-    h('div', { class: 'foot' }, btn(['Cancelar'], close, 'phone-cut-cancel'), q.cuts.length || q.fx ? btn(['Aplicar'], () => undefined, 'phone-cut-go', 'btn pri') : ''),
-  );
+  const tab = (to: 'cut' | 'fx', label: string) =>
+    h('button', { class: `chip${open!.cutting === to ? ' on' : ''}`, type: 'button', 'data-testid': `phone-tab-${to}`, onclick: () => ((open!.cutting = to), draw()) }, label);
+  const fx = PHONE_EFFECTS.find((e) => e.id === q.fx?.id);
+  const tabs = h('div', { class: 'chips' }, tab('cut', `Cortar${q.cuts.length ? ` · ${q.cuts.length}` : ''}`), tab('fx', `Efeitos${fx ? ' · 1' : ''}`));
+  const foot = h('div', { class: 'foot' }, btn(['Cancelar'], close, 'phone-cut-cancel'), q.cuts.length || q.fx ? btn(['Aplicar'], () => undefined, 'phone-cut-go', 'btn pri') : '');
+  if (open!.cutting === 'cut')
+    el.replaceChildren(
+      tabs,
+      h('div', { class: 'foot-row' }, btn(['Tirar antes daqui'], here((at) => cut(0, at)), 'phone-cut-before'), btn(['Tirar depois daqui'], here((at) => cut(at, lengthOf(p))), 'phone-cut-after')),
+      q.from === undefined
+        ? btn(['Tirar um pedaço: começa aqui'], here((from) => save({ ...q, from })), 'phone-cut-from')
+        : h('div', { class: 'foot-row' }, btn(['Desistir'], () => save({ ...q, from: undefined }), 'phone-cut-no', 'btn small'), btn([`De ${fine(q.from)} até aqui`], here((at) => cut(Math.min(q.from!, at), Math.max(q.from!, at))), 'phone-cut-to', 'btn pri wide')),
+      ...q.cuts.map((c) => h('div', { class: 'file', 'data-testid': 'phone-cut-row' }, h('span', {}, `Sai de ${fine(c[0])} a ${fine(c[1])}`), h('button', { type: 'button', 'aria-label': 'Desfazer este corte', onclick: () => save({ ...q, cuts: q.cuts.filter((x) => x !== c) }) }, '×'))),
+      q.cuts.length ? h('p', { class: 'hint' }, `Ficam ${fine(lengthOf(p) - gone)}. Toque o vídeo para ver como fica.`) : '',
+      foot,
+    );
+  else
+    el.replaceChildren(
+      tabs,
+      h('div', { class: 'chips' }, ...PHONE_EFFECTS.map((e) => h('button', { class: `chip${q.fx?.id === e.id ? ' on' : ''}`, type: 'button', 'data-testid': `phone-fx-${e.id}`, onclick: () => save({ ...q, fx: q.fx?.id === e.id ? undefined : { id: e.id } }) }, e.label))),
+      q.fx && q.fx.id !== 'zoom'
+        ? h(
+            'div',
+            { class: 'chips' },
+            h('button', { class: `chip${q.fx.to === undefined ? ' on' : ''}`, type: 'button', onclick: () => save({ ...q, fx: { id: q.fx!.id } }) }, 'No vídeo todo'),
+            h('button', { class: `chip${q.fx.to === undefined ? '' : ' on'}`, type: 'button', 'data-testid': 'phone-fx-here', onclick: here((from) => save({ ...q, fx: { id: q.fx!.id, from, to: from + 2 } })) }, q.fx.from === undefined ? 'Só 2 s daqui' : `Só 2 s, de ${fine(q.fx.from)}`),
+          )
+        : '',
+      foot,
+    );
   el.querySelector('[data-testid=phone-cut-go]')?.addEventListener('click', (e) => void apply(e));
 }
 
-/** As setinhas das marcações em cima da barra. */
+/** As marcações em cima da linha do tempo, cada uma no segundo dela. */
 function drawPins(p: PhoneProject, marks: PhoneMark[]): void {
-  const pins = open?.bar?.querySelector('.pins');
-  if (!pins || !open?.video) return;
-  const total = Number.isFinite(open.video.duration) && open.video.duration > 0 ? open.video.duration : p.duration || 1;
+  const pins = open?.play?.bar.querySelector('.pins');
+  if (!pins) return;
+  const total = lengthOf(p) || 1;
   pins.replaceChildren(
     ...marks.map((m) => {
-      const b = h('button', { class: 'pin', type: 'button', 'aria-label': `Marcação ${m.n}`, onclick: () => goTo(m.at) }, String(m.n));
+      const b = h('button', { class: 'pin', type: 'button', 'aria-label': `Marcação ${m.n}`, onclick: () => open?.play?.seek(m.at) }, String(m.n));
       b.style.left = `${Math.min(100, (m.at / total) * 100)}%`;
       b.style.setProperty('--c', color(m.n));
       return b;
@@ -508,11 +613,19 @@ function drawPins(p: PhoneProject, marks: PhoneMark[]): void {
   );
 }
 
-function goTo(at: number): void {
-  if (!open?.video) return;
-  open.video.pause();
-  open.video.currentTime = at;
-  scrollTo({ top: 0, behavior: 'smooth' });
+const ICONS = {
+  mark: '<path d="M12 21s7-6.2 7-11.5A7 7 0 0 0 5 9.5C5 14.8 12 21 12 21z"/><path d="M12 6.8v5.4M9.3 9.5h5.4"/>',
+  cut: '<circle cx="6" cy="6.5" r="2.8"/><circle cx="6" cy="17.5" r="2.8"/><path d="M8.3 8.2 20 17M8.3 15.8 20 7"/>',
+  fx: '<path d="M11 4l1.9 5.1L18 11l-5.1 1.9L11 18l-1.9-5.1L4 11l5.1-1.9z"/><path d="M18.5 15.5v5M16 18h5"/>',
+  ask: '<path d="M5 4.5h14a1.5 1.5 0 0 1 1.5 1.5v9a1.5 1.5 0 0 1-1.5 1.5h-7L7.5 20v-3.5H5A1.5 1.5 0 0 1 3.5 15V6A1.5 1.5 0 0 1 5 4.5z"/><path d="M8 9h8M8 12.5h5"/>',
+  cover: '<rect x="4" y="4" width="16" height="16" rx="2.5"/><circle cx="9" cy="9.5" r="1.6"/><path d="M4.5 17l5-4.5 3.5 3 2.5-2 4 3.5"/>',
+  save: '<path d="M12 4v11M7.5 11l4.5 4.5L16.5 11M5 20h14"/>',
+};
+/** Um botão da fileira de baixo: o desenho e o nome. */
+function tool(icon: keyof typeof ICONS, label: string, props: Record<string, unknown>): HTMLElement {
+  const i = h('i');
+  i.innerHTML = `<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">${ICONS[icon]}</svg>`;
+  return props.href ? h('a', props, i, label) : h('button', { type: 'button', ...props }, i, label);
 }
 
 function drawBelow(p: PhoneProject): void {
@@ -523,33 +636,37 @@ function drawBelow(p: PhoneProject): void {
   const last = p.last;
   const result = !j && last && !seen(last) ? last : null;
   // Com um pedido andando, o vídeo daqui vai mudar: marcar nele apontaria para o lugar errado do novo.
-  const marking = !j && !result && !!open.video;
+  const marking = !j && !result && !!open.play;
   const q = marking && open.cutting ? quickOf(p) : null;
   drawPins(p, marking && !q ? d.marks : []);
   drawCuts(p, q);
+  const mark = tool('mark', 'Marcar', { class: 'pri', 'data-testid': 'phone-mark', onclick: () => markSheet(p.id, null) });
+  const general = { 'data-testid': 'phone-general', onclick: () => generalSheet(p.id) };
+  const cut = (to: 'cut' | 'fx') => () => {
+    if (p.changed) return toast('O projeto mudou no notebook. Toque em Atualizar antes de cortar.');
+    open!.cutting = to;
+    draw();
+  };
+  const save = open.play && !j ? outTools(p) : [];
   root.classList.toggle('cutting', !!q);
+  open.tools.replaceChildren(...(q ? [] : marking ? [mark, tool('cut', 'Cortar', { 'data-testid': 'phone-cut', onclick: cut('cut') }), tool('fx', 'Efeitos', { 'data-testid': 'phone-fx', onclick: cut('fx') }), tool('ask', 'Pedido', general), ...save] : save));
   if (j) return el.replaceChildren(workPanel(j), ...(size(d) ? [h('p', { class: 'hint' }, 'O que você escreveu continua guardado no celular.')] : []));
   if (result) {
     const [box, foot] = resultPanel(p, result);
-    return el.replaceChildren(...[box, outRow(p), sideNote(p, ['final']), foot].filter((c): c is Node => !!c));
+    return el.replaceChildren(...[box, sideNote(p, ['final']), foot].filter((c): c is Node => !!c));
   }
   if (q) return quickPanel(p, q);
   const out: Child[] = [];
   if (!p.duration) out.push(h('div', { class: 'note' }, h('b', {}, 'Este projeto está vazio'), h('span', {}, 'Conte em “Pedido geral” o vídeo que você quer, e a IA monta.')));
-  else if (!open.video)
+  else if (!open.play)
     out.push(h('div', { class: 'note' }, h('b', {}, 'Este projeto ainda não tem vídeo no celular'), h('span', {}, 'O notebook gera um leve, de como ele está agora.')), h('button', { class: 'btn pri', type: 'button', 'data-testid': 'phone-make-video', onclick: () => void send({ project: p.id, kind: 'video' }) }, 'Gerar o vídeo'));
   else {
     if (p.changed)
       out.push(h('div', { class: 'note row' }, h('span', {}, 'O projeto mudou no notebook depois deste vídeo.'), h('button', { class: 'btn small', type: 'button', onclick: () => void send({ project: p.id, kind: 'video' }) }, 'Atualizar')));
-    const here = h('button', { class: 'btn pri', type: 'button', 'data-mark-here': 'Marcar aqui', 'data-testid': 'phone-mark', onclick: () => markSheet(p.id, null) }, `Marcar aqui · ${phoneClock(open.video.currentTime)}`);
-    const cut = () => {
-      if (p.changed) return toast('O projeto mudou no notebook. Toque em Atualizar antes de cortar.');
-      open!.cutting = true;
-      draw();
-    };
-    out.push(here, h('button', { class: 'btn', type: 'button', 'data-testid': 'phone-cut', onclick: cut }, 'Cortar e efeitos'), outRow(p), sideNote(p, ['final']));
+    out.push(sideNote(p, ['final']));
+    if (!size(d)) out.push(h('p', { class: 'hint' }, 'Arraste a linha do tempo até o ponto e toque em Marcar. Serve também para música: diga qual, ou cole o link, e ela começa ali.'));
   }
-  if (open.video && p.trail) out.push(h('p', { class: 'hint' }, 'O rastro ao andar só aparece no vídeo final.'));
+  if (open.play && p.trail) out.push(h('p', { class: 'hint' }, 'O rastro ao andar só aparece no vídeo final.'));
   if (d.marks.length && d.version && p.version && d.version !== p.version) out.push(h('p', { class: 'hint' }, `Estas marcações foram feitas na versão ${d.version}.`));
   for (const m of d.marks)
     out.push(h('button', { class: 'mark', type: 'button', 'data-testid': 'phone-mark-row', onclick: () => markSheet(p.id, m) }, badge(m.n), h('span', {}, m.text || h('em', {}, 'Sem texto: explique por áudio'), h('small', {}, phoneClock(m.at)))));
@@ -562,17 +679,18 @@ function drawBelow(p: PhoneProject): void {
     );
     return el.replaceChildren(...out.filter((c): c is Node => !!c));
   }
-  const general = h('button', { class: 'btn', type: 'button', 'data-testid': 'phone-general', onclick: () => generalSheet(p.id) }, 'Pedido geral');
-  if (d.marks.length) out.push(general, h('p', { class: 'hint' }, 'Enviar: o Diretor faz pelo que está escrito. Falar com o Claude: você explica por áudio no chat dele.'));
-  out.push(
-    h(
-      'div',
-      { class: 'foot' },
-      !d.marks.length && general,
-      n > 0 && h('button', { class: `btn${d.marks.length ? '' : ' pri'}`, type: 'button', 'data-testid': 'phone-send', onclick: (e: Event) => void submit(p, e.currentTarget as HTMLButtonElement) }, d.marks.length ? 'Enviar' : 'Enviar pedido'),
-      d.marks.length > 0 && h('button', { class: 'btn pri wide', type: 'button', 'data-testid': 'phone-talk', onclick: (e: Event) => void talk(p, e.currentTarget as HTMLButtonElement) }, 'Falar com o Claude'),
-    ),
-  );
+  if (d.marks.length) out.push(h('p', { class: 'hint' }, 'Enviar: o Diretor faz pelo que está escrito. Falar com o Claude: você explica por áudio no chat dele.'));
+  // Sem vídeo não há a fileira de baixo: o pedido geral fica aqui.
+  if (n || !open.play)
+    out.push(
+      h(
+        'div',
+        { class: 'foot' },
+        !open.play && h('button', { class: 'btn', type: 'button', ...general }, 'Pedido geral'),
+        n > 0 && h('button', { class: `btn${d.marks.length ? '' : ' pri'}`, type: 'button', 'data-testid': 'phone-send', onclick: (e: Event) => void submit(p, e.currentTarget as HTMLButtonElement) }, d.marks.length ? 'Enviar' : 'Enviar pedido'),
+        d.marks.length > 0 && h('button', { class: 'btn pri wide', type: 'button', 'data-testid': 'phone-talk', onclick: (e: Event) => void talk(p, e.currentTarget as HTMLButtonElement) }, 'Falar com o Claude'),
+      ),
+    );
   el.replaceChildren(...out.filter((c): c is Node => !!c));
 }
 
@@ -619,24 +737,43 @@ const mb = (bytes: number): string => (bytes >= 1e9 ? `${(bytes / 1e9).toFixed(1
 const download = (path: string, name: string): string => `${path}?baixar=${encodeURIComponent(name)}`;
 
 /** Capa e vídeo em alta qualidade, para postar. */
-function outRow(p: PhoneProject): Node | null {
-  if (!p.version || !open?.video) return null;
+function outTools(p: PhoneProject): HTMLElement[] {
   const j = sideOf(p).find((x) => x.kind === 'final');
   const ready = p.final?.version === p.version ? p.final : null;
-  return h(
-    'div',
-    { class: 'foot-row' },
-    h('a', { class: 'btn', href: `#c/${p.id}`, 'data-testid': 'phone-cover' }, 'Capa'),
+  return [
+    tool('cover', 'Capa', { href: `#c/${p.id}`, 'data-testid': 'phone-cover' }),
     j
-      ? h('button', { class: 'btn wide', type: 'button', disabled: true, 'data-testid': 'phone-final-work' }, sideText(j))
-      : ready
-        ? h('a', { class: 'btn wide ok', href: download(`/api/final/${p.id}/${ready.id}.mp4`, `${p.name}.mp4`), download: `${p.name}.mp4`, 'data-testid': 'phone-final-get' }, `Baixar vídeo · ${mb(ready.bytes)}`)
-        : h('button', { class: 'btn wide', type: 'button', 'data-testid': 'phone-final', onclick: () => void askFinal(p) }, 'Baixar vídeo'),
+      ? tool('save', j.percent ? `${j.percent}%` : 'Gerando', { class: 'work', 'data-testid': 'phone-final-work', onclick: () => finalSheet(p.id) })
+      : tool('save', 'Baixar', { class: ready ? 'ok' : '', 'data-testid': ready ? 'phone-final-ready' : 'phone-final', onclick: () => finalSheet(p.id) }),
+  ];
+}
+
+/** Baixar: qual vídeo é, em que qualidade, e o botão do momento (gerar, esperar ou baixar). */
+function finalSheet(id: string): void {
+  const p = find(id);
+  if (!p?.version) return;
+  const j = sideOf(p).find((x) => x.kind === 'final');
+  const ready = p.final?.version === p.version ? p.final : null;
+  const latest = p.version === Math.max(...p.versions.map((v) => v.n));
+  openSheet(
+    h('b', {}, 'Baixar o vídeo para postar'),
+    h('span', { 'data-testid': 'phone-final-what' }, `Melhor qualidade${p.out ? `: ${p.out.width}×${p.out.height}, ${Math.round(p.out.fps)} quadros por segundo` : ''}.`),
+    h('small', {}, `É o mesmo vídeo que está na tela, ${latest ? 'com a última edição' : `na versão ${p.version}, a que você escolheu`}. Aqui você assiste a uma cópia leve, só para não travar. O que baixa é feito do original.`),
+    p.changed && h('small', { class: 'bad' }, 'O projeto mudou no notebook depois deste vídeo. Para levar a mudança, feche e toque em Atualizar antes.'),
+    j && h('p', { class: 'working' }, sideText(j)),
+    h(
+      'div',
+      { class: 'foot' },
+      h('button', { class: 'btn', type: 'button', onclick: closeSheet }, 'Fechar'),
+      ready
+        ? h('a', { class: 'btn pri wide', href: download(`/api/final/${p.id}/${ready.id}.mp4`, `${p.name}.mp4`), download: `${p.name}.mp4`, 'data-testid': 'phone-final-get', onclick: () => setTimeout(closeSheet, 300) }, `Baixar · ${mb(ready.bytes)}`)
+        : !j && h('button', { class: 'btn pri wide', type: 'button', 'data-testid': 'phone-final-go', onclick: () => (closeSheet(), void askFinal(p)) }, 'Gerar no notebook'),
+    ),
   );
 }
 
 async function askFinal(p: PhoneProject): Promise<void> {
-  if (await send({ project: p.id, kind: 'final', version: p.version! })) toast('O notebook vai gerar o vídeo em alta qualidade. Quando ficar pronto, o botão mostra o tamanho: toque para baixar.');
+  if (await send({ project: p.id, kind: 'final', version: p.version! })) toast('O notebook vai gerar o vídeo em alta qualidade. Quando o Baixar ficar verde, está pronto.');
   draw();
 }
 
@@ -646,25 +783,17 @@ let awaited = '';
 let withCaptions = false;
 
 function coverScreen(p: PhoneProject): void {
-  const src = p.version && !needVideo(p) ? `/api/video/${p.id}/${p.version}.mp4` : '';
+  const src = srcOf(p);
   if (!src) return void (location.hash = `#p/${p.id}`);
+  root.classList.add('edit');
   if (!open || !open.cover || open.id !== p.id || open.src !== src || !root.contains(open.below)) {
     const title = h('h1', {}, 'Capa');
     const below = h('section', { class: 'below' });
-    const { video, bar, stage } = player(src, p);
-    const nudge = (by: number) => {
-      video.pause();
-      video.currentTime = Math.max(0, video.currentTime + by);
-    };
-    const row = h(
-      'div',
-      { class: 'foot-row pick' },
-      h('button', { class: 'btn step', type: 'button', 'aria-label': 'Um quadro antes', onclick: () => nudge(-1 / 30) }, '‹'),
-      h('button', { class: 'btn pri wide', type: 'button', 'data-mark-here': 'Capa daqui', 'data-testid': 'phone-cover-here', onclick: () => void askCover(p.id) }, `Capa daqui · ${phoneClock(video.currentTime)}`),
-      h('button', { class: 'btn step', type: 'button', 'aria-label': 'Um quadro depois', onclick: () => nudge(1 / 30) }, '›'),
-    );
-    open = { id: p.id, cover: true, src, video, bar, below, side: h('span'), title };
-    root.replaceChildren(h('header', {}, h('button', { class: 'back', type: 'button', 'aria-label': 'Voltar', onclick: () => (location.hash = `#p/${p.id}`) }, '‹'), title), stage, bar, h('section', { class: 'below picker' }, row), below);
+    // Um quadro por toque: a capa é uma imagem só.
+    const play = player(src, p, 1 / 30);
+    const here = h('button', { class: 'btn pri', type: 'button', 'data-mark-here': 'Capa daqui', 'data-testid': 'phone-cover-here', onclick: () => void askCover(p.id) }, `Capa daqui · ${phoneClock(play.now())}`);
+    open = { id: p.id, cover: true, src, play, below, tools: h('nav'), side: h('span'), title };
+    root.replaceChildren(h('header', {}, h('button', { class: 'back', type: 'button', 'aria-label': 'Voltar', onclick: () => (location.hash = `#p/${p.id}`) }, '‹'), title), play.stage, play.bar, h('section', { class: 'below picker' }, here), below);
   }
   const jobs = sideOf(p).filter((j) => j.kind !== 'final');
   const covers = p.covers ?? [];
@@ -701,10 +830,10 @@ function coverScreen(p: PhoneProject): void {
 
 async function askCover(id: string): Promise<void> {
   const p = find(id);
-  if (!p?.version || !open?.video) return;
-  if (!open.video.readyState) return toast('Espere o vídeo terminar de baixar.');
-  open.video.pause();
-  awaited = (await send({ project: id, kind: 'cover', version: p.version, time: open.video.currentTime, ...(p.captions && withCaptions ? { captions: true } : {}) })) ?? '';
+  if (!p?.version || !open?.play) return;
+  if (!open.play.video.readyState) return toast('Espere o vídeo terminar de baixar.');
+  open.play.video.pause();
+  awaited = (await send({ project: id, kind: 'cover', version: p.version, time: open.play.now(), ...(p.captions && withCaptions ? { captions: true } : {}) })) ?? '';
   draw();
 }
 
@@ -745,7 +874,7 @@ async function submit(p: PhoneProject, b: HTMLButtonElement): Promise<void> {
   const ok = await send({ project: p.id, kind: 'edit', ...(d.version ? { version: d.version } : {}), marks: d.marks, general: d.general, style: d.style });
   if (ok) {
     write(`pedido:${p.id}`, null);
-    open?.video?.pause();
+    open?.play?.video.pause();
   }
   draw();
 }
@@ -811,13 +940,13 @@ const find = (id: string): PhoneProject | undefined => view?.projects.find((p) =
 
 function markSheet(id: string, edit: PhoneMark | null): void {
   const p = find(id);
-  if (!p || !open?.video) return;
-  if (!open.video.readyState) return toast('Espere o vídeo terminar de baixar.');
-  open.video.pause();
+  if (!p || !open?.play) return;
+  if (!open.play.video.readyState) return toast('Espere o vídeo terminar de baixar.');
+  open.play.video.pause();
   const d = draftOf(p);
   if (!edit && d.marks.length >= PHONE_MAX_MARKS) return toast(`São até ${PHONE_MAX_MARKS} marcações por pedido.`);
-  const at = edit?.at ?? open.video.currentTime;
-  const field = h('textarea', { rows: 4, maxLength: PHONE_MAX_TEXT, placeholder: 'O que mudar aqui? Pode deixar vazio e explicar por áudio no Claude.', 'data-testid': 'phone-mark-text' });
+  const at = edit?.at ?? open.play.now();
+  const field = h('textarea', { rows: 4, maxLength: PHONE_MAX_TEXT, placeholder: 'O que mudar aqui? Para uma música, diga qual ou cole o link. Pode deixar vazio e explicar por áudio no Claude.', 'data-testid': 'phone-mark-text' });
   field.value = edit?.text ?? '';
   const save = (text: string | null) => {
     const marks = d.marks.filter((m) => m !== d.marks.find((x) => edit && x.n === edit.n));
@@ -868,11 +997,12 @@ function versionsSheet(id: string): void {
   const day = (t: number) => new Date(t).toLocaleString('pt-BR', { day: '2-digit', month: '2-digit', hour: '2-digit', minute: '2-digit' });
   openSheet(
     h('b', {}, 'Versões guardadas'),
+    h('small', {}, 'Cada pedido seu cria uma versão nova, e as de antes ficam aqui. Dá para voltar para qualquer uma.'),
     h(
       'div',
       { class: 'versions' },
       ...[...p.versions].reverse().map((v) =>
-        h('div', { class: 'version' }, h('span', {}, h('b', {}, `Versão ${v.n}`), h('small', {}, `${day(v.at)} · ${v.label}`)), v.n === p.version ? h('em', {}, 'agora') : h('button', { class: 'btn small', type: 'button', disabled: busy, onclick: () => void restore(p, v.n) }, 'Voltar para ela')),
+        h('div', { class: 'version' }, h('span', {}, h('b', {}, `Versão ${v.n}`), h('small', {}, `${day(v.at)} · ${v.label}`)), v.n === p.version ? h('em', {}, 'na tela') : h('button', { class: 'btn small', type: 'button', disabled: busy, onclick: () => void restore(p, v.n) }, 'Voltar para ela')),
       ),
     ),
     h('button', { class: 'btn', type: 'button', onclick: closeSheet }, 'Fechar'),
@@ -914,6 +1044,24 @@ function newScreen(): void {
     });
     return h('div', { class: 'chips' }, ...all);
   };
+  // Os mesmos formatos do Novo projeto no computador: o desenho, a proporção e o nome.
+  const about = h('small', { 'data-testid': 'phone-new-about' });
+  const formats = h('div', { class: 'formats' });
+  const drawFormats = () => {
+    about.textContent = PHONE_FORMATS.find((x) => x.id === f.format)?.hint ?? '';
+    formats.replaceChildren(
+      ...PHONE_FORMATS.map((x) => {
+        const box = h('i', { class: x.id === '4x3' ? 'in43' : '' });
+        // O 4:3 sai em pé, com o quadro dentro.
+        const [w, t] = x.id === '4x3' ? [9, 16] : [x.width, x.height];
+        box.style.width = `${Math.round((28 * w) / Math.max(w, t))}px`;
+        box.style.height = `${Math.round((28 * t) / Math.max(w, t))}px`;
+        return h('button', { class: x.id === f.format ? 'on' : '', type: 'button', 'data-testid': `phone-format-${x.id}`, onclick: () => ((f.format = x.id), keep(), drawFormats()) }, h('span', {}, box), h('b', {}, x.ratio), h('small', {}, x.label));
+      }),
+    );
+  };
+  if (!PHONE_FORMATS.some((x) => x.id === f.format)) f.format = PHONE_FORMATS[0].id;
+  drawFormats();
   const styles = view?.styles ?? [];
   const list = h('div', { class: 'files' });
   const total = () => picked.files.reduce((t, x) => t + x.from.size, 0);
@@ -949,7 +1097,8 @@ function newScreen(): void {
       'main',
       { class: 'below new' },
       name,
-      one(PHONE_FORMATS, (x) => x.label, (x) => x.id, () => f.format, (v) => (f.format = v)),
+      formats,
+      about,
       general,
       styles.length > 0 && h('small', {}, 'Estilo (se quiser)'),
       styles.length > 0 && one(styles, (s) => s, (s) => s, () => f.style, (v) => (f.style = f.style === v ? '' : v)),
@@ -1028,6 +1177,7 @@ async function sendFile(id: string, name: string, from: File, on: (bytes: number
 
 // ---------- tudo junto ----------
 function draw(): void {
+  root.className = '';
   if (login) {
     open = null;
     closeSheet();
