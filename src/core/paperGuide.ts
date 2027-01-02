@@ -17,6 +17,16 @@ O pedido costuma ser assim: o usuário gravou um vídeo falando e diz que parte 
 5. Leia os "warnings" da resposta (rosto tapado, mão encostando em alguém, figuras mexendo iguais) e corrija todos. Depois olhe as imagens dos instantes que o aviso de conferência indica (preview_visual_edit antes de propor; gestos no ponto mais alto e no mais baixo), e só então diga que está pronto.
 Para outras cenas do mesmo vídeo, mantenha as cores e a roupa de cada personagem (o mesmo main e mainColors) e mude o lugar, quem está em volta ou o tamanho: duas cenas seguidas iguais cansam.
 
+Personagens novos, sempre no mesmo traço: monte com addFigure "pessoa-<palavras>" e mude só as palavras e "colors". Não desenhe gente com addDrawing: o rosto, o cabelo e a luz sairiam diferentes. Escolha a roupa por quem a pessoa é (época da Bíblia; fontes em docs/roupas-da-epoca.md):
+- Homem do povo: pessoa-pano-barba-simples-faixas, pessoa-aparado-barba-simples, pessoa-cacheado-barba-faixas. Trabalhador (pescador, pastor, servo): túnica no joelho, com "curta"; pescador leva rede, pastor leva cajado e pano na cabeça.
+- Mulher: véu sempre, túnica comprida e cor mais viva: pessoa-veu-longa-fino-simples-faixas; com jarro ou cesto. Velha: cabelo #e9e0d4.
+- Patriarcas (Abraão, Jacó, José): roupa colorida, com listras e franja: pessoa-pano-barbao-listras-franja-longa-cajado. Profeta: pessoa-longo-barbao-simples-cajado, cor de pelo de camelo (#b98a55).
+- Mestre da lei e fariseu: túnica comprida com xale, rolo na mão. Sacerdote: linho branco, turbante e cinto colorido. Sumo sacerdote: pessoa-turbante-barbao-longa-efode, manto azul (#2f6fb0).
+- Rei e rico: roupa comprida e manto roxo ou vinho; coroa só para rei. Soldado: pessoa-capacete-curta-simples-malha-lanca-escudo; centurião: capacete com crista, sem lança.
+- Jesus: o "jesus" pronto (túnica clara e manto vermelho), igual em todos os vídeos.
+- Para ninguém sair igual numa cena, mude pelo menos duas coisas entre vizinhos: cabeça, barba, cor da roupa, pele ou porte. Pele: #fc7233, #d5692f, #c65f2a, #a34d22. Cabelo: #792a1c, #3a1a10, #4a3a32, #e9e0d4 (idoso).
+- Confira o personagem novo de perto antes de propor: o rosto, a beirada escura e as linhas têm de parecer do mesmo desenho que o "homem" de fábrica.
+
 Para compor sem addScene (px a partir do meio; num quadro de 1080 no lado menor, y é onde ficam os pés):
 - Deitado (1920x1080): quem está ao fundo, de pé: scale 0,5 e y 215 a 250; o principal: scale 0,75 a 0,95 e y 380 a 510, num dos terços (x −270 a −360), virado para quem ouve; sentados: scale 0,56 e y 385 a 440; de costas, no primeiro plano, cortados pela borda de baixo: scale 0,72 e y 580 a 650. Em pé (1080x1920): o principal com scale 0,76 a 0,95, x −150 a −270 e y 560 a 660.
 - Entre duas pessoas do mesmo tamanho, uns 400 px vezes o scale no x. A mão aberta do principal chega a 450 px vezes o scale para o lado em que ele olha: deixe esse espaço livre.

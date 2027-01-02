@@ -2,6 +2,7 @@
 // por parte do corpo (um grupo com o ponto em que ela gira) e uma forma por plano de papel. São camadas comuns: dá para
 // abrir, trocar a cor, girar uma parte e pôr pontos de animação. Os movimentos prontos ficam em src/core/figureMoves.ts.
 
+import { BACKDROPS, PLACE_ART } from './figurePlaces';
 import { FIGURE_ART, type FigureArt, type FigurePart, HILLS, type Plane } from './figureArt';
 import { CAST, castArt, lookErrors, lookName, lookOf } from './figureCast';
 import { figureInfo } from './figureInfo';
@@ -36,6 +37,15 @@ export const FIGURES: FigureDef[] = [
   { id: 'mato', label: 'Folhagem', kind: 'cenario', move: 'vento' },
   { id: 'nuvem', label: 'Nuvem', kind: 'cenario', move: 'passear' },
   { id: 'pedra', label: 'Pedra', kind: 'cenario' },
+  { id: 'vaca', label: 'Vaca', kind: 'personagens', move: 'pastar' },
+  { id: 'boi', label: 'Boi', kind: 'personagens', move: 'pastar' },
+  { id: 'casa', label: 'Casa', kind: 'cenario' },
+  { id: 'sala', label: 'Dentro de casa', kind: 'cenario' },
+  { id: 'mesa', label: 'Mesa', kind: 'cenario' },
+  { id: 'banco', label: 'Banco', kind: 'cenario' },
+  { id: 'vaso', label: 'Vaso de barro', kind: 'cenario' },
+  { id: 'paes', label: 'Pães', kind: 'cenario' },
+  { id: 'lamparina', label: 'Lamparina', kind: 'cenario' },
   { id: 'papel', label: 'Textura de papel', kind: 'cenario' },
 ];
 /** Uma pessoa montada de pedaços ("pessoa-longo-barba") também é uma figura. */
@@ -51,7 +61,7 @@ const FIELD: FigureArt = {
     { key: 'fundo', name: '', planes: [['Céu', 'ceu', '0,-20:0 1671,-20:0 1671,660:0 0,660:0', SKY[0], SKY[1], 90], ...HILLS.map(([name, pts, c, c2, a]): Plane => [name, 'campo', pts, c, ...(c2 ? ([c2, a] as [string, number | undefined]) : ([] as [])) ] as Plane)] },
   ],
 };
-export const figureArt = (id: string): FigureArt | undefined => (id === 'campo' ? FIELD : (FIGURE_ART.find((a) => a.id === id) ?? castArt(id)));
+export const figureArt = (id: string): FigureArt | undefined => (id === 'campo' ? FIELD : ([...FIGURE_ART, ...PLACE_ART, ...BACKDROPS].find((a) => a.id === id) ?? castArt(id)));
 
 /** Os planos de lado (a borda clara e a borda escura): virada a figura, eles trocam, e a luz continua vindo da esquerda. */
 const SIDES = /^(Saia|Manga|Pernas): (luz|sombra)|^Túnica: sombra|^Rosto: sombra|^Barba: sombra|^Braço: sombra|^Punho/;
@@ -196,7 +206,7 @@ export function figureOps(p: Project, s: AddFigureSpec): Op[] {
   const plane = (pid: string, parentId: string, [name, tint, pts, color, color2, angle, soft]: Plane, opacity = 1, bends?: FigurePart['with'], rim?: RimSpec) => {
     const { d, box } = planePath(pts, !!s.flip);
     const paint = (c: string) => (colors[tint] && base[tint] ? retint(c, base[tint], colors[tint]) : c);
-    const shape = { type: 'path' as const, radius: 0, d, width: size(box[2] * k), height: size(box[3] * k), ...(rim ? { color: CLEAR, rim: scaleRim({ ...rim, color: dusk(paint(color), tint) }, k) } : { color: paint(color) }), ...(soft ? { blur: px(soft * k) } : {}), ...(color2 && !rim ? { color2: paint(color2), angle: s.flip ? flipAngle(angle ?? 90) : (angle ?? 90) } : {}), ...(bends ? { follow: bends.map(([role, x, y, reach, amount]) => ({ role, at: [X(x), Y(y)] as [number, number], reach: px(reach * k), ...(amount !== undefined ? { amount } : {}) })) } : {}) };
+    const shape = { type: 'path' as const, radius: 0, d, width: size(box[2] * k), height: size(box[3] * k), ...(rim ? { color: CLEAR, rim: scaleRim({ ...rim, color: dusk(paint(color), [name, tint, pts, color]) }, k) } : { color: paint(color) }), ...(soft ? { blur: px(soft * k) } : {}), ...(color2 && !rim ? { color2: paint(color2), angle: s.flip ? flipAngle(angle ?? 90) : (angle ?? 90) } : {}), ...(bends ? { follow: bends.map(([role, x, y, reach, amount]) => ({ role, at: [X(x), Y(y)] as [number, number], reach: px(reach * k), ...(amount !== undefined ? { amount } : {}) })) } : {}) };
     add({ id: pid, name, parentId, shape });
     // A caixa já vem espelhada: volta para o desenho antes de achar o lugar.
     const cx = X(side * (box[0] + box[2] / 2));
@@ -297,7 +307,7 @@ export function paintOps(p: Project, s: PaintFigureSpec): Op[] {
       const to = edge && s.colors[edge.base[1]];
       if (!to || c?.kind !== 'shape' || !c.shape.rim) return;
       const [, tint, , color] = edge.base;
-      const of = (by: string | undefined) => dusk(by ? retint(color, base[tint], by) : color, tint);
+      const of = (by: string | undefined) => dusk(by ? retint(color, base[tint], by) : color, edge.base);
       if (c.shape.rim.color === of(had[tint])) ops.push({ op: 'updateClip', clipId: c.id, set: { shape: { rim: { color: of(to) } } } });
     });
   const shade = byId.get(`${root.id}_sombra`);
@@ -310,8 +320,8 @@ export function paintOps(p: Project, s: PaintFigureSpec): Op[] {
 // ---- a sombra suave na beirada
 
 /** A sombra da beirada de cada tinta: a força, o escuro dela (vezes a claridade da cor), até onde entra e para onde pesa. */
-const RIM: Record<string, [power: number, dark: number, size: number, shift: number]> = { cabelo: [0.8, 0.5, 30, -5], pele: [1, 0.8, 30, -14], couro: [0.7, 0.55, 26, -4], manto: [0.4, 0.66, 40, -6], metal: [0.5, 0.6, 32, -6], ouro: [0.45, 0.65, 20, -3], objeto: [0.6, 0.6, 32, -6], madeira: [0.4, 0.6, 20, -3], roupa: [0.35, 0.84, 34, -6], la: [0.3, 0.84, 34, -6], tronco: [0.5, 0.6, 40, -6] };
-const NO_RIM = /^(Sombra|Tira|Sola|Braço|Mão|Dedos|Polegar|Manga|Peito$|Pele|Pescoço|Dobra|Faixa|Listra|Fio|Gola do manto|Corda|Pedra|Sino|Romã|Borla|Punho|Alça|Pães|Barra|Sobrancelha|Olho)/;
+const RIM: Record<string, [power: number, dark: number, size: number, shift: number]> = { cabelo: [0.8, 0.5, 30, -5], pele: [1, 0.8, 30, -14], couro: [0.7, 0.55, 26, -4], manto: [0.4, 0.66, 40, -6], metal: [0.5, 0.6, 32, -6], ouro: [0.45, 0.65, 20, -3], objeto: [0.6, 0.6, 32, -6], madeira: [0.4, 0.6, 20, -3], roupa: [0.35, 0.84, 34, -6], la: [0.3, 0.84, 34, -6], tronco: [0.5, 0.6, 40, -6], copa: [0.3, 0.66, 46, -8], folhas: [0.4, 0.6, 22, -4], nuvem: [0.35, 0.84, 26, -4], pedra: [0.5, 0.6, 26, -5], pelo: [0.55, 0.72, 40, -8], focinho: [0.5, 0.7, 20, -4], mancha: [0.5, 0.66, 24, -4], chifre: [0.5, 0.7, 12, -2], parede: [0.35, 0.72, 46, -8], barro: [0.6, 0.6, 26, -6], pao: [0.5, 0.66, 20, -4] };
+const NO_RIM = /^(Sombra|(Pelo|Lã) do pescoço|Tira|Sola|Braço|Mão|Dedos|Polegar|Manga|Peito$|Pele|Pescoço|Dobra|Faixa|Listra|Fio|Gola do manto|Corda|Pedra|Sino|Romã|Borla|Punho|Alça|Pães|Barra|Sobrancelha|Olho)/;
 /** A sombra da beirada que entra depois do plano `i`: a da peça que acaba nele ("Cabelo", "Cabelo: luz"...). null: nenhuma. */
 export function rimAfter(planes: readonly Plane[], i: number): { base: Plane; rim: RimSpec } | null {
   const own = planes[i];
@@ -320,9 +330,9 @@ export function rimAfter(planes: readonly Plane[], i: number): { base: Plane; ri
   let j = i;
   while (j > 0 && planes[j][0].includes(':')) j--;
   const base = planes[j];
-  const look = RIM[base[1]];
+  const look = rimLook(base);
   if (!look || NO_RIM.test(base[0]) || (j !== i && !planes[i][0].startsWith(base[0]))) return null;
-  return { base, rim: { color: dusk(base[3], base[1]), size: look[2], x: look[3], y: base[1] === 'pele' ? -2 : look[3] * 0.7 } };
+  return { base, rim: { color: dusk(base[3], base), size: look[2], x: look[3], y: base[1] === 'pele' ? -2 : look[3] * 0.7 } };
 }
 /** As dobras do manto: cada uma escurece por si. Onde o pano foi cortado na cintura (os pontos com canto 0) a sombra não entra, senão o corte aparece. */
 const FOLD = /^(Dobra|Ponta (direita|esquerda))/;
@@ -330,7 +340,7 @@ const foldRim = (fold: Plane): RimSpec => {
   const pts = fold[2].trim().split(/\s+/).map((t) => t.split(/[,:]/).map(Number));
   const i = pts.findIndex((q, n) => q[2] === 0 && pts[(n + 1) % pts.length][2] === 0);
   const side = fold[0].includes('sombra') ? 7 : -7;
-  const look = { color: dusk(fold[3], 'manto'), size: 30, x: side, y: 0 };
+  const look = { color: dusk(fold[3], fold), size: 30, x: side, y: 0 };
   if (i < 0) return look;
   // Anda ao longo dos lados do pano, para fora do corte: a sombra dos lados fica igual nos dois pedaços.
   const at = (n: number) => pts[(i + n + pts.length) % pts.length];
@@ -338,4 +348,6 @@ const foldRim = (fold: Plane): RimSpec => {
   const [a, b] = [way(at(-1), at(0)), way(at(2), at(1))];
   return { ...look, x: px(side + (a[0] + b[0]) * 12), y: px((a[1] + b[1]) * 12) };
 };
-const dusk = (hex: string, tint: string): string => `${shadeOf(hex, RIM[tint][1])}${Math.round(RIM[tint][0] * 255).toString(16).padStart(2, '0')}`;
+/** O focinho, a orelha e a pata dos bichos são peças pequenas: com a sombra do rosto de gente, ficariam vermelhos. */
+const rimLook = (p: Plane) => RIM[p[1] === 'pele' && /^(Focinho|Orelha|Pata|Perna)\b/.test(p[0]) ? 'focinho' : p[1]];
+const dusk = (hex: string, p: Plane): string => `${shadeOf(hex, rimLook(p)[1])}${Math.round(rimLook(p)[0] * 255).toString(16).padStart(2, '0')}`;

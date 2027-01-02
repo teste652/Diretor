@@ -3,6 +3,7 @@
 
 import { FIGURE_ART, type FigureArt, type FigurePart, type Plane } from './figureArt';
 import * as W from './figureWardrobe';
+import { roundTips } from './figureCorners';
 import { retint } from './tint';
 
 type Pt = [number, number];
@@ -37,6 +38,9 @@ const spin = (cx: number, cy: number, deg: number): Move => {
   const [c, s] = [Math.cos((deg * Math.PI) / 180), Math.sin((deg * Math.PI) / 180)];
   return ([x, y]) => [cx + (x - cx) * c - (y - cy) * s, cy + (x - cx) * s + (y - cy) * c];
 };
+/** As peças do guarda-roupa: nelas nenhum canto sai pontudo (pedido do Bruno: sempre canto de quadrado, arredondado). */
+const WORN = new Set(Object.values(W).flatMap((v): string[] => (Array.isArray(v) ? (Array.isArray(v[0]) ? (v as Plane[]).map((p) => p[0]) : [v[0] as string]) : [])).filter((n) => !/^(Túnica|Cabelo de trás)/.test(n)));
+const blunt = (parts: FigurePart[]): FigurePart[] => parts.map((q) => ({ ...q, planes: q.planes.map((p): Plane => (WORN.has(p[0]) ? [p[0], p[1], roundTips(p[2]), ...(p.slice(3) as [string])] : p)) }));
 /** As cores de fábrica de cada um: troca a tinta inteira, e a luz e a sombra acompanham. */
 const BASE: Record<string, string> = { roupa: '#fdd8b2', manto: '#e80720', couro: '#c54510', cabelo: '#792a1c', pele: '#fc7233', detalhe: '#a8381a', objeto: '#c8662e' };
 const dyed = (parts: FigurePart[], to: Record<string, string>): FigurePart[] =>
@@ -69,17 +73,17 @@ const armE = (long: boolean): FigurePart[] => {
   const fore = part('antebracoE');
   return [part('bracoE'), long ? { ...fore, planes: [...fore.planes, ...LONG_SLEEVE] } : fore, part('mangaE')];
 };
-/** O braço do outro lado: o mesmo, espelhado, com a luz ainda vindo da esquerda. */
+/** O braço do outro lado: o mesmo, espelhado. O Bruno pediu os dois braços sempre da mesma cor. */
 const armD = (long: boolean): FigurePart[] =>
   armE(long).map((q) => {
     const m = moved(q, mirror, 1, other);
-    const shade: Record<string, Partial<[string, string]>> = { 'Manga: luz': ['#f4bb84', '#e8aa6e'], 'Manga: sombra': ['#fde8d5', '#fde0c4'], 'Braço: sombra': ['#fd8a42', '#fc7a34'] };
     return {
       ...m,
       key: q.key.replace(/E$/, 'D'),
       name: q.name.replace('esquerdo', 'direito'),
       ...(q.in ? { in: q.in.replace(/E$/, 'D') } : {}),
-      planes: m.planes.map((pl): Plane => (shade[pl[0]] ? [pl[0].replace('luz', 'sombra'), pl[1], pl[2], shade[pl[0]][0]!, shade[pl[0]][1]!, pl[5] ?? 90] : pl)),
+      // Sem a faixa de luz de fora, que é só do lado da luz: no resto, os dois braços têm as mesmas cores.
+      planes: m.planes.filter((pl) => pl[0] !== 'Manga: luz'),
     };
   });
 
@@ -281,7 +285,9 @@ function facePlanes(top: (typeof LOOKS.cabeca)[number], back: boolean, has: (w: 
     case 'calvo': return [...NECK, ...W.BALD_HEAD, ...beard];
     case 'aparado': return [...W.TRIMMED_HAIR, ...skin, ...beard];
     case 'cacheado': return [...W.CURLY_HAIR, ...skin, ...beard];
-    case 'longo': case 'coroa': return [...W.LONG_HAIR, ...skin, ...beard, ...(top === 'coroa' ? W.CROWN : [])];
+    case 'longo': return [...W.LONG_HAIR, ...skin, ...beard];
+    // O cabelo fica todo por dentro da coroa: nada passa por fora nem por cima dela.
+    case 'coroa': return [W.CROWN[0], ...W.LONG_HAIR.map((pl): Plane => [pl[0], pl[1], pl[2].split(' ').map((q) => { const [p, r] = q.split(':'); const [x, y] = p.split(',').map(Number); return y < 54 ? `${Math.max(456, Math.min(576, x))},${54 + (590 - x) * 0.06}:${r ?? 2}` : y < 90 && x > 576 ? `576,${y}:${r ?? 2}` : q; }).join(' '), pl[3], pl[4], pl[5], pl[6]]), ...skin, ...beard, ...W.CROWN.slice(1)];
     default: return [...part('cabeca').planes.slice(0, 3), ...skin, ...beard];
   }
 }
@@ -294,7 +300,7 @@ export function personArt(id: string, dye: Record<string, string> = {}): FigureA
   let got = made.get(id);
   if (!got) {
     const { parts, ground } = build(words);
-    made.set(id, (got = { id, ground, parts: dyed(parts, dye) }));
+    made.set(id, (got = { id, ground, parts: dyed(blunt(parts), dye) }));
   }
   return got;
 }

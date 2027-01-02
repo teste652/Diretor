@@ -31,8 +31,8 @@ export const MOVE_FIGURE_KEYS = ['clipId', 'move', 'from', 'to', 'force', 'speed
 
 type Key = [t: number, v: number, ease?: Easing];
 type Part = { clip: ShapeClip; role: string; pivot: [number, number]; tip: [number, number] };
-type Rig = { root: ShapeClip; parts: Part[]; by: (role: string) => Part | undefined; all: (re: RegExp) => Part[]; k: number; facing: 1 | -1; dips: (q: Part, deg: number) => number };
-type Out = (part: Part | undefined, prop: 'rotZ' | 'x' | 'y' | 'scale', keys: Key[]) => void;
+type Rig = { root: ShapeClip; parts: Part[]; /** Os planos dos olhos: é neles que a piscada é escrita. */ eyes: Part[]; by: (role: string) => Part | undefined; all: (re: RegExp) => Part[]; k: number; facing: 1 | -1; dips: (q: Part, deg: number) => number };
+type Out = (part: Part | undefined, prop: 'rotZ' | 'x' | 'y' | 'scale' | 'stretchY', keys: Key[]) => void;
 type Ctx = MoveLook & { from: number; to: number; speech?: [number, number][]; rnd: () => number };
 
 /** Sorteio de sempre: a mesma semente, os mesmos gestos. */
@@ -46,6 +46,11 @@ function dice(seed: number): () => number {
   };
 }
 
+/** Os desenhos de dentro da junta dos olhos. */
+const eyesOf = (p: Project, joints: readonly Clip[]): ShapeClip[] => {
+  const home = joints.find((c) => c.kind === 'shape' && c.group?.joint?.role === 'olhos')?.id;
+  return home ? p.clips.filter((c): c is ShapeClip => c.kind === 'shape' && !c.group && c.parentId === home) : [];
+};
 function rigOf(p: Project, root: ShapeClip): Rig {
   const parts = jointsOf(p, root).map((clip): Part => ({ clip, role: clip.group!.joint!.role, pivot: [clip.group!.x, clip.group!.y], tip: clip.group!.joint!.tip }));
   const by = (role: string) => parts.find((q) => q.role === role);
@@ -65,7 +70,8 @@ function rigOf(p: Project, root: ShapeClip): Rig {
     if (!low.length) return 0;
     return Math.max(...low.map(([x, y]) => x * Math.sin(a) + y * Math.cos(a))) - Math.max(...low.map(([, y]) => y));
   };
-  return { root, parts, by, dips, all: (re) => parts.filter((q) => re.test(q.role)), k: tall / (by('pescoco') ? 300 : 1000), facing: head && body && head.pivot[0] + head.tip[0] < body.pivot[0] ? -1 : 1 };
+  const eyes = eyesOf(p, parts.map((q) => q.clip)).map((clip): Part => ({ clip, role: 'olho', pivot: [0, 0], tip: [0, 0] }));
+  return { root, parts, eyes, by, dips, all: (re) => parts.filter((q) => re.test(q.role)), k: tall / (by('pescoco') ? 300 : 1000), facing: head && body && head.pivot[0] + head.tip[0] < body.pivot[0] ? -1 : 1 };
 }
 
 // ---- os movimentos
@@ -115,6 +121,26 @@ function pose(keys: Key[], t: number, v: number, move: number): void {
   keys.push([start + move, v]);
 }
 
+/** O rosto vivo: pisca de vez em quando e, entre uma piscada e outra, olha um pouco para o lado e volta. */
+function gaze(r: Rig, c: Ctx, out: Out): void {
+  if (!r.eyes.length) return;
+  // Um sorteio só dele: o rosto não muda os gestos que a mesma semente já dava.
+  const rnd = dice(Math.round(c.rnd() * 1e6) + 7);
+  const [lid, look]: Key[][] = [[[c.from, 0]], [[c.from, 0]]];
+  let side = false;
+  for (let t = c.from + 0.5 + rnd() * 1.8; t < c.to - 0.5; t += 2.2 + rnd() * 2.6) {
+    lid.push([t, 0], [t + 0.08, -0.9], [t + 0.13, -0.9], [t + 0.25, 0]);
+    // O olhar muda com o olho fechado, como acontece de verdade. Só para dentro do rosto: para fora, o olho de longe sairia dele.
+    if (rnd() < 0.6 || side) pose(look, t + 0.05, side ? 0 : -r.facing * (4 + rnd() * 3) * r.k, 0.08);
+    side = look.at(-1)![1] !== 0;
+  }
+  if (side) pose(look, Math.max(look.at(-1)![0], c.to - 0.3), 0, 0.2);
+  lid.push([c.to, 0]);
+  look.push([c.to, 0]);
+  for (const eye of r.eyes) out(eye, 'stretchY', lid);
+  out(r.by('olhos'), 'x', look);
+}
+
 const MOVES: Record<MoveId, { can: (r: Rig) => boolean; write: (r: Rig, c: Ctx, out: Out) => void }> = {
   falar: {
     can: (r) => !!r.by('cabeca') && !r.by('pescoco'),
@@ -122,6 +148,7 @@ const MOVES: Record<MoveId, { can: (r: Rig) => boolean; write: (r: Rig, c: Ctx, 
       const talk = phrases(c);
       const [head, nod, body, hand, palm, left, elbow]: Key[][] = Array.from({ length: 7 }, () => [[c.from, 0]]);
       // Com os dois braços soltos, quem fala é o antebraço: ele sobe aberto, e o braço só acompanha.
+      const brow: Key[] = [[c.from, 0]];
       const fore = r.by('maoD') ? undefined : r.by('antebracoD');
       const near = fore ?? (r.by('maoD') || !r.by('bracoE') ? r.by('bracoD') : r.by('bracoE'));
       const up = near ? raise(r, near) : 1;
@@ -139,6 +166,8 @@ const MOVES: Record<MoveId, { can: (r: Rig) => boolean; write: (r: Rig, c: Ctx, 
           const tilt = lean * (1.2 + c.rnd() * 1.6) * c.force;
           if (c.rnd() < 0.6) lean = -lean;
           const end = Math.min(b, t + beat);
+          // A palavra forte levanta a sobrancelha.
+          if (strong && t - brow.at(-1)![0] > 0.5) brow.push([t, 0], [t + 0.14, -3.2 * r.k * Math.min(1.3, c.force)], [t + 0.36, -2.6 * r.k * Math.min(1.3, c.force)], [t + 0.6, 0]);
           head.push([t + (end - t) * 0.45, tilt], [end, tilt * 0.45]);
           nod.push([t + (end - t) * 0.4, (strong ? 3.5 : 2) * r.k * c.force], [end, c.rnd() * 0.5 * r.k]);
           t = end;
@@ -200,9 +229,12 @@ const MOVES: Record<MoveId, { can: (r: Rig) => boolean; write: (r: Rig, c: Ctx, 
       out(r.by('corpo'), 'rotZ', body);
       out(near, 'rotZ', hand);
       out(fore ? r.by('bracoD') : near?.role === 'bracoD' ? r.by('maoD') : r.by('antebracoE'), 'rotZ', palm);
+      if (brow.at(-1)![0] < c.to) brow.push([c.to, 0]);
+      out(r.by('sobrancelhas'), 'y', brow);
       out(other, 'rotZ', left);
       if (other) out(r.by('bracoE'), 'rotZ', elbow);
       cloth(r, c, out);
+      gaze(r, c, out);
     },
   },
   ouvir: {
@@ -222,6 +254,7 @@ const MOVES: Record<MoveId, { can: (r: Rig) => boolean; write: (r: Rig, c: Ctx, 
       out(r.by('cabeca'), 'rotZ', sway(c, 2.4 * c.force, (4.4 + c.rnd() * 1.6) / c.speed, c.rnd() * 0.2, 0.4));
       out(r.by('corpo'), 'scale', body);
       cloth(r, c, out);
+      gaze(r, c, out);
     },
   },
   acenar: {
@@ -257,6 +290,7 @@ const MOVES: Record<MoveId, { can: (r: Rig) => boolean; write: (r: Rig, c: Ctx, 
       out(r.by('pescoco') ?? r.by('cabeca'), 'rotZ', sway(c, 1.6 * c.force, 5.2 / c.speed, 0.1));
       flick(r, c, out);
       cloth(r, c, out);
+      gaze(r, c, out);
     },
   },
   andar: {
@@ -291,6 +325,7 @@ const MOVES: Record<MoveId, { can: (r: Rig) => boolean; write: (r: Rig, c: Ctx, 
       const stride = 2 * long * Math.sin((amp * Math.PI) / 180);
       out({ clip: r.root, role: '', pivot: [0, 0], tip: [0, 0] }, 'x', [[c.from, 0, 'linear'], [c.to, r.facing * stride * n]]);
       cloth(r, c, out);
+      gaze(r, c, out);
     },
   },
   pastar: { can: (r) => !!r.by('pescoco'), write: (r, c, out) => graze(r, c, out, 1) },
@@ -421,7 +456,8 @@ export function runsOf(p: Project, root: Clip): MoveRun[] {
   const info = figureInfo(root);
   if (!info) return [];
   const at = new Map<string, [number, number]>();
-  for (const c of [root, ...jointsOf(p, root)])
+  const joints = jointsOf(p, root);
+  for (const c of [root, ...joints, ...eyesOf(p, joints)])
     for (const ap of Object.values(c.props))
       for (const k of ap.keyframes) {
         if (!moveOfTag(k.group)) continue;
@@ -471,6 +507,7 @@ export function moveOps(p: Project, s: MoveFigureSpec): Op[] {
   const root = p.clips.find((c) => c.id === s.clipId) as ShapeClip;
   const rig = rigOf(p, root);
   const info = figureInfo(root)!;
+  const layers: Clip[] = [root, ...[...rig.parts, ...rig.eyes].map((q) => q.clip)];
   const next = new Map<string, Clip>();
   const edit = (c: Clip): Clip => {
     let got = next.get(c.id);
@@ -479,7 +516,7 @@ export function moveOps(p: Project, s: MoveFigureSpec): Op[] {
   };
   /** Tira pontos das etiquetas dos movimentos: os que `drop` aceita. */
   const strip = (drop: (k: Keyframe) => boolean) => {
-    for (const c of [root, ...rig.parts.map((q) => q.clip)])
+    for (const c of layers)
       for (const name of Object.keys(c.props)) {
         if (!c.props[name].keyframes.some((k) => moveOfTag(k.group) && drop(k))) continue;
         const ap = edit(c).props[name];
@@ -525,7 +562,7 @@ export function moveOps(p: Project, s: MoveFigureSpec): Op[] {
   }
   const top = edit(root) as ShapeClip;
   // Só os ajustes dos movimentos que ainda têm pontos.
-  const left = new Set([root, ...rig.parts.map((q) => q.clip)].flatMap((c) => Object.values((next.get(c.id) ?? c).props).flatMap((ap) => ap.keyframes.map((k) => k.group))));
+  const left = new Set(layers.flatMap((c) => Object.values((next.get(c.id) ?? c).props).flatMap((ap) => ap.keyframes.map((k) => k.group))));
   const kept = Object.fromEntries(Object.entries(moves).filter(([t]) => left.has(t)));
   const figure: FigureInfo = { ...info, moves: kept };
   if (!Object.keys(kept).length) delete figure.moves;

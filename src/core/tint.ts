@@ -28,20 +28,23 @@ export function retint(hex: string, from: string, to: string): string {
   const [c, a, b] = [oklab(hex), oklab(from), oklab(to)];
   // Mais claro ou mais escuro em proporção, para a sombra de uma roupa preta não virar um borrão só.
   const up = c[0] >= a[0];
-  const L = up ? b[0] + ((c[0] - a[0]) / Math.max(0.05, 1 - a[0])) * (1 - b[0]) * 0.9 : b[0] * Math.max(0.72 * b[0], c[0] / Math.max(0.05, a[0])); // a sombra de um branco não vira mancha preta
+  const L = up ? b[0] + Math.min(a[0] > 0.8 ? 0.16 : 1, (c[0] - a[0]) / Math.max(0.05, 1 - a[0])) * (1 - b[0]) * 0.9 : b[0] * Math.max(0.72 * b[0], c[0] / Math.max(0.05, a[0])); // a sombra de um branco não vira mancha preta
   const was = Math.hypot(a[1], a[2]);
   // Com cor de verdade nas duas, o plano mantém o desvio de tom dele; no cinza, segue a cor nova.
   // A sombra fica mais viva que a cor, mas pouco: numa roupa de cor forte, o dobro de cor viraria outra cor.
   const now = Math.hypot(b[1], b[2]);
-  const k = was > 0.03 && now > 0.001 ? Math.max(0, now + (Math.hypot(c[1], c[2]) - was) * Math.min(1, now / was) * 0.4) / now : 1;
-  return fromLab([L, b[1] * k, b[2] * k]);
+  const k = was > 0.03 && now > 0.001 ? Math.max(0, now + (Math.hypot(c[1], c[2]) - was) * Math.min(1, now / was) * 0.2) / now : 1;
+  // O claro da pele puxa para o amarelo, e a sombra para o vermelho, também na cor nova: sem isso, o claro saía rosado.
+  const turn = was > 0.03 && now > 0.03 ? Math.atan2(a[1] * c[2] - a[2] * c[1], a[1] * c[1] + a[2] * c[2]) * 0.8 : 0;
+  const [u, v] = [Math.cos(turn) * k, Math.sin(turn) * k];
+  return fromLab([L, b[1] * u - b[2] * v, b[1] * v + b[2] * u]);
 }
 /** A mesma cor na sombra: `dark` vezes a claridade e um pouco mais viva, nunca cinza. */
 export function shadeOf(hex: string, dark: number): string {
   const [L, a, b] = oklab(hex);
   const k = Math.min(1.25, 1 / Math.sqrt(dark));
   // A cor quente puxa para o vermelho ao escurecer (o laranja da pele vira #db4605, e não marrom).
-  const turn = a > 0 && b > a * 0.58 ? (Math.atan2(b, a) - 0.52) * 0.35 * Math.min(1, Math.hypot(a, b) / 0.15) : 0;
+  const turn = a > 0 && b > a * 0.58 ? (Math.atan2(b, a) - 0.52) * 0.35 * Math.min(1, Math.hypot(a, b) / 0.15) * Math.min(1, Math.max(0, (L - 0.56) / 0.12)) : 0;
   const [c, d] = [Math.cos(-turn), Math.sin(-turn)];
   return fromLab([L * dark, (a * c - b * d) * k, (a * d + b * c) * k]);
 }

@@ -14,6 +14,9 @@ Este arquivo registra mudanças para quem usa o Diretor e para continuar o traba
   - **Peça do seu jeito:** "ilustra a parte em que eu falo de Jesus no meio do povo". A IA acha o trecho pela fala, monta a cena, acerta os avisos e confere as imagens antes de dizer que está pronto.
   - **Cenas prontas**, para vídeo deitado e em pé, no campo ou no deserto: Falando ao povo, Pastor e ovelhas, Caminhando e Conversa a dois. Um clique põe na agulha; esticar ou encurtar a ponta refaz os movimentos no tamanho novo.
   - **Personagens novos sempre no mesmo traço e na mesma luz:** cabelo, barba, véu, pano, coroa, capacete, manto, cajado, sentado, de costas, mulher, homem e criança se combinam, com a cor que você quiser.
+  - **Rosto novo:** olhos pretos e sobrancelhas, no traço do desenho original. Os olhos piscam e olham de lado, e a sobrancelha sobe na palavra forte.
+  - **Mais perto do desenho original:** cada peça escurece de leve na beirada, o cabelo escurece perto do rosto, e a textura tem fibras finas de papel.
+  - **Guarda-roupa da época**, pesquisado (docs/roupas-da-epoca.md): pescador, pastor, patriarca, mestre da lei, sacerdote, sumo sacerdote, soldado, centurião e mulher com jarro já prontos; turbante, xale, franja, listras, rede, rolo, escudo e outras peças para a IA combinar. O rosto e o traço não mudam.
   - **Movimento novo, Ouvir:** quem ouve respira, vira a cabeça e concorda de vez em quando.
   - **Conferência da cena:** a IA recebe um aviso quando um rosto fica tapado, uma mão encosta em alguém, uma cabeça sai do quadro ou duas pessoas se mexem iguais.
   - **Mexer numa pessoa só:** dois cliques nela, na prévia. A cena ocupa uma barra só na linha do tempo.
