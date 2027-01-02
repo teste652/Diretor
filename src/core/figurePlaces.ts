@@ -118,6 +118,10 @@ const DOVE: FigureArt = { id: 'pomba', foot: [110, 190], parts: [
   ...wingParts('Perto', '', [128, 184], NEAR),
 ] };
 
+/** A pomba feita de luz (o Espírito Santo): a mesma, quase branca, com a sombra bem de leve. */
+const pale = (hex: string, much: number): string => `#${[1, 3, 5].map((i) => Math.round(parseInt(hex.slice(i, i + 2), 16) * (1 - much) + [255, 253, 244][(i - 1) / 2] * much).toString(16).padStart(2, '0')).join('')}`;
+const LIGHT_DOVE: FigureArt = { ...DOVE, id: 'pombaLuz', parts: DOVE.parts.map((q) => ({ ...q, planes: q.planes.map(([n, t, pts, c, c2, a]): Plane => { const m = t === 'olhos' ? 0.2 : t === 'bico' ? 0.25 : 0.55; return [n, t, pts, pale(c, m), c2 && pale(c2, m), a]; }) })) };
+
 // ---- a casa por fora
 
 const HOUSES: FigureArt[] = [
@@ -252,6 +256,6 @@ const THINGS: FigureArt[] = [
 ];
 
 /** O que entra com addFigure além das pessoas e do campo de fábrica. */
-export const PLACE_ART: FigureArt[] = [...ANIMALS, DOVE, ...HOUSES, ...THINGS].map((a) => ({ ...a, parts: a.parts.map((q) => ({ ...q, planes: q.planes.map((p): Plane => (p[0].includes(':') ? p : [p[0], p[1], roundTips(p[2]), ...(p.slice(3) as [string])])) })) }));
+export const PLACE_ART: FigureArt[] = [...ANIMALS, DOVE, LIGHT_DOVE, ...HOUSES, ...THINGS].map((a) => ({ ...a, parts: a.parts.map((q) => ({ ...q, planes: q.planes.map((p): Plane => (p[0].includes(':') ? p : [p[0], p[1], roundTips(p[2]), ...(p.slice(3) as [string])])) })) }));
 /** Os fundos do tamanho do quadro, além do campo. */
 export const BACKDROPS: FigureArt[] = [ROOM];

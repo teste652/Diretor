@@ -33,6 +33,9 @@ describe('achar o trecho pelas palavras', () => {
     expect(r.speech).toHaveLength(2);
     expect(r.speech[0][0]).toBeCloseTo(0.1, 1);
     expect(r.speech.at(-1)![1]).toBeLessThanOrEqual(r.end - r.start + 0.01);
+    // Cada palavra no mesmo relógio, para as nuvens que brilham com a voz.
+    expect(r.words).toHaveLength(r.text.split(' ').length);
+    expect(r.words[0][0]).toBeCloseTo(r.speech[0][0], 2);
   });
   it('sem o fim, vai até o ponto final', () => {
     expect(findSpeech(SERMON, 'vendo Jesus as multidões')).toMatchObject({ found: true, text: 'Vendo Jesus as multidões, subiu ao monte e se assentou.' });

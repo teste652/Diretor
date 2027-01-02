@@ -22,7 +22,7 @@ const [W, H] = [1920, 1080];
 /** Quanto a figura anda no quadrinho, com o mouse em cima. */
 const LOOP = 6;
 /** O tamanho em que cada uma enche o quadrinho. */
-const FIT: Record<string, [scale: number, y: number]> = { crianca: [1.4, 480], sentado: [1.25, 440], sentada: [1.25, 440], sentadoCostas: [1.25, 440], ovelha: [3, 470], ovelha2: [3, 470], ovelhaDeitada: [3, 420], arvore: [1, 440], mato: [5, 400], nuvem: [4, 0], pomba: [3.4, 60], pedra: [6, 300] };
+const FIT: Record<string, [scale: number, y: number]> = { crianca: [1.4, 480], sentado: [1.25, 440], sentada: [1.25, 440], sentadoCostas: [1.25, 440], ovelha: [3, 470], ovelha2: [3, 470], ovelhaDeitada: [3, 420], arvore: [1, 440], mato: [5, 400], nuvem: [4, 0], pomba: [3.4, 60], rio: [0.8, 120], agua: [0.8, 0], batismo: [0.72, 120], ceuVoz: [0.92, 0], pedra: [6, 300] };
 const demos = new Map<string, Project | null>();
 function demoOf(def: FigureDef): Project | null {
   if (!demos.has(def.id)) {

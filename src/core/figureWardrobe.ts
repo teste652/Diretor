@@ -190,6 +190,34 @@ export const FRINGE_HEM: Plane = (() => {
   }
   return ['Franja', 'detalhe', say([...top, ...teeth], 1), '#a8381a', '#7d240c', 0];
 })();
+/** A barra desfiada de uma camada de pelos: mechas largas e desiguais, de lados retos e ponta quadrada (o Bruno reprovou as redondas), de um ponto ao outro. `deep`: até onde descem. */
+const shag = ([x0, y0]: Pt, [x1, y1]: Pt, deep: number, widths: readonly number[], seed = 0): Pt[] => {
+  const sum = widths.reduce((a, b) => a + b, 0);
+  const long = Math.hypot(x1 - x0, y1 - y0);
+  // Ao longo da beirada (0 a 1) e para fora dela (px).
+  const at = (k: number, out: number): Pt => [x0 + (x1 - x0) * k - ((y1 - y0) / long) * out, y0 + (y1 - y0) * k + ((x1 - x0) / long) * out];
+  let done = 0;
+  return widths.flatMap((w, i): Pt[] => {
+    const [a, b] = [done / sum, (done + w) / sum];
+    done += w;
+    const cut = Math.min((b - a) * 0.2, 7 / long);
+    const h = deep * [1, 0.72, 0.9, 0.64, 0.96][(i + seed) % 5];
+    return [at(a + 0.012, 0), at(a + cut, h * 0.86), at(b - cut, h), at(b - 0.012, 0)];
+  }).reverse();
+};
+/** A roupa de pelos de camelo (João Batista e Elias): duas camadas no peito e três na saia, cada uma por cima da de baixo. */
+const coat = (name: string, top: Pt[], edge: Pt[], light: string, dark: string): Plane => [name, 'roupa', `${say(top)} ${say(edge, 3)}`, light, dark, 62];
+export const FUR_TOP: Plane[] = [
+  coat('Pelos do peito', [[394, 252], [470, 236], [560, 240], [630, 252], [642, 292]], shag([404, 302], [638, 302], 34, [3, 4, 3.4, 4.4, 3]), '#fff0df', '#e8ad73'),
+];
+export const FUR_SKIRT: Plane[] = [
+  coat('Pelos de baixo', [[420, 522], [618, 522], [636, 706]], shag([386, 694], [634, 700], 38, [4, 3, 4.6, 3.4, 4, 3], 2), '#fff0df', '#e3a468'),
+  coat('Pelos de cima', [[441, 430], [601, 430], [617, 556]], shag([418, 552], [616, 556], 36, [3.4, 4.4, 3, 4, 3.6], 1), '#fff0df', '#e3a468'),
+];
+/** A barra de pelos, sem faixa costurada. */
+export const FUR_HEM: Plane = coat('Barra de pelos', [[364, 770], [641, 770], [643, 806]], shag([364, 808], [642, 808], 34, [4, 3.2, 4.6, 3, 4.2, 3.4], 3), '#e3a468', '#cf8a4c');
+/** A beirada desfiada da manga. */
+export const FUR_CUFF: Plane = ['Pelos da manga', 'roupa', `332,326 436,362 ${say(shag([318, 350], [430, 388], 21, [3, 4, 3.4], 1), 3)}`, '#fee3c6', '#eeb47c', 100];
 /** A gola lisa, de quem não tinha roupa bordada. */
 export const PLAIN_TUNIC = '440,196 470,190 484,212 504,230 530,236 556,226 574,206 582,188 612,194 645,300 605,388 440,386:6 424,378 404,330 385,260 392,215 410,203';
 /** A gola do homem sem o manto por cima: o lado de lá, que o manto esconde, acaba igual ao de cá. */

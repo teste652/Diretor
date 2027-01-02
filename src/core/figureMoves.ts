@@ -4,10 +4,14 @@
 
 import { FORCE, figureInfo, type FigureInfo, jointsOf, MOVE_IDS, MOVE_LABEL, type MoveId, moveOfTag, type MoveLook, readLook, SPEED } from './figureInfo';
 import { type AnimProp, type Clip, type Easing, type Keyframe, type Project, type ShapeClip, newId } from './model';
+import { gather, openSky, shine } from './figureSkyMoves';
+import { baptize, flow, wadeIn, fillWithLight } from './figureWaterMoves';
 import type { Op } from './operations';
 import { evalProp, propDef, sortedKeyframes } from './properties';
 import { EPS, round } from './time';
 
+/** Os que seguem a voz. */
+const VOICED = new Set<MoveId>(['falar', 'brilhar']);
 /** Gestos curtos: pela tela, entram na agulha com esta duração; os outros valem a figura inteira. */
 export const SHORT_MOVES: Partial<Record<MoveId, number>> = { acenar: 2.5, andar: 3, abaixar: 3.5 };
 
@@ -32,7 +36,9 @@ export const MOVE_FIGURE_KEYS = ['clipId', 'move', 'from', 'to', 'force', 'speed
 type Key = [t: number, v: number, ease?: Easing];
 type Part = { clip: ShapeClip; role: string; pivot: [number, number]; tip: [number, number] };
 type Rig = { root: ShapeClip; parts: Part[]; /** Os planos dos olhos: é neles que a piscada é escrita. */ eyes: Part[]; /** As penas de cada junta da asa: fecham e abrem na altura. */ quills: Part[]; by: (role: string) => Part | undefined; all: (re: RegExp) => Part[]; k: number; facing: 1 | -1; dips: (q: Part, deg: number) => number };
-type Out = (part: Part | undefined, prop: 'rotZ' | 'x' | 'y' | 'scale' | 'stretchY', keys: Key[]) => void;
+/** `cold`: começa já na primeira chave, e não no repouso da parte (quem entra em cena vem de longe). */
+type Out = (part: Part | undefined, prop: 'rotZ' | 'x' | 'y' | 'scale' | 'stretchY' | 'opacity', keys: Key[], cold?: boolean) => void;
+export type { Ctx, Key, Out, Part, Rig };
 type Ctx = MoveLook & { from: number; to: number; speech?: [number, number][]; rnd: () => number };
 
 /** Sorteio de sempre: a mesma semente, os mesmos gestos. */
@@ -48,8 +54,8 @@ function dice(seed: number): () => number {
 
 /** Os desenhos de dentro da junta dos olhos. */
 const eyesOf = (p: Project, joints: readonly Clip[]): ShapeClip[] => {
-  const home = joints.find((c) => c.kind === 'shape' && c.group?.joint?.role === 'olhos')?.id;
-  return home ? p.clips.filter((c): c is ShapeClip => c.kind === 'shape' && !c.group && c.parentId === home) : [];
+  const homes = joints.filter((c) => c.kind === 'shape' && /^(b_)?olhos$/.test(c.group?.joint?.role ?? '')).map((c) => c.id);
+  return p.clips.filter((c): c is ShapeClip => c.kind === 'shape' && !c.group && homes.includes(c.parentId ?? ''));
 };
 /** Os desenhos de dentro das juntas das asas (`role`: a junta em que estão). */
 const quillsOf = (p: Project, joints: readonly Clip[]): Part[] =>
@@ -77,7 +83,7 @@ function rigOf(p: Project, root: ShapeClip): Rig {
     if (!low.length) return 0;
     return Math.max(...low.map(([x, y]) => x * Math.sin(a) + y * Math.cos(a))) - Math.max(...low.map(([, y]) => y));
   };
-  const eyes = eyesOf(p, parts.map((q) => q.clip)).map((clip): Part => ({ clip, role: 'olho', pivot: [0, 0], tip: [0, 0] }));
+  const eyes = eyesOf(p, parts.map((q) => q.clip)).map((clip): Part => ({ clip, role: clip.parentId!.endsWith('_b_olhos') ? 'b_olho' : 'olho', pivot: [0, 0], tip: [0, 0] }));
   return { root, parts, eyes, quills: quillsOf(p, parts.map((q) => q.clip)), by, dips, all: (re) => parts.filter((q) => re.test(q.role)), k: tall / (by('pescoco') ? 300 : 1000), facing: head && body && head.pivot[0] + head.tip[0] < body.pivot[0] ? -1 : 1 };
 }
 
@@ -148,9 +154,11 @@ function gaze(r: Rig, c: Ctx, out: Out): void {
   out(r.by('olhos'), 'x', look);
 }
 
+/** Uma pessoa ou um bicho só: a dupla do batismo tem movimentos próprios. */
+const alone = (r: Rig): boolean => !r.by('batizado');
 const MOVES: Record<MoveId, { can: (r: Rig) => boolean; write: (r: Rig, c: Ctx, out: Out) => void }> = {
   falar: {
-    can: (r) => !!r.by('cabeca') && !r.by('pescoco') && !r.quills.length,
+    can: (r) => alone(r) && !!r.by('cabeca') && !r.by('pescoco') && !r.quills.length,
     write: (r, c, out) => {
       const talk = phrases(c);
       const [head, nod, body, hand, palm, left, elbow]: Key[][] = Array.from({ length: 7 }, () => [[c.from, 0]]);
@@ -245,7 +253,7 @@ const MOVES: Record<MoveId, { can: (r: Rig) => boolean; write: (r: Rig, c: Ctx, 
     },
   },
   ouvir: {
-    can: (r) => !!r.by('cabeca') && !r.by('pescoco') && !r.quills.length,
+    can: (r) => alone(r) && !!r.by('cabeca') && !r.by('pescoco') && !r.quills.length,
     write: (r, c, out) => {
       // Quem ouve: o corpo respira, a cabeça vira devagar e, de vez em quando, concorda duas vezes.
       const [nod, body]: Key[][] = [[[c.from, 0]], [[c.from, 1]]];
@@ -265,7 +273,7 @@ const MOVES: Record<MoveId, { can: (r: Rig) => boolean; write: (r: Rig, c: Ctx, 
     },
   },
   acenar: {
-    can: (r) => !!(r.by('bracoE') ?? r.by('bracoD')),
+    can: (r) => alone(r) && !!(r.by('bracoE') ?? r.by('bracoD')),
     write: (r, c, out) => {
       const arm = (r.by('bracoE') ?? r.by('bracoD'))!;
       const up = raise(r, arm);
@@ -287,7 +295,7 @@ const MOVES: Record<MoveId, { can: (r: Rig) => boolean; write: (r: Rig, c: Ctx, 
     },
   },
   parado: {
-    can: (r) => !!r.by('corpo'),
+    can: (r) => alone(r) && !!r.by('corpo'),
     write: (r, c, out) => {
       const breath = 3.4 / c.speed;
       const keys: Key[] = [[c.from, 1]];
@@ -301,7 +309,7 @@ const MOVES: Record<MoveId, { can: (r: Rig) => boolean; write: (r: Rig, c: Ctx, 
     },
   },
   andar: {
-    can: (r) => r.all(/^perna/).length > 1,
+    can: (r) => alone(r) && r.all(/^perna/).length > 1,
     write: (r, c, out) => {
       const legs = r.all(/^perna/);
       const long = Math.max(...legs.map((q) => Math.hypot(...q.tip)));
@@ -337,7 +345,7 @@ const MOVES: Record<MoveId, { can: (r: Rig) => boolean; write: (r: Rig, c: Ctx, 
   },
   pastar: { can: (r) => !!r.by('pescoco'), write: (r, c, out) => graze(r, c, out, 1) },
   abaixar: {
-    can: (r) => !!(r.by('pescoco') ?? r.by('cabeca')) && !r.quills.length,
+    can: (r) => alone(r) && !!(r.by('pescoco') ?? r.by('cabeca')) && !r.quills.length,
     write: (r, c, out) => {
       if (r.by('pescoco')) return graze(r, c, out, 0.6);
       const head = r.by('cabeca')!;
@@ -366,14 +374,43 @@ const MOVES: Record<MoveId, { can: (r: Rig) => boolean; write: (r: Rig, c: Ctx, 
     },
   },
   passear: {
-    can: (r) => !r.by('cabeca') && !r.all(/^(folha|copa|chama)/).length,
+    can: (r) => !r.by('cabeca') && !r.all(/^(folha|copa|chama|agua|raio|luz)/).length,
     write: (r, c, out) => out({ clip: r.root, role: '', pivot: [0, 0], tip: [0, 0] }, 'x', [[c.from, 0, 'linear'], [c.to, 9 * c.force * c.speed * (c.to - c.from)]]),
   },
   voar: { can: (r) => r.quills.length > 0, write: (r, c, out) => fly(r, c, out) },
+  correr: { can: (r) => r.all(/^agua/).length > 0, write: (r, c, out) => flow(r, c, out) },
+  entrar: { can: (r) => !!r.by('batizado'), write: (r, c, out) => wadeIn(r, c, out) },
+  batizar: { can: (r) => !!r.by('batizado'), write: (r, c, out) => baptize(r, c, out) },
+  iluminar: { can: (r) => !!r.by('centelha'), write: (r, c, out) => fillWithLight(r, c, out) },
+  olhar: { can: (r) => !!r.by('cabeca') && !r.by('pescoco') && !r.quills.length, write: (r, c, out) => lookUp(r, c, out) },
+  abrir: { can: (r) => !!r.by('raio1'), write: (r, c, out) => openSky(r, c, out) },
+  juntar: { can: (r) => r.all(/^luz\d/).length > 0, write: (r, c, out) => gather(r, c, out) },
+  brilhar: { can: (r) => r.all(/^luz\d/).length > 0, write: (r, c, out) => shine(r, c, out) },
 };
 
 /** Para que lado o giro levanta este braço: para fora do corpo. */
 const raise = (r: Rig, q: Part): 1 | -1 => ((r.by('corpo')?.pivot[0] ?? r.root.group!.x) > q.pivot[0] ? 1 : -1);
+
+/** Levanta o rosto devagar, fica olhando e volta: o corpo respira. Na dupla do batismo, os dois olham. */
+function lookUp(r: Rig, c: Ctx, out: Out): void {
+  const go = Math.min(0.9 / c.speed, (c.to - c.from) * 0.3);
+  const s = r.facing;
+  [['', s], ['b_', -s]].forEach(([own, side], i) => {
+    const head = r.by(`${own}cabeca`);
+    if (!head) return;
+    const t0 = c.from + i * 0.18;
+    const up = -15 * Number(side) * c.force;
+    const keys: Key[] = [[c.from, 0], [t0, 0], [t0 + go, up]];
+    for (let t = t0 + go + 1.3, n = 0; t < c.to - 1; t += 1.3, n++) keys.push([t, up * (n % 2 ? 1 : 0.82)]);
+    out(head, 'rotZ', [...keys, [c.to, up]]);
+    const breath: Key[] = [[c.from, 1]];
+    for (let t = c.from + 0.9 + i * 0.5, n = 0; t < c.to - 0.5; t += 1.6, n++) breath.push([t, n % 2 ? 1 : 1.009]);
+    out(r.by(`${own}corpo`), 'scale', [...breath, [c.to, 1]]);
+    if (own) out(r.by('b_corpoFrente'), 'scale', [...breath, [c.to, 1]]);
+  });
+  cloth(r, c, out);
+  gaze(r, { ...c, rnd: dice(c.seed + 5) }, (part, prop, keys) => (prop === 'x' ? undefined : out(part, prop, keys)));
+}
 
 /** O pano e a ponta do cinto balançam atrasados, um pouco mais devagar. */
 function cloth(r: Rig, c: Ctx, out: Out): void {
@@ -595,9 +632,9 @@ export function moveOps(p: Project, s: MoveFigureSpec): Op[] {
     let tag: string = s.move;
     for (let n = 2; used.has(tag); n++) tag = `${s.move} ${n}`;
     // O mesmo movimento por cima de si mesmo, no mesmo trecho: é refazer, não um segundo.
-    const ctx: Ctx = { ...look, from, to, rnd: dice(look.seed), speech: look.speech ?? (s.move === 'falar' && s.speech !== null ? captionSpeech(p, root) : undefined) };
-    if (s.move !== 'falar') delete look.speech;
-    MOVES[s.move].write(rig, ctx, (part, prop, keys) => {
+    const ctx: Ctx = { ...look, from, to, rnd: dice(look.seed), speech: look.speech ?? (VOICED.has(s.move) && s.speech !== null ? captionSpeech(p, root) : undefined) };
+    if (!VOICED.has(s.move)) delete look.speech;
+    MOVES[s.move].write(rig, ctx, (part, prop, keys, cold) => {
       if (!part) return;
       const c = edit(part.clip);
       const ap: AnimProp = (c.props[prop] ??= { value: propDef(prop)!.default, keyframes: [] });
@@ -610,7 +647,7 @@ export function moveOps(p: Project, s: MoveFigureSpec): Op[] {
       const endsAt = kept.some((k) => k.t > b) ? evalProp(before, b, ap.value) : undefined;
       const own = tidy(keys, a, b, shift).map(([t, v, ease], i, all): Keyframe => {
         const val = prop === 'scale' ? ap.value * v : ap.value + v;
-        const at = i === 0 ? startsAt : i === all.length - 1 && endsAt !== undefined ? endsAt : val;
+        const at = i === 0 && !(cold && !kept.some((k) => k.t < a)) ? startsAt : i === all.length - 1 && endsAt !== undefined ? endsAt : val;
         return { id: newId('kf'), t, v: prop === 'scale' ? r4(at) : r2(at), ease: ease ?? 'easeInOut', group: tag };
       });
       // Um ponto feito à mão manda no instante dele.

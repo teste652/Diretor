@@ -919,7 +919,7 @@ async function getSpeechForChat(params: Record<string, unknown>, signal: AbortSi
     if (!hit.found) return { trecho: null, aviso: `Não achei na fala ${hit.missing === 'start' ? `o começo "${begins}"` : `o fim "${finishes}" depois do começo`}. Leia as frases abaixo, veja o que mais se parece (a voz pode ter ouvido errado) e, se ficar em dúvida, pergunte ao usuário.`, frases: speechForAi(phrases) };
     const near = phrases.filter((q) => (q.end ?? q.start ?? 0) > hit.start && (q.start ?? 0) < hit.end);
     return {
-      trecho: { de_s: hit.start, ate_s: hit.end, dito: hit.text, addScene: { at: hit.start, duration: Math.round((hit.end - hit.start) * 100) / 100, speech: hit.speech } },
+      trecho: { de_s: hit.start, ate_s: hit.end, dito: hit.text, addScene: { at: hit.start, duration: Math.round((hit.end - hit.start) * 100) / 100, speech: hit.speech }, palavras: hit.words },
       ...(hit.others.length ? { tambem_em: hit.others.map((o) => ({ de_s: o.start, dito: o.text })), aviso: 'O começo aparece em mais de um lugar: confira pelo texto se é este, e pergunte se não der para saber.' } : {}),
       frases: speechForAi(near),
     };

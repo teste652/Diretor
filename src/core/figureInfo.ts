@@ -3,9 +3,9 @@
 
 import type { Clip, Project, ShapeClip } from './model';
 
-export const MOVE_IDS = ['falar', 'ouvir', 'acenar', 'parado', 'andar', 'pastar', 'abaixar', 'vento', 'passear', 'voar'] as const;
+export const MOVE_IDS = ['falar', 'ouvir', 'acenar', 'parado', 'andar', 'pastar', 'abaixar', 'vento', 'passear', 'voar', 'correr', 'entrar', 'batizar', 'olhar', 'abrir', 'juntar', 'brilhar', 'iluminar'] as const;
 export type MoveId = (typeof MOVE_IDS)[number];
-export const MOVE_LABEL: Record<MoveId, string> = { falar: 'Falar', ouvir: 'Ouvir', acenar: 'Acenar', parado: 'Respirar', andar: 'Andar', pastar: 'Pastar', abaixar: 'Abaixar a cabeça', vento: 'Vento', passear: 'Passear', voar: 'Voar' };
+export const MOVE_LABEL: Record<MoveId, string> = { falar: 'Falar', ouvir: 'Ouvir', acenar: 'Acenar', parado: 'Respirar', andar: 'Andar', pastar: 'Pastar', abaixar: 'Abaixar a cabeça', vento: 'Vento', passear: 'Passear', voar: 'Voar', correr: 'Água correndo', entrar: 'Entrar na água', batizar: 'Batizar', olhar: 'Olhar para o céu', abrir: 'Abrir o céu', juntar: 'Juntar as nuvens', brilhar: 'Brilhar com a voz', iluminar: 'Encher de luz' };
 
 /** O ajuste de um movimento pronto. O trecho dele são os próprios pontos de animação (src/core/figureMoves.ts). */
 export type MoveLook = {
@@ -14,7 +14,7 @@ export type MoveLook = {
   speed: number;
   /** O sorteio: o mesmo número dá sempre os mesmos gestos. */
   seed: number;
-  /** Só no Falar: os trechos com fala que ele segue (s desde o começo da figura). */
+  /** Só no Falar e no Brilhar: os trechos com fala que ele segue (s desde o começo da figura). */
   speech?: [number, number][];
 };
 export interface FigureInfo {
