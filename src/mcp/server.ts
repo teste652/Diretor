@@ -31,6 +31,7 @@ import { SHARED_CHAT_OUTSIDE } from '../core/chatShare';
 import { CANVAS_SIDE, PROJECT_NAME_MAX } from '../core/projectList';
 import { TAG_INSTRUCTIONS } from '../core/tags';
 import { ACCEPTED_MEDIA } from '../shared/mediaFiles';
+import { PHONE_MAX_PLAN } from '../shared/phone';
 import {
   changesComposition, colorKeyInput, IMAGE_SELECTION_INSTRUCTIONS, MOTION_DESIGN_INSTRUCTIONS, referenceVideoInput,
   type ReferenceVideoSheet, renderDraftInput, reviewEditInput, VIDEO_REFERENCE_INSTRUCTIONS, VISUAL_REFERENCE_INSTRUCTIONS,
@@ -422,6 +423,21 @@ export function createServer(call: typeof callEditor = callEditor): McpServer {
       'Manda o projeto aberto, como está agora, para o celular do usuário assistir (um vídeo leve, gerado sozinho em alguns minutos). Chame no fim de cada edição pedida pelo celular. Não publica nada e não muda o projeto. O vídeo em alta qualidade e a capa ele baixa no próprio celular.',
       { note: z.string().max(1500).optional().describe('O que mudou, em linguagem simples, por número de marcação. Aparece no celular junto do vídeo.') },
       async (args, extra) => text(await call('send_to_phone', args, extra.signal)),
+    );
+    server.tool(
+      'set_phone_progress',
+      'Mostra no celular do usuário que você ainda está trabalhando no vídeo, com o que já ficou pronto e o que falta. Chame ao começar um pedido de várias partes (todas com done false), a cada parte pronta, e antes de mandar um vídeo que ainda não tem tudo. Sem isso, o celular mostra o vídeo como pronto. Mande sempre a lista inteira; com tudo done, ou vazia, o aviso sai. Vale também para o que você faz fora do Diretor (ex.: desenhar cenas).',
+      {
+        items: z.array(z.object({ text: z.string().min(1).max(80).describe('A parte, em poucas palavras simples. Ex.: "Cena do barco".'), done: z.boolean().optional() })).max(PHONE_MAX_PLAN),
+        project: z.string().max(200).optional().describe('O nome do projeto. Sem ele, o que está aberto.'),
+      },
+      async (args, extra) => text(await call('set_phone_progress', args, extra.signal)),
+    );
+    server.tool(
+      'answer_phone_change',
+      'Com "Mudanças da IA" em "Esperar meu ok", a mudança que você mandou para o celular espera a resposta do usuário. Use só quando ele responder aqui no chat, com as palavras dele, sobre o projeto aberto: accept true aceita, false volta para a versão de antes. Nunca aceite por conta própria.',
+      { accept: z.boolean() },
+      async (args, extra) => text(await call('answer_phone_change', args, extra.signal)),
     );
     server.tool(
       'list_projects',

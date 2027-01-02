@@ -455,6 +455,11 @@ const api = {
   phoneForget: (): Promise<{ ok: true } | { error: string }> => ipcRenderer.invoke('phone:forget'),
   phoneOff: (): Promise<{ ok: true } | { error: string }> => ipcRenderer.invoke('phone:off'),
   phoneAlone: (on: boolean): Promise<PhoneInfo> => ipcRenderer.invoke('phone:alone', on),
+  /** "Mudanças da IA": aceitar tudo (true) ou esperar o ok; `at`: quando a pessoa mudou. */
+  phoneDirect: (on: boolean, at: number): Promise<PhoneInfo> => ipcRenderer.invoke('phone:direct', on, at),
+  phoneAsk: (project: string): Promise<{ ok: true } | { error: string }> => ipcRenderer.invoke('phone:ask', project),
+  phoneAnswer: (project: string, yes: boolean): Promise<{ ok: true; task?: string } | { error: string }> => ipcRenderer.invoke('phone:answer', project, yes),
+  phonePlan: (project: string, items?: import('../shared/phone').PhonePlan['items']): Promise<{ ok: true } | { error: string }> => ipcRenderer.invoke('phone:plan', project, items),
   phoneShot: (task: string, jpg: Uint8Array, at: number): Promise<{ ok: true } | { error: string }> => ipcRenderer.invoke('phone:shot', task, jpg, at),
   phoneAuto: (project: string): Promise<{ ok: true } | { error: string }> => ipcRenderer.invoke('phone:auto', project),
   phoneMaterial: (task: string): Promise<{ paths: string[]; missing: string[] } | { error: string }> => ipcRenderer.invoke('phone:material', task),
