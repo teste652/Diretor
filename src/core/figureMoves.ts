@@ -31,7 +31,7 @@ export const MOVE_FIGURE_KEYS = ['clipId', 'move', 'from', 'to', 'force', 'speed
 
 type Key = [t: number, v: number, ease?: Easing];
 type Part = { clip: ShapeClip; role: string; pivot: [number, number]; tip: [number, number] };
-type Rig = { root: ShapeClip; parts: Part[]; /** Os planos dos olhos: é neles que a piscada é escrita. */ eyes: Part[]; by: (role: string) => Part | undefined; all: (re: RegExp) => Part[]; k: number; facing: 1 | -1; dips: (q: Part, deg: number) => number };
+type Rig = { root: ShapeClip; parts: Part[]; /** Os planos dos olhos: é neles que a piscada é escrita. */ eyes: Part[]; /** As penas de cada junta da asa: fecham e abrem na altura. */ quills: Part[]; by: (role: string) => Part | undefined; all: (re: RegExp) => Part[]; k: number; facing: 1 | -1; dips: (q: Part, deg: number) => number };
 type Out = (part: Part | undefined, prop: 'rotZ' | 'x' | 'y' | 'scale' | 'stretchY', keys: Key[]) => void;
 type Ctx = MoveLook & { from: number; to: number; speech?: [number, number][]; rnd: () => number };
 
@@ -51,6 +51,13 @@ const eyesOf = (p: Project, joints: readonly Clip[]): ShapeClip[] => {
   const home = joints.find((c) => c.kind === 'shape' && c.group?.joint?.role === 'olhos')?.id;
   return home ? p.clips.filter((c): c is ShapeClip => c.kind === 'shape' && !c.group && c.parentId === home) : [];
 };
+/** Os desenhos de dentro das juntas das asas (`role`: a junta em que estão). */
+const quillsOf = (p: Project, joints: readonly Clip[]): Part[] =>
+  joints.flatMap((g) => {
+    const role = g.kind === 'shape' ? (g.group?.joint?.role ?? '') : '';
+    return WING.test(role) ? p.clips.filter((c): c is ShapeClip => c.kind === 'shape' && !c.group && c.parentId === g.id).map((clip): Part => ({ clip, role, pivot: [0, 0], tip: [0, 0] })) : [];
+  });
+const WING = /^(asa|ponta)(Perto|Longe)$/;
 function rigOf(p: Project, root: ShapeClip): Rig {
   const parts = jointsOf(p, root).map((clip): Part => ({ clip, role: clip.group!.joint!.role, pivot: [clip.group!.x, clip.group!.y], tip: clip.group!.joint!.tip }));
   const by = (role: string) => parts.find((q) => q.role === role);
@@ -71,7 +78,7 @@ function rigOf(p: Project, root: ShapeClip): Rig {
     return Math.max(...low.map(([x, y]) => x * Math.sin(a) + y * Math.cos(a))) - Math.max(...low.map(([, y]) => y));
   };
   const eyes = eyesOf(p, parts.map((q) => q.clip)).map((clip): Part => ({ clip, role: 'olho', pivot: [0, 0], tip: [0, 0] }));
-  return { root, parts, eyes, by, dips, all: (re) => parts.filter((q) => re.test(q.role)), k: tall / (by('pescoco') ? 300 : 1000), facing: head && body && head.pivot[0] + head.tip[0] < body.pivot[0] ? -1 : 1 };
+  return { root, parts, eyes, quills: quillsOf(p, parts.map((q) => q.clip)), by, dips, all: (re) => parts.filter((q) => re.test(q.role)), k: tall / (by('pescoco') ? 300 : 1000), facing: head && body && head.pivot[0] + head.tip[0] < body.pivot[0] ? -1 : 1 };
 }
 
 // ---- os movimentos
@@ -143,7 +150,7 @@ function gaze(r: Rig, c: Ctx, out: Out): void {
 
 const MOVES: Record<MoveId, { can: (r: Rig) => boolean; write: (r: Rig, c: Ctx, out: Out) => void }> = {
   falar: {
-    can: (r) => !!r.by('cabeca') && !r.by('pescoco'),
+    can: (r) => !!r.by('cabeca') && !r.by('pescoco') && !r.quills.length,
     write: (r, c, out) => {
       const talk = phrases(c);
       const [head, nod, body, hand, palm, left, elbow]: Key[][] = Array.from({ length: 7 }, () => [[c.from, 0]]);
@@ -238,7 +245,7 @@ const MOVES: Record<MoveId, { can: (r: Rig) => boolean; write: (r: Rig, c: Ctx, 
     },
   },
   ouvir: {
-    can: (r) => !!r.by('cabeca') && !r.by('pescoco'),
+    can: (r) => !!r.by('cabeca') && !r.by('pescoco') && !r.quills.length,
     write: (r, c, out) => {
       // Quem ouve: o corpo respira, a cabeça vira devagar e, de vez em quando, concorda duas vezes.
       const [nod, body]: Key[][] = [[[c.from, 0]], [[c.from, 1]]];
@@ -330,7 +337,7 @@ const MOVES: Record<MoveId, { can: (r: Rig) => boolean; write: (r: Rig, c: Ctx, 
   },
   pastar: { can: (r) => !!r.by('pescoco'), write: (r, c, out) => graze(r, c, out, 1) },
   abaixar: {
-    can: (r) => !!(r.by('pescoco') ?? r.by('cabeca')),
+    can: (r) => !!(r.by('pescoco') ?? r.by('cabeca')) && !r.quills.length,
     write: (r, c, out) => {
       if (r.by('pescoco')) return graze(r, c, out, 0.6);
       const head = r.by('cabeca')!;
@@ -362,6 +369,7 @@ const MOVES: Record<MoveId, { can: (r: Rig) => boolean; write: (r: Rig, c: Ctx, 
     can: (r) => !r.by('cabeca') && !r.all(/^(folha|copa|chama)/).length,
     write: (r, c, out) => out({ clip: r.root, role: '', pivot: [0, 0], tip: [0, 0] }, 'x', [[c.from, 0, 'linear'], [c.to, 9 * c.force * c.speed * (c.to - c.from)]]),
   },
+  voar: { can: (r) => r.quills.length > 0, write: (r, c, out) => fly(r, c, out) },
 };
 
 /** Para que lado o giro levanta este braço: para fora do corpo. */
@@ -390,6 +398,55 @@ function sum(a: Key[], b: Key[]): Key[] {
   const curve = (k: Key[]) => ({ value: 0, keyframes: k.map(([t, v], i): Keyframe => ({ id: String(i), t, v, ease: 'easeInOut' })) });
   const [x, y] = [curve(a), curve(b)];
   return [...new Set([...a, ...b].map((k) => round(k[0])))].sort((p, q) => p - q).map((t): Key => [t, evalProp(x, t, 0) + evalProp(y, t, 0)]);
+}
+
+/**
+ * Bate as asas. De lado, a asa que desce não gira no papel: ela fecha na altura até sumir de perfil e abre do outro lado. Cada
+ * pena encolhe em volta da junta (a altura e o lugar juntos), e a ponta vai atrasada do braço, que é o que dá a maciez.
+ */
+function fly(r: Rig, c: Ctx, out: Out): void {
+  const beat = 0.52 / c.speed;
+  const n = Math.max(1, Math.round((c.to - c.from) / beat));
+  const each = (c.to - c.from) / n;
+  const long = Math.abs(r.by('asaPerto')?.tip[1] ?? 44 * r.k);
+  // Quanto cada batida abre: nunca duas iguais.
+  const size = Array.from({ length: n + 1 }, () => (0.9 + c.rnd() * 0.14) * Math.min(1.15, 0.45 + 0.55 * c.force));
+  /** A abertura da asa (1 = toda para cima, 0 = de perfil, negativo = para baixo), de extremo a extremo, `late` de uma batida depois. */
+  const beats = (top: number, low: number, late: number): Key[] => {
+    const keys: Key[] = [[c.from, 1, 'easeIn']];
+    for (let i = 0; i < n; i++) {
+      const t = c.from + (i + late) * each;
+      if (i || late) keys.push([t, r2(top * size[i]), 'easeIn']);
+      // Desce em menos tempo do que sobe: é a batida que empurra o ar.
+      keys.push([t + each * 0.22, 0, 'easeOut'], [t + each * 0.46, r2(-low * size[i]), 'easeIn'], [t + each * 0.74, 0, 'easeOut']);
+    }
+    return [...keys.filter(([t]) => t < c.to - 0.05), [c.to, 1]];
+  };
+  for (const side of ['Perto', 'Longe']) {
+    const arm = r.by(`asa${side}`);
+    const hand = r.by(`ponta${side}`);
+    if (!arm) continue;
+    const lag = side === 'Perto' ? 0 : 0.03;
+    const open: [Part | undefined, Key[]][] = [[arm, beats(0.96, 0.7, lag)], [hand, beats(1, 0.92, lag + 0.1)]];
+    for (const [part, keys] of open) {
+      if (!part) continue;
+      for (const q of r.quills.filter((x) => x.role === part.role)) {
+        // A de baixo nasce fechada (altura 0); a de cima, aberta.
+        const down = (q.clip.props.stretchY?.value ?? 1) === 0;
+        const off = (q.clip.props.y?.value ?? 0) - part.pivot[1];
+        const tall = keys.map(([t, v, e]): Key => [t, Math.max(0, down ? -v : v), e]);
+        out(q, 'stretchY', tall.map(([t, v, e]): Key => [t, down ? v : v - 1, e]));
+        out(q, 'y', tall.map(([t, v, e]): Key => [t, off * (v - 1), e]));
+      }
+    }
+    // O punho vai com a ponta do braço.
+    out(hand, 'y', open[0][1].map(([t, v, e]): Key => [t, long * (1 - v), e]));
+  }
+  // O corpo sobe quando a asa empurra o ar; a cabeça quase não sai do lugar, e o rabo acompanha atrasado.
+  const lift = (amp: number, late: number): Key[] => [[c.from, 0], ...Array.from({ length: n }, (_, i): Key[] => [[c.from + (i + 0.1 + late) * each, amp * 0.5], [c.from + (i + 0.58 + late) * each, -amp * 0.5]]).flat().filter(([t]) => t < c.to - 0.05), [c.to, 0]];
+  out(r.by('corpo'), 'y', lift(long * 0.16 * c.force, 0));
+  out(r.by('cabeca'), 'y', lift(-long * 0.1 * c.force, 0));
+  out(r.by('rabo'), 'rotZ', lift(5 * c.force * r.facing, 0.12));
 }
 
 /** Abaixa o pescoço (`reach` = 1: até o focinho chegar no chão), mastiga, levanta, olha e abaixa de novo. */
@@ -458,7 +515,7 @@ export function runsOf(p: Project, root: Clip): MoveRun[] {
   if (!info) return [];
   const at = new Map<string, [number, number]>();
   const joints = jointsOf(p, root);
-  for (const c of [root, ...joints, ...eyesOf(p, joints)])
+  for (const c of [root, ...joints, ...eyesOf(p, joints), ...quillsOf(p, joints).map((q) => q.clip)])
     for (const ap of Object.values(c.props))
       for (const k of ap.keyframes) {
         if (!moveOfTag(k.group)) continue;
@@ -508,7 +565,7 @@ export function moveOps(p: Project, s: MoveFigureSpec): Op[] {
   const root = p.clips.find((c) => c.id === s.clipId) as ShapeClip;
   const rig = rigOf(p, root);
   const info = figureInfo(root)!;
-  const layers: Clip[] = [root, ...[...rig.parts, ...rig.eyes].map((q) => q.clip)];
+  const layers: Clip[] = [root, ...[...rig.parts, ...rig.eyes, ...rig.quills].map((q) => q.clip)];
   const next = new Map<string, Clip>();
   const edit = (c: Clip): Clip => {
     let got = next.get(c.id);

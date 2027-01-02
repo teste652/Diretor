@@ -496,7 +496,7 @@ async function moveOldStyles(): Promise<void> {
  * as regras ou as imagens dela mudam no Diretor (PAPER_EDITION), a guardada se atualiza, sem perder o que a pessoa escreveu.
  */
 const PAPER_ADDED = 'diretor.estilos.recorte';
-const PAPER_EDITION = '2';
+const PAPER_EDITION = '3';
 async function addPaperStyle(): Promise<void> {
   const api = window.diretor;
   const had = localStorage.getItem(PAPER_ADDED);

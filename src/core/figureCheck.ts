@@ -34,7 +34,7 @@ function bodiesOf(p: Project): Body[] {
   });
 }
 const joint = (b: Body, ...roles: string[]) => roles.map((r) => b.joints.find((g) => g.group!.joint!.role === r)).find(Boolean);
-const isPerson = (b: Body) => !!joint(b, 'cabeca') && !joint(b, 'pescoco') && !!joint(b, 'corpo');
+const isPerson = (b: Body) => !!joint(b, 'cabeca') && !joint(b, 'pescoco') && !joint(b, 'asaPerto') && !!joint(b, 'corpo');
 const fromBack = (b: Body) => figureInfo(b.root)!.id.includes('costas');
 /** Um ponto da parte, na tela: `far` = 0 na junta, 1 na ponta. */
 function spot(p: Project, g: ShapeClip, t: number, far: number): P2 | null {
@@ -58,7 +58,10 @@ function outline(p: Project, b: Body, c: ShapeClip, t: number): P2[] {
   if (!sim) return [];
   const { pts, box: [bx, by, bw, bh] } = cutOf(c.shape);
   const [x, y] = [evalClipProp(c, 'x', t), evalClipProp(c, 'y', t)];
-  const [kx, ky] = [c.shape.width / (bw || 1), c.shape.height / (bh || 1)];
+  // A asa fechada não tapa nada.
+  const tall = c.props.stretchY ? evalClipProp(c, 'stretchY', t) : 1;
+  if (tall < 0.02) return [];
+  const [kx, ky] = [c.shape.width / (bw || 1), (c.shape.height / (bh || 1)) * tall];
   return pts.map(([a, q]) => applySim(sim, x + (a - bx - bw / 2) * kx, y + (q - by - bh / 2) * ky) as P2);
 }
 const over = (p: Project, b: Body, at: P2, t: number): boolean => b.planes.some((c) => c.start <= t && t < c.start + c.duration && inPolygon(at[0], at[1], outline(p, b, c, t)));

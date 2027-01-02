@@ -196,7 +196,7 @@ const LAYOUT: Record<SceneId, { wide: Item[]; tall: Item[] }> = {
 };
 /** Dentro de casa, a sombra no chão é da cor do barro. */
 const INDOOR = '#7a3c12';
-const ANIMAL = /^(ovelha|vaca|boi)/;
+const ANIMAL = /^(ovelha|vaca|boi|pomba)/;
 /** Quanto a pessoa anda na cena "Caminhando" (px, num quadro com 1080 no lado menor). */
 const WALK = { wide: 760, tall: 480 };
 

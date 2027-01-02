@@ -3,9 +3,9 @@
 
 import type { Clip, Project, ShapeClip } from './model';
 
-export const MOVE_IDS = ['falar', 'ouvir', 'acenar', 'parado', 'andar', 'pastar', 'abaixar', 'vento', 'passear'] as const;
+export const MOVE_IDS = ['falar', 'ouvir', 'acenar', 'parado', 'andar', 'pastar', 'abaixar', 'vento', 'passear', 'voar'] as const;
 export type MoveId = (typeof MOVE_IDS)[number];
-export const MOVE_LABEL: Record<MoveId, string> = { falar: 'Falar', ouvir: 'Ouvir', acenar: 'Acenar', parado: 'Respirar', andar: 'Andar', pastar: 'Pastar', abaixar: 'Abaixar a cabeça', vento: 'Vento', passear: 'Passear' };
+export const MOVE_LABEL: Record<MoveId, string> = { falar: 'Falar', ouvir: 'Ouvir', acenar: 'Acenar', parado: 'Respirar', andar: 'Andar', pastar: 'Pastar', abaixar: 'Abaixar a cabeça', vento: 'Vento', passear: 'Passear', voar: 'Voar' };
 
 /** O ajuste de um movimento pronto. O trecho dele são os próprios pontos de animação (src/core/figureMoves.ts). */
 export type MoveLook = {
