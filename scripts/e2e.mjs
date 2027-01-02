@@ -3496,7 +3496,10 @@ check('a Mídia mostra "Proxy 540p pronto" no vídeo pesado', /Proxy 540p pronto
 await page.click('[data-testid=page-editar]');
 const tallMedia = await ev(() => window.__diretor.session.project.media[0].id);
 const canvasShot = async (name) => {
-  const c = await ev(() => {
+  const c = await ev(async () => {
+    // Espera e lê no mesmo passo: com o computador ocupado, o aviso de que o vídeo abriu pode chegar depois da espera e
+    // refazer o quadro por um instante no tamanho rápido.
+    await window.__diretor.previewSettled();
     const cv = document.querySelector('[data-testid=preview-canvas]');
     return { w: cv.width, h: cv.height, url: cv.toDataURL('image/png') };
   });
