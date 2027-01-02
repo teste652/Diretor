@@ -11542,6 +11542,8 @@ await videoProject('Com vídeo');
     const marked = await ev(() => [30, 60].find((f) => document.querySelector(`[data-testid=new-fps-${f}]`)?.getAttribute('aria-checked') === 'true') ?? null);
     if (fps) await page.click(`[data-testid=new-fps-${fps}]`);
     if (fps === 60) await shot('fps-1-novo-projeto');
+    // Cada tipo mostra os formatos dele, e a janela lembra o último tipo.
+    await page.click(`[data-testid=new-kind-${format === '9x16' ? 'curto' : 'longo'}]`);
     await page.click(`[data-testid=format-${format}]`);
     await page.waitForFunction(() => !window.__diretor.projects.isHome() && !!window.__diretor.session.filePath, null, { timeout: 10_000 });
     return marked;
