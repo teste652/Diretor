@@ -4,6 +4,7 @@ Este arquivo registra mudanças para quem usa o Diretor e para continuar o traba
 
 ## Ainda não publicado
 
+- **Filtro de Vídeos Curtos, primeira prova calculada (arquivo 0.3.4 em diante):** com dois cortes colados (menos de 0,35 s um do outro), o segundo da primeira prova ia para o corte vizinho, que é outra imagem. No teste da 0.3.4, a prova do equity 4.3 era a imagem de 1,58s e saiu em 1,42s. Agora vale sempre o segundo da primeira imagem com "sim": os cortes contam um a um, e a prova não encosta numa mudança que está mais perto de outra candidata. Se a IA aponta o segundo da candidata vizinha, a troca fica registrada.
 - **Filtro de Vídeos Curtos, roteiro escrito:** em **Avaliar um vídeo curto** há uma quarta origem, **Um roteiro escrito**. O vídeo passa pelo filtro antes de gravar: uma linha por frase, com as partes separadas por `|` (fala | o que aparece na tela | texto na tela | segundos).
   - Quais critérios o texto deixa avaliar vem do **arquivo de critérios** (chave `roteiro_escrito`, a partir da 0.3.3). Com os critérios embutidos (0.3.2) a tela avisa que faltam as regras.
   - **Sem a descrição do que aparece, o critério da imagem fica "não observado", nunca "faltou".** O que depende do vídeo pronto (som, ritmo, montagem) também fica sem nota, com o que faltou para avaliar.
