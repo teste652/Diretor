@@ -539,6 +539,44 @@ describe('a resposta da IA', () => {
       expect(inside.primeira_mudanca_aproximada).toBe(true);
     });
 
+    it('duas candidatas coladas: a prova fica no segundo da que tem "sim", e não encosta na mudança medida da outra', () => {
+      // O caso do teste da 0.3.4: dois cortes a 0,16 s um do outro, medidos como uma só mudança (1,42s). A prova era a
+      // imagem do segundo corte (1,58s) e ia parar em 1,42s, que é a imagem com "não".
+      const close = facts({
+        mudancas: [
+          { s: 0.63, tipo: 'movimento', duracao_s: 0.75, area: [15, 8, 85, 75], quadros: true },
+          { s: 1.42, tipo: 'corte', duracao_s: 0, quadros: true },
+          { s: 3.67, tipo: 'corte', duracao_s: 0, quadros: true },
+        ],
+        cortes: [1.42, 1.58, 3.67].map((s) => ({ s, tipo: 'corte', duracao_s: 0 })),
+      });
+      const phone = { segundo: 1.42, o_que_aparece: 'Celular 3D deitado.', mostra_o_que_o_hook_promete: 'não' };
+      const money = { segundo: 1.58, o_que_aparece: 'Contador em dólares subindo.', mostra_o_que_o_hook_promete: 'sim' };
+      const hand = { segundo: 0.63, o_que_aparece: 'A mão sobe com o celular.', mostra_o_que_o_hook_promete: 'não' };
+      const r = ok(read34(answer34({ hook_tipo: 'com_frase', candidatas: [hand, phone, money], primeira_prova_s: 1.58, primeira_prova_tipo: 'imagem' }), false, close));
+      expect(r.primeira_prova).toMatchObject({ s: 1.58, tipo: 'imagem' });
+      expect(r.primeira_prova!.troca).toBeUndefined();
+      // 1,58s é um corte medido: o segundo não é aproximado.
+      expect(r.primeira_mudanca_aproximada).toBe(false);
+      expect(note(r, 'P1')).toMatchObject({ nota: 'passou', segundo: 1.58 });
+      expect(note(r, 'P2').motivo).toContain('Contador em dólares subindo');
+      expect(r.blocos.find((b) => b.bloco === 'primeira_prova')).toMatchObject({ inicio_s: 1.58 });
+      // A IA aponta o segundo da candidata vizinha, que tem "não": vale a primeira com "sim", e a troca fica registrada.
+      const swapped = ok(read34(answer34({ hook_tipo: 'com_frase', candidatas: [hand, phone, money], primeira_prova_s: 1.42, primeira_prova_tipo: 'imagem' }), false, close));
+      expect(swapped.primeira_prova).toMatchObject({ s: 1.58, troca: { de_s: 1.42, para_s: 1.58 } });
+      expect(swapped.limites.join(' ')).toContain('A IA apontou a primeira prova aos 1,42s, mas a primeira imagem que ela marcou com "sim" entra aos 1,58s: o Diretor usou 1,58s.');
+      // A prova entre os quadros (1,9s), com um corte medido a 0,32 s que é de outra candidata: fica onde a IA viu, aproximada.
+      const turn = { segundo: 1.58, o_que_aparece: 'O celular 3D gira.', mostra_o_que_o_hook_promete: 'não' };
+      const notes = { segundo: 1.9, o_que_aparece: 'Notas de dólar saem do celular.', mostra_o_que_o_hook_promete: 'sim' };
+      const between = ok(read34(answer34({ hook_tipo: 'com_frase', candidatas: [hand, phone, turn, notes], primeira_prova_s: 1.9, primeira_prova_tipo: 'imagem' }), false, close));
+      expect(between.primeira_prova).toMatchObject({ s: 1.9 });
+      expect(between.primeira_mudanca_aproximada).toBe(true);
+      // Sem outra candidata no caminho, o segundo dito de olho continua indo para a mudança medida mais perto.
+      const alone = ok(read34(answer34({ hook_tipo: 'com_frase', candidatas: [{ ...money, segundo: 1.7 }], primeira_prova_s: 1.7, primeira_prova_tipo: 'imagem' }), false, close));
+      expect(alone.primeira_prova).toMatchObject({ s: 1.58 });
+      expect(alone.primeira_mudanca_aproximada).toBe(false);
+    });
+
     it('primeira prova sem tipo, sem segundo ou em imagem sem nenhum "sim" é recusada; na segunda tentativa, P1 e P2 ficam como não observado', () => {
       const bad = answer34({ hook_tipo: 'com_frase', candidatas: [{ segundo: 2.5, o_que_aparece: 'Pessoa falando.', mostra_o_que_o_hook_promete: 'não' }], primeira_prova_s: 2.5, primeira_prova_tipo: 'imagem' });
       const first = read34(bad);
