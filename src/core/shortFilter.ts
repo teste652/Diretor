@@ -971,10 +971,14 @@ export function parseAnswer(spec: FilterSpec, answer: string, m: MeasuredFacts, 
     if (proofWhy) refused.push(`primeira prova (${proofWhy})`);
     else {
       let at = pointed as number;
-      // A prova em imagem é a primeira candidata com "sim": se a IA apontou outro segundo, vale o dessa candidata.
-      if (tipo === 'imagem' && firstYes && Math.abs(firstYes.segundo - at) > NEAR_CHANGE) {
-        proof.troca = { de_s: at, para_s: firstYes.segundo };
-        limites.push(`A IA apontou a primeira prova aos ${secText(at)}, mas a primeira imagem que ela marcou com "sim" entra aos ${secText(firstYes.segundo)}: o Diretor usou ${secText(firstYes.segundo)}.`);
+      // A prova em imagem é a primeira candidata com "sim": vale sempre o segundo dela. Se a IA apontou outra candidata (a
+      // mais perto do segundo dito é outra, mesmo colada) ou um segundo longe dela, a troca fica registrada.
+      if (tipo === 'imagem' && firstYes) {
+        const pointedAt = candidatas.reduce((a, c) => (Math.abs(c.segundo - at) < Math.abs(a.segundo - at) ? c : a));
+        if (pointedAt !== firstYes || Math.abs(firstYes.segundo - at) > NEAR_CHANGE) {
+          proof.troca = { de_s: at, para_s: firstYes.segundo };
+          limites.push(`A IA apontou a primeira prova aos ${secText(at)}, mas a primeira imagem que ela marcou com "sim" entra aos ${secText(firstYes.segundo)}: o Diretor usou ${secText(firstYes.segundo)}.`);
+        }
         at = firstYes.segundo;
       } else if (tipo === 'fala' && firstYes) limites.push(`A IA disse que a primeira prova é fala, mas marcou "sim" numa imagem aos ${secText(firstYes.segundo)}: as notas seguem o tipo que ela disse.`);
       proof.s = at;
@@ -1063,8 +1067,14 @@ export function parseAnswer(spec: FilterSpec, answer: string, m: MeasuredFacts, 
   let first = calc ? (proof?.s ?? null) : seen(f.primeira_mudanca_s);
   let approx = false;
   if (first !== null) {
-    const near = m.mudancas.length ? m.mudancas.reduce((a, b) => (Math.abs(b.s - first!) < Math.abs(a.s - first!) ? b : a)) : null;
-    if (near && Math.abs(near.s - first) <= NEAR_CHANGE) first = near.s;
+    // Cortes colados entram juntos numa só mudança medida. Para a primeira prova calculada valem também os cortes, um a um:
+    // sem isso, a prova apontada no segundo corte ia parar no primeiro, que é outra imagem.
+    const measured = calc ? [...m.mudancas, ...m.cortes] : m.mudancas;
+    const near = measured.length ? measured.reduce((a, b) => (Math.abs(b.s - first!) < Math.abs(a.s - first!) ? b : a)) : null;
+    // A prova em imagem é uma candidata: ela não encosta numa mudança que está mais perto de outra candidata.
+    const others = calc && proof?.tipo === 'imagem' ? proof.candidatas.filter((c) => Math.abs(c.segundo - first!) > 1e-6) : [];
+    const taken = !!near && others.some((c) => Math.abs(c.segundo - near.s) < Math.abs(first! - near.s));
+    if (near && !taken && Math.abs(near.s - first) <= NEAR_CHANGE) first = near.s;
     else {
       approx = true;
       // Num roteiro não há mudança medida: todo segundo é estimado, e isso já vai dito uma vez nos limites.
