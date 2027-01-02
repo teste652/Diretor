@@ -121,11 +121,14 @@ const MOVES: Record<MoveId, { can: (r: Rig) => boolean; write: (r: Rig, c: Ctx, 
     write: (r, c, out) => {
       const talk = phrases(c);
       const [head, nod, body, hand, palm, left, elbow]: Key[][] = Array.from({ length: 7 }, () => [[c.from, 0]]);
-      const near = r.by('bracoD') ?? r.by('bracoE');
+      // Com os dois braços soltos, quem fala é o antebraço: ele sobe aberto, e o braço só acompanha.
+      const fore = r.by('maoD') ? undefined : r.by('antebracoD');
+      const near = fore ?? (r.by('maoD') || !r.by('bracoE') ? r.by('bracoD') : r.by('bracoE'));
       const up = near ? raise(r, near) : 1;
-      const other = near?.role === 'bracoD' ? r.by('antebracoE') : undefined;
+      const other = near && near.role !== 'bracoE' ? r.by('antebracoE') : undefined;
       let lean = c.rnd() < 0.5 ? 1 : -1;
       let openTo = 0;
+      let lift = false;
       let busy = c.from;
       talk.forEach(([a, b], n) => {
         // A cabeça: um aceno por batida da fala (desce e volta), virando um pouco para um lado e para o outro.
@@ -144,14 +147,22 @@ const MOVES: Record<MoveId, { can: (r: Rig) => boolean; write: (r: Rig, c: Ctx, 
         let t = Math.max(busy, a - 0.1);
         let first = true;
         while (t < b - 0.3) {
-          const go = (0.3 + c.rnd() * 0.12) / c.speed;
+          let go = (0.3 + c.rnd() * 0.12) / c.speed;
           const rest = (0.3 + c.rnd() * 0.6) / c.speed;
           // Alterna alto e baixo: nunca duas poses quase iguais seguidas.
-          openTo = openTo > 2 ? -4 - c.rnd() * 9 : 12 + c.rnd() * 13;
+          if (fore) lift = !lift;
+          else openTo = openTo > 2 ? -4 - c.rnd() * 9 : 12 + c.rnd() * 13;
           if (first && openTo < 0) openTo = 12 + c.rnd() * 10;
           first = false;
+          if (fore) {
+            const was = openTo;
+            openTo = lift ? 74 + c.rnd() * 16 : 48 + c.rnd() * 14;
+            // Gesto grande leva mais tempo: o braço sobe sem estalar.
+            go *= Math.max(1, Math.abs(openTo - was) / 42);
+          }
           pose(hand, t, openTo * up * c.force, go);
-          pose(palm, t + 0.07, (openTo > 0 ? 1 : -1) * (6 + c.rnd() * 12) * up * c.force, go);
+          if (fore) pose(palm, t, 10 * up * c.force, go);
+          else pose(palm, t + 0.07, (openTo > 0 ? 1 : -1) * (6 + c.rnd() * 12) * up * c.force, go);
           t += go;
           // Um toque curto no meio da pose, como quem marca a palavra.
           if (rest > 0.5 && t + 0.34 < b) {
@@ -181,14 +192,35 @@ const MOVES: Record<MoveId, { can: (r: Rig) => boolean; write: (r: Rig, c: Ctx, 
           if (next - b > 0.9) for (const k of [hand, palm]) pose(k, Math.max(b, k.at(-1)![0]), 0, 0.55);
         }
       });
+      // No fim, os braços têm tempo de descer: sem isso, a fala que vai até o fim acabava num tranco.
+      for (const k of [hand, palm, left, elbow]) while (k.length > 1 && k.at(-1)![0] > c.to - 0.7) k.pop();
       for (const k of [head, nod, body, hand, palm, left, elbow]) k.push([c.to, 0]);
       out(r.by('cabeca'), 'rotZ', head);
       out(r.by('cabeca'), 'y', nod);
       out(r.by('corpo'), 'rotZ', body);
       out(near, 'rotZ', hand);
-      out(near?.role === 'bracoD' ? r.by('maoD') : r.by('antebracoE'), 'rotZ', palm);
+      out(fore ? r.by('bracoD') : near?.role === 'bracoD' ? r.by('maoD') : r.by('antebracoE'), 'rotZ', palm);
       out(other, 'rotZ', left);
       if (other) out(r.by('bracoE'), 'rotZ', elbow);
+      cloth(r, c, out);
+    },
+  },
+  ouvir: {
+    can: (r) => !!r.by('cabeca') && !r.by('pescoco'),
+    write: (r, c, out) => {
+      // Quem ouve: o corpo respira, a cabeça vira devagar e, de vez em quando, concorda duas vezes.
+      const [nod, body]: Key[][] = [[[c.from, 0]], [[c.from, 1]]];
+      for (let t = c.from + 0.4 + c.rnd() * 2.6; t < c.to - 1.2; t += (2.4 + c.rnd() * 3.2) / c.speed) {
+        const deep = (5 + c.rnd() * 3) * r.k * c.force;
+        nod.push([t, 0], [t + 0.24, deep], [t + 0.5, deep * 0.15], [t + 0.72, deep * 0.7], [t + 1, 0]);
+      }
+      const breath = (3 + c.rnd() * 0.9) / c.speed;
+      for (let t = c.from + breath * (0.3 + c.rnd() * 0.4), n = 0; t < c.to - breath * 0.2; t += breath / 2, n++) body.push([t, n % 2 ? 1 : 1 + 0.008 * c.force]);
+      nod.push([c.to, 0]);
+      body.push([c.to, 1]);
+      out(r.by('cabeca'), 'y', nod);
+      out(r.by('cabeca'), 'rotZ', sway(c, 2.4 * c.force, (4.4 + c.rnd() * 1.6) / c.speed, c.rnd() * 0.2, 0.4));
+      out(r.by('corpo'), 'scale', body);
       cloth(r, c, out);
     },
   },
@@ -249,7 +281,8 @@ const MOVES: Record<MoveId, { can: (r: Rig) => boolean; write: (r: Rig, c: Ctx, 
       out(r.by('saia'), 'rotZ', swing(1.6, 0.1));
       out(r.by('bracoE'), 'rotZ', swing(-9));
       out(r.by('antebracoE'), 'rotZ', swing(-7, 0.15));
-      out(r.by('bracoD'), 'rotZ', swing(4));
+      out(r.by('bracoD'), 'rotZ', swing(r.by('antebracoD') ? 9 : 4));
+      out(r.by('antebracoD'), 'rotZ', swing(7, 0.15));
       const bob: Key[] = [[c.from, 0]];
       for (let j = 0; j < n; j++) bob.push([c.from + (j + 0.5) * each, -long * 0.05 * c.force], [c.from + (j + 1) * each, 0]);
       out(r.by('corpo'), 'y', bob);

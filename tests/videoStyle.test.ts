@@ -1,3 +1,4 @@
+import { paperStyle } from '../src/core/paperStyle';
 import { describe, expect, it } from 'vitest';
 import { type AnimEvent, designTimes, eventStats, findAnimations, findCuts, flatColors, hookTimes, pickCuts, pickEvents, snapColor, tonesOf, withCuts } from '../src/core/styleMeasure';
 import type { ReferenceAnalysis } from '../src/core/referenceAnalysis';
@@ -241,5 +242,27 @@ describe('meu estilo (escrito pela pessoa, sem vídeo)', () => {
     expect(req).toContain('search_sounds');
     expect(req).not.toContain('grid');
     expect(styleForAi(s).source).toEqual({ title: 'Escrito pelo próprio usuário (o gosto dele)' });
+  });
+});
+
+describe('recorte de papel (o estilo que vem com cenas e personagens)', () => {
+  const paper = paperStyle('est_papel0001', 5, [PIC]);
+  const list = [A, paper].map(styleEntry);
+  it('volta igual do arquivo, com a marca das cenas', () => {
+    expect(parseStyle(JSON.parse(JSON.stringify(paper)))).toEqual(paper);
+    expect(styleEntry(paper)).toMatchObject({ kit: 'recorte', name: 'Recorte de papel' });
+    expect(parseStyle({ ...JSON.parse(JSON.stringify(A)), kit: 'outro' })!.kit).toBeUndefined();
+  });
+  it('o pedido leva o passo a passo para montar a cena; sem design nem animações, não', () => {
+    const t = styleRequest([{ style: paper, blocks: styleEntry(paper).blocks }]);
+    for (const w of ['get_speech', 'addScene', 'warnings', 'povo']) expect(t).toContain(w);
+    expect(styleRequest([{ style: paper, blocks: ['cor'] }])).not.toContain('addScene');
+  });
+  it('entende o pedido do jeito que ele é falado', () => {
+    for (const m of ['faz essa parte em recorte de papel', 'Ilustra no estilo recorte de papel Jesus falando no meio do povo', 'ilustra a parte em que eu falo de Jesus no meio do povo', 'quero ilustrar quando eu falo do pastor com as ovelhas'])
+      expect(mentionedStyles(m, list), m).toEqual({ sure: true, picks: [{ id: paper.id, blocks: styleEntry(paper).blocks }] });
+    for (const m of ['ilustra com uma foto de Jerusalém', 'põe um título', 'corta as respirações']) expect(mentionedStyles(m, list), m).toBeNull();
+    expect(mentionedStyles('ilustra essa parte no estilo Neon', list)).toMatchObject({ picks: [{ id: A.id }] });
+    expect(mentionedStyles('ilustra essa parte', [styleEntry(A)])).toBeNull();
   });
 });

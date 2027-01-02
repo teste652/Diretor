@@ -1,14 +1,16 @@
-// Personagens e cenário prontos (Adicionar › Personagens), no estilo recorte de papel: cada um é um grupo com uma junta
+// Personagens e cenário prontos (Estilos › Recorte de papel), no estilo recorte de papel: cada um é um grupo com uma junta
 // por parte do corpo (um grupo com o ponto em que ela gira) e uma forma por plano de papel. São camadas comuns: dá para
 // abrir, trocar a cor, girar uma parte e pôr pontos de animação. Os movimentos prontos ficam em src/core/figureMoves.ts.
 
 import { FIGURE_ART, type FigureArt, type FigurePart, HILLS, type Plane } from './figureArt';
+import { CAST, castArt, lookErrors, lookName, lookOf } from './figureCast';
 import { figureInfo } from './figureInfo';
 import { freshName } from './kit';
 import { type Clip, type Project, newId, projectDuration } from './model';
 import type { NewClipSpec, Op } from './operations';
 import { frontLevelAt } from './stack';
 import { flattenPath, polyBox } from './svgPath';
+import { relight, retint } from './tint';
 import { round } from './time';
 
 /** As medidas do desenho: um quadro de 941 px de altura por 1671 de largura. */
@@ -20,10 +22,11 @@ export interface FigureDef {
   label: string;
   kind: 'personagens' | 'cenario';
   /** O movimento que a tela já liga quando ela entra. */
-  move?: 'falar' | 'pastar' | 'abaixar' | 'vento' | 'passear';
+  move?: 'falar' | 'ouvir' | 'pastar' | 'abaixar' | 'vento' | 'passear';
 }
 export const FIGURES: FigureDef[] = [
   { id: 'homem', label: 'Homem de túnica', kind: 'personagens', move: 'falar' },
+  ...CAST.map(({ id, label, move }): FigureDef => ({ id, label, kind: 'personagens', move })),
   { id: 'ovelha', label: 'Ovelha', kind: 'personagens', move: 'pastar' },
   { id: 'ovelha2', label: 'Ovelha de orelha escura', kind: 'personagens', move: 'pastar' },
   { id: 'ovelhaDeitada', label: 'Ovelha deitada', kind: 'personagens', move: 'abaixar' },
@@ -34,8 +37,9 @@ export const FIGURES: FigureDef[] = [
   { id: 'pedra', label: 'Pedra', kind: 'cenario' },
   { id: 'papel', label: 'Textura de papel', kind: 'cenario' },
 ];
-export const figureDef = (id: unknown): FigureDef | undefined => FIGURES.find((f) => f.id === id);
-export const TINT_LABEL: Record<string, string> = { pele: 'Pele e focinho', cabelo: 'Cabelo e barba', roupa: 'Túnica', manto: 'Manto', couro: 'Cinto e sandália', la: 'Lã', tronco: 'Tronco', copa: 'Copa', folhas: 'Folhas', nuvem: 'Nuvem', pedra: 'Pedra', ceu: 'Céu', campo: 'Campo', sombra: 'Sombra' };
+/** Uma pessoa montada de pedaços ("pessoa-longo-barba") também é uma figura. */
+export const figureDef = (id: unknown): FigureDef | undefined => FIGURES.find((f) => f.id === id) ?? (lookOf(id) && !lookErrors(String(id)).length ? { id: String(id), label: lookName(lookOf(id)!), kind: 'personagens', move: 'ouvir' } : undefined);
+export const TINT_LABEL: Record<string, string> = { pele: 'Pele e focinho', cabelo: 'Cabelo e barba', roupa: 'Túnica', manto: 'Manto', couro: 'Cinto e sandália', la: 'Lã', madeira: 'Cajado', ouro: 'Coroa', metal: 'Capacete', tronco: 'Tronco', copa: 'Copa', folhas: 'Folhas', nuvem: 'Nuvem', pedra: 'Pedra', ceu: 'Céu', campo: 'Campo', sombra: 'Sombra' };
 
 const SKY = ['#bde4f7', '#cdebf9'];
 const SHADE = '#0a5f12';
@@ -46,7 +50,17 @@ const FIELD: FigureArt = {
     { key: 'fundo', name: '', planes: [['Céu', 'ceu', '0,-20:0 1671,-20:0 1671,660:0 0,660:0', SKY[0], SKY[1], 90], ...HILLS.map(([name, pts, c, c2, a]): Plane => [name, 'campo', pts, c, ...(c2 ? ([c2, a] as [string, number | undefined]) : ([] as [])) ] as Plane)] },
   ],
 };
-export const figureArt = (id: string): FigureArt | undefined => (id === 'campo' ? FIELD : FIGURE_ART.find((a) => a.id === id));
+export const figureArt = (id: string): FigureArt | undefined => (id === 'campo' ? FIELD : (FIGURE_ART.find((a) => a.id === id) ?? castArt(id)));
+
+/** Os planos de lado (a borda clara e a borda escura): virada a figura, eles trocam, e a luz continua vindo da esquerda. */
+const SIDES = /^(Saia|Manga|Pernas): (luz|sombra)|^Túnica: sombra|^Rosto: sombra|^Barba: sombra|^Braço: sombra|^Punho/;
+/** O desenho com a luz do lado certo. */
+function litArt(art: FigureArt, flip: boolean | undefined): FigureArt {
+  if (!flip || !art.parts.some((q) => q.key === 'corpo')) return art;
+  const base = figureTints(art.id);
+  const turn = (c: string, tint: string) => relight(c, base[tint] ?? c);
+  return { ...art, parts: art.parts.map((q) => ({ ...q, planes: q.planes.map((pl): Plane => (SIDES.test(pl[0]) ? ([pl[0], pl[1], pl[2], turn(pl[3], pl[1]), ...(pl[4] ? [turn(pl[4], pl[1]), pl[5]] : [])] as Plane) : pl)) })) };
+}
 
 // ---- desenho
 
@@ -92,36 +106,7 @@ const shadowPts = ([x, y, w, h]: [number, number, number, number]): string =>
 
 // ---- cores
 
-type Lab = [number, number, number];
-const toLin = (v: number) => (v <= 0.04045 ? v / 12.92 : ((v + 0.055) / 1.055) ** 2.4);
-const toGamma = (v: number) => (v <= 0.0031308 ? v * 12.92 : 1.055 * v ** (1 / 2.4) - 0.055);
-function oklab(hex: string): Lab {
-  const [r, g, b] = [1, 3, 5].map((i) => toLin(parseInt(hex.slice(i, i + 2), 16) / 255));
-  const l = Math.cbrt(0.4122214708 * r + 0.5363325363 * g + 0.0514459929 * b);
-  const m = Math.cbrt(0.2119034982 * r + 0.6806995451 * g + 0.1073969566 * b);
-  const s = Math.cbrt(0.0883024619 * r + 0.2817188376 * g + 0.6299787005 * b);
-  return [0.2104542553 * l + 0.793617785 * m - 0.0040720468 * s, 1.9779984951 * l - 2.428592205 * m + 0.4505937099 * s, 0.0259040371 * l + 0.7827717662 * m - 0.808675766 * s];
-}
-function fromLab([L, a, b]: Lab): string {
-  const l = (L + 0.3963377774 * a + 0.2158037573 * b) ** 3;
-  const m = (L - 0.1055613458 * a - 0.0638541728 * b) ** 3;
-  const s = (L - 0.0894841775 * a - 1.291485548 * b) ** 3;
-  const rgb = [4.0767416621 * l - 3.3077115913 * m + 0.2309699292 * s, -1.2684380046 * l + 2.6097574011 * m - 0.3413193965 * s, -0.0041960863 * l - 0.7034186147 * m + 1.707614701 * s];
-  return `#${rgb.map((v) => Math.round(Math.min(1, Math.max(0, toGamma(Math.max(0, v)))) * 255).toString(16).padStart(2, '0')).join('')}`;
-}
-/** A cor do plano quando a tinta vai de `from` para `to`: a luz e a sombra continuam à mesma distância da cor. */
-export function retint(hex: string, from: string, to: string): string {
-  if (from.toLowerCase() === to.toLowerCase()) return hex;
-  const [c, a, b] = [oklab(hex), oklab(from), oklab(to)];
-  // Mais claro ou mais escuro em proporção, para a sombra de uma roupa preta não virar um borrão só.
-  const up = c[0] >= a[0];
-  const L = up ? b[0] + ((c[0] - a[0]) / Math.max(0.05, 1 - a[0])) * (1 - b[0]) * 0.9 : b[0] * (c[0] / Math.max(0.05, a[0]));
-  const was = Math.hypot(a[1], a[2]);
-  // Com cor de verdade nas duas, o plano mantém o desvio de tom dele; no cinza, segue a cor nova.
-  const k = was > 0.03 ? Math.hypot(c[1], c[2]) / was : 1;
-  return fromLab([L, b[1] * k, b[2] * k]);
-}
-
+export { retint };
 const area = (pts: string): number => {
   const P = points(pts);
   let s = 0;
@@ -156,8 +141,10 @@ export type AddFigureSpec = {
   colors?: Record<string, string>;
   name?: string;
   id?: string;
+  /** O grupo em que ela entra (uma cena pronta). */
+  inside?: string;
 };
-export const ADD_FIGURE_KEYS = ['figure', 'at', 'duration', 'x', 'y', 'scale', 'flip', 'colors', 'name', 'id'];
+export const ADD_FIGURE_KEYS = ['figure', 'at', 'duration', 'x', 'y', 'scale', 'flip', 'colors', 'name', 'id', 'inside'];
 const px = (v: number) => Math.round(v * 100) / 100 || 0;
 
 /** O ponto do desenho em que a figura se apoia (o grupo de fora): o chão dela, ou o meio. */
@@ -182,7 +169,7 @@ const figureDuration = (p: Project, at: number): number => {
 export function figureOps(p: Project, s: AddFigureSpec): Op[] {
   const def = figureDef(s.figure)!;
   if (s.figure === 'papel') return paperOps(p, s);
-  const art = figureArt(s.figure)!;
+  const art = litArt(figureArt(s.figure)!, s.flip);
   const { width: W, height: H } = p.settings;
   const scene = s.figure === 'campo';
   const k = (scene ? Math.max(W / ART_W, H / ART_H) : Math.min(W, H) / ART_H) * (s.scale ?? 1);
@@ -195,12 +182,12 @@ export function figureOps(p: Project, s: AddFigureSpec): Op[] {
   const X = (x: number) => px(x0 + (x - foot[0]) * k * side);
   const Y = (y: number) => px(y0 + (y - foot[1]) * k);
   const id = s.id ?? newId('fig');
-  const level = frontLevelAt(p, at, at + duration);
+  const level = s.inside ? 0 : frontLevelAt(p, at, at + duration);
   const colors = Object.fromEntries(Object.entries(s.colors ?? {}).map(([a, b]) => [a, b.toLowerCase()]));
   const base = figureTints(s.figure);
   const ops: Op[] = [];
   const add = (clip: Omit<NewClipSpec, 'kind'>) => ops.push({ op: 'addClip', clip: { kind: 'shape', start: at, duration, ...clip } as NewClipSpec });
-  add({ id, name: freshName(p, s.name?.trim() || def.label), group: { x: px(x0), y: px(y0), together: true, figure: { id: s.figure, ...(Object.keys(colors).length ? { colors } : {}) } }, ...(level ? { level } : {}) });
+  add({ id, name: freshName(p, s.name?.trim() || def.label), group: { x: px(x0), y: px(y0), together: true, figure: { id: s.figure, ...(s.flip ? { flip: true } : {}), ...(Object.keys(colors).length ? { colors } : {}) } }, ...(s.inside ? { parentId: s.inside } : {}), ...(level ? { level } : {}) });
   const plane = (pid: string, parentId: string, [name, tint, pts, color, color2, angle]: Plane, opacity = 1, bends?: FigurePart['with']) => {
     const { d, box } = planePath(pts, !!s.flip);
     const paint = (c: string) => (colors[tint] && base[tint] ? retint(c, base[tint], colors[tint]) : c);
@@ -231,9 +218,9 @@ function paperOps(p: Project, s: AddFigureSpec): Op[] {
   const at = round(s.at ?? 0);
   const { width, height } = p.settings;
   const id = s.id ?? newId('shp');
-  const level = frontLevelAt(p, at, at + round(s.duration ?? figureDuration(p, at)));
+  const level = s.inside ? 0 : frontLevelAt(p, at, at + round(s.duration ?? figureDuration(p, at)));
   const u = Math.min(width, height) / 1080;
-  return [{ op: 'addClip', clip: { kind: 'shape', id, name: freshName(p, s.name?.trim() || 'Textura de papel'), start: at, duration: round(s.duration ?? figureDuration(p, at)), shape: { type: 'rect', width, height, radius: 0, color: '#00000000', pattern: { type: 'paper', color: '#3b2410', size: Math.max(2, px(2 * u)), width: 5 } }, ...(level ? { level } : {}) } }];
+  return [{ op: 'addClip', clip: { kind: 'shape', id, name: freshName(p, s.name?.trim() || 'Textura de papel'), start: at, duration: round(s.duration ?? figureDuration(p, at)), shape: { type: 'rect', width, height, radius: 0, color: '#00000000', pattern: { type: 'paper', color: '#3b2410', size: Math.max(2, px(2 * u)), width: 5 } }, ...(s.inside ? { parentId: s.inside } : {}), ...(level ? { level } : {}) } }];
 }
 const tipOf = (q: FigurePart, k: number, side: number): [number, number] => [px((q.tip![0] - q.at![0]) * k * side), px((q.tip![1] - q.at![1]) * k)];
 const size = (v: number) => Math.max(1, Math.min(8000, px(v)));
@@ -242,6 +229,7 @@ const flipAngle = (a: number) => (((180 - a) % 360) + 360) % 360;
 /** O que está errado no pedido. */
 export function figureErrors(s: Record<string, unknown>): string[] {
   const out: string[] = [];
+  if (typeof s.figure === 'string' && s.figure.startsWith('pessoa') && lookErrors(s.figure).length) return lookErrors(s.figure);
   if (!figureDef(s.figure)) return [`figure: ${FIGURES.map((f) => f.id).join(', ')}.`];
   const num = (k: string, a: number, b: number) => {
     const v = s[k];
@@ -277,7 +265,7 @@ export function paintErrors(p: Project, s: Record<string, unknown>): string[] {
 export function paintOps(p: Project, s: PaintFigureSpec): Op[] {
   const root = p.clips.find((c) => c.id === s.clipId)!;
   const f = figureInfo(root)!;
-  const art = figureArt(f.id)!;
+  const art = litArt(figureArt(f.id)!, f.flip);
   const base = figureTints(f.id);
   const had = f.colors ?? {};
   const byId = new Map<string, Clip>(p.clips.map((c) => [c.id, c]));

@@ -7,6 +7,7 @@ import { toTimeline } from './speed';
 import { tempoOf } from './beats';
 import { type Clip, type Project, findClip, isSoundClip, isVoiceAudio, projectDuration } from './model';
 import { ANIMATION_PRESETS, applyOps, repeatedKeyframes } from './operations';
+import { figureWarnings } from './figureCheck';
 import { matchWarnings } from './matchLayer';
 import { propDef, propsForKind } from './properties';
 import { LOOKS } from './color/looks';
@@ -399,7 +400,8 @@ export async function handleBridge(s: EditorSession, method: string, params: any
       if (!r.ok) return { error: r.code, message: r.message, details: r.details };
       const { steps, appendTo, replaces } = params as ProposeInput;
       // Numa etapa somada a outra proposta, o projeto de antes dela não é este: sem os avisos, em vez de avisos errados.
-      const warnings = [...repeatedKeyframes(steps), ...(appendTo || replaces || r.reused ? [] : matchWarnings(before, steps, applyOps))];
+      const figures = r.reused || !steps.some((x) => x.ops.some((o) => o.op === 'addFigure' || o.op === 'addScene' || o.op === 'moveFigure')) || appendTo ? [] : figureWarnings(before, steps.reduce((q, x) => applyOps(q, x.ops).project, before));
+      const warnings = [...repeatedKeyframes(steps), ...(appendTo || replaces || r.reused ? [] : matchWarnings(before, steps, applyOps)), ...figures];
       return { reused: r.reused || undefined, ...compactProposal(r.proposal, s.project.revision), ...(warnings.length ? { warnings } : {}) };
     }
     case 'get_proposal': {

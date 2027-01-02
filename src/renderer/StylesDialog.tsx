@@ -7,6 +7,7 @@ import { type BlockId, filledBlocks, isWritten, OWN_STYLE_NAME, OWN_TEXT_MAX, ST
 import { answeredByText } from '../shared/aiModels';
 import { AskModel } from './AskModel';
 import { ContextMenu } from './ContextMenu';
+import { FigureTiles, SceneTiles } from './FigurePanel';
 import { studio } from './coverStudio';
 import { updateTool } from './downloads';
 import { mediaKind } from './MediaPanel';
@@ -419,6 +420,7 @@ function Detail({ style: s, onDelete }: { style: VideoStyle; onDelete: (e: Style
   const own = s.source.kind === 'meu';
   const written = isWritten(s);
   const [more, setMore] = useState('');
+  const [tab, setTab] = useState<'cenas' | 'regras'>('cenas');
   const tell = () =>
     void styles.tellMore(more).then((n) => {
       if (n === null) return;
@@ -473,10 +475,50 @@ function Detail({ style: s, onDelete }: { style: VideoStyle; onDelete: (e: Style
           </button>
         </div>
       )}
+      {s.kit && (
+        <div className="row st-kit">
+          <div className="seg" role="tablist" aria-label="O que ver deste estilo">
+            <button role="tab" aria-selected={tab === 'cenas'} className={tab === 'cenas' ? 'on' : ''} onClick={() => setTab('cenas')} data-testid="styles-tab-scenes">
+              Cenas e personagens
+            </button>
+            <button role="tab" aria-selected={tab === 'regras'} className={tab === 'regras' ? 'on' : ''} onClick={() => setTab('regras')} data-testid="styles-tab-rules">
+              Regras do estilo
+            </button>
+          </div>
+          <button
+            className="btn primary"
+            title="Leva o estilo para o chat: escreva que parte da sua fala você quer ver ilustrada"
+            onClick={() => {
+              styles.toggleAll(s.id, true);
+              toChat();
+            }}
+            data-testid="styles-kit-ask"
+          >
+            {Icon.chat} Pedir uma cena à IA
+          </button>
+        </div>
+      )}
+      {s.kit && tab === 'cenas' && (
+        <div className="st-figures">
+          <h4>Cenas prontas</h4>
+          <SceneTiles onDone={styles.hide} />
+          <h4>Personagens e cenário</h4>
+          <FigureTiles onDone={styles.hide} />
+        </div>
+      )}
+      {(!s.kit || tab === 'regras') && <Rules style={s} mine={mine} filled={filled} all={all} written={written} />}
+    </div>
+  );
+}
+
+/** As imagens e as sete partes do estilo, com a caixinha de cada uma. */
+function Rules({ style: s, mine, filled, all, written }: { style: VideoStyle; mine: BlockId[]; filled: BlockId[]; all: boolean; written: boolean }) {
+  return (
+    <>
       {s.prints.length > 0 && (
         <div className={`st-prints ${s.source.height > s.source.width ? 'tall' : ''}`}>
           {s.prints.map((p) => (
-            <img key={p.t} src={p.img} alt="" title={`Aos ${Math.round(p.t * 10) / 10} s`} />
+            <img key={p.t} src={p.img} alt="" title={s.kit ? undefined : `Aos ${Math.round(p.t * 10) / 10} s`} />
           ))}
         </div>
       )}
@@ -495,7 +537,7 @@ function Detail({ style: s, onDelete }: { style: VideoStyle; onDelete: (e: Style
           <Block key={b.id} style={s} id={b.id} label={b.label} hint={b.hint} on={mine.includes(b.id)} empty={!filled.includes(b.id)} />
         ))}
       </div>
-    </div>
+    </>
   );
 }
 
@@ -652,6 +694,12 @@ function EditText({ value, open, onCommit, onClose }: { value: string; open?: bo
   );
 }
 
+/** Fecha a janela e põe o cursor na caixa do chat. */
+function toChat(): void {
+  styles.hide();
+  requestAnimationFrame(() => document.querySelector<HTMLTextAreaElement>('[data-testid=ai-input]')?.focus());
+}
+
 /** O que foi marcado, para levar ao chat (ou guardar junto, quando veio de mais de um estilo). */
 function UseBar() {
   const { picks } = useStyles();
@@ -671,10 +719,7 @@ function UseBar() {
       <button
         className="btn primary"
         title="Fecha esta janela e deixa o estilo preso na caixa do chat"
-        onClick={() => {
-          styles.hide();
-          requestAnimationFrame(() => document.querySelector<HTMLTextAreaElement>('[data-testid=ai-input]')?.focus());
-        }}
+        onClick={toChat}
         data-testid="styles-use"
       >
         {Icon.chat} Escrever o pedido no chat

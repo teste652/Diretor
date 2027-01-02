@@ -1,0 +1,25 @@
+// O caminho para a IA montar uma cena em recorte de papel: vai junto do pedido quando o estilo "Recorte de papel" está
+// escolhido (styleRequest, src/core/videoStyle.ts). Fica aqui, e não no estilo guardado, para melhorar com o Diretor.
+
+import { LOOK_LABEL } from './figureCast';
+import { PLACES, SCENES } from './figureScenes';
+
+export const SCENE_HELP = SCENES.map((s) => `${s.id} (${s.label.toLowerCase()}: ${s.hint})`).join('; ');
+export const LOOK_HELP = Object.entries(LOOK_LABEL).map(([w, l]) => `${w} (${l})`).join(', ');
+export const PLACE_HELP = Object.keys(PLACES).join(', ');
+
+export const PAPER_GUIDE = `## Como montar uma cena neste estilo (personagens e cenas do próprio Diretor)
+O pedido costuma ser assim: o usuário gravou um vídeo falando e diz que parte quer ver ilustrada ("quando eu falo de Jesus no meio do povo"). Faça nesta ordem:
+1. Ache o trecho. Chame get_speech (sem media) e pegue a frase inteira, ou as frases, em que ele fala daquilo: a cena começa no começo da primeira (at) e vai até o fim da última (duration). Se ele disse os segundos, use os dele. Não corte nem mude a fala: a cena entra por cima do vídeo e a voz dele continua tocando.
+2. Decida o que se vê, pela fala: quem aparece, o que está fazendo, onde e quem está em volta. Mostre o que ele diz, sem inventar outro acontecimento. Só pergunte se faltar algo que muda a cena.
+3. Comece por uma cena pronta (addScene), se alguma servir: ela já vem com o enquadramento certo para o formato do vídeo, as pessoas no lugar e todos se mexendo. Troque o principal (main, mainColors), o lugar (place) e depois acrescente, tire ou pinte figuras para contar a história dele. Se nenhuma servir, monte com addFigure, do fundo para a frente.
+4. Em speech, passe as frases do get_speech que caem dentro da cena, contadas a partir do começo dela: os gestos do principal acompanham a voz e param na pausa.
+5. Leia os "warnings" da resposta (rosto tapado, mão encostando em alguém, figuras mexendo iguais) e corrija todos. Depois olhe as imagens dos instantes que o aviso de conferência indica (preview_visual_edit antes de propor; gestos no ponto mais alto e no mais baixo), e só então diga que está pronto.
+Para outras cenas do mesmo vídeo, mantenha as cores e a roupa de cada personagem (o mesmo main e mainColors) e mude o lugar, quem está em volta ou o tamanho: duas cenas seguidas iguais cansam.
+
+Para compor sem addScene (px a partir do meio; num quadro de 1080 no lado menor, y é onde ficam os pés):
+- Deitado (1920x1080): quem está ao fundo, de pé: scale 0,5 e y 215 a 250; o principal: scale 0,75 a 0,95 e y 380 a 510, num dos terços (x −270 a −360), virado para quem ouve; sentados: scale 0,56 e y 385 a 440; de costas, no primeiro plano, cortados pela borda de baixo: scale 0,72 e y 580 a 650. Em pé (1080x1920): o principal com scale 0,76 a 0,95, x −150 a −270 e y 560 a 660.
+- Entre duas pessoas do mesmo tamanho, uns 400 px vezes o scale no x. A mão aberta do principal chega a 450 px vezes o scale para o lado em que ele olha: deixe esse espaço livre.
+- A cor forte é só do principal. Nos outros, tons de terra apagados: #d99a4e #7f9c6a #c7785a #8f86b0 #e0bd7c #6f9fa3, com véu e pano #f1dfc2 ou #e3c79a e couro #7a3412.
+- O que o Diretor não tem pronto (barco, casa, poço, altar, outro bicho), desenhe com addDrawing (SVG): polígonos grandes de lados visíveis e cantos pouco arredondados, sem contorno, três tons de cada cor (claro em cima e à esquerda, sombra à direita e embaixo) e uma sombra chapada no chão. Ponha dentro do grupo da cena (updateClip set parentId) e atrás de quem está na frente.
+Ao responder, diga em uma ou duas frases em que trecho a cena entrou e o que ela mostra.`;

@@ -4,6 +4,7 @@
 import { answeredByText, type AnsweredBy } from '../shared/aiModels';
 import { fold, formatLabel } from './briefing';
 import { FONTS } from './fonts';
+import { PAPER_GUIDE } from './paperGuide';
 import type { ReferenceAnalysis } from './referenceAnalysis';
 import { snapColor, type EventStats, type Tones, hitsByChance } from './styleMeasure';
 
@@ -88,11 +89,13 @@ export interface VideoStyle {
   by: AnsweredBy | null;
   /** Já vem marcado quando a pessoa pede um vídeo novo (ela desmarca no resumo do pedido). */
   always?: true;
+  /** Traz personagens e cenas prontas do Diretor (src/core/paperStyle.ts): `recorte` = o recorte de papel. */
+  kit?: 'recorte';
 }
 /** Sem vídeo de origem: as partes são texto da pessoa (ou do Diretor), todas abertas para escrever. */
 export const isWritten = (s: Pick<VideoStyle, 'source'>): boolean => s.source.kind === 'meu' || s.source.kind === 'pronto';
 /** O que a lista mostra, sem as imagens todas. */
-export type StyleEntry = Pick<VideoStyle, 'id' | 'name' | 'at' | 'summary' | 'always'> & { cover: string | null; colors: string[]; blocks: BlockId[]; source: StyleSource };
+export type StyleEntry = Pick<VideoStyle, 'id' | 'name' | 'at' | 'summary' | 'always' | 'kit'> & { cover: string | null; colors: string[]; blocks: BlockId[]; source: StyleSource };
 
 /** Até onde a análise vai (s). Num vídeo maior, a pessoa escolhe o pedaço. */
 export const STYLE_MAX_SECONDS = 180;
@@ -399,6 +402,7 @@ export function parseStyle(v: unknown): VideoStyle | null {
     cuts: list(s.cuts).flatMap((p) => (IMAGE.test(String(obj(p).img)) ? [{ t: okNum(obj(p).t), img: String(obj(p).img) }] : [])),
     by: s.by && typeof s.by === 'object' ? (s.by as AnsweredBy) : null,
     ...(s.always === true ? { always: true as const } : {}),
+    ...(s.kit === 'recorte' ? { kit: 'recorte' as const } : {}),
   };
 }
 
@@ -410,7 +414,7 @@ export const filledBlocks = (s: Pick<VideoStyle, 'blocks' | 'colors' | 'fonts'>)
   });
 
 export const styleEntry = (s: VideoStyle): StyleEntry => ({ id: s.id, name: s.name, at: s.at, summary: s.summary, // A capa é o quadro com mais coisa (o que mais pesa em JPEG).
-  cover: s.prints.reduce<string | null>((a, p) => (!a || p.img.length > a.length ? p.img : a), null), colors: s.colors.slice(0, 6).map((c) => c.hex), blocks: filledBlocks(s), source: s.source, ...(s.always ? { always: true as const } : {}) });
+  cover: s.prints.reduce<string | null>((a, p) => (!a || p.img.length > a.length ? p.img : a), null), colors: s.colors.slice(0, 6).map((c) => c.hex), blocks: filledBlocks(s), source: s.source, ...(s.always ? { always: true as const } : {}), ...(s.kit ? { kit: s.kit } : {}) });
 
 /** Um nome que ainda não existe: "Neon" vira "Neon 2". */
 export function freeName(name: string, taken: string[]): string {
@@ -547,6 +551,7 @@ export function mixStyles(parts: { style: VideoStyle; blocks: BlockId[] }[], id:
     strips: from('animacoes')?.strips ?? [],
     cuts: cut?.cuts ?? [],
     by: null,
+    ...(from('design')?.kit ? { kit: from('design')!.kit } : {}),
   };
 }
 
@@ -582,6 +587,7 @@ export function styleRequest(parts: { style: VideoStyle; blocks: BlockId[] }[]):
       if (id === 'musica' && m?.bpm) out.push(`- Se houver música na Mídia, ache as batidas com find_beats; a do original tem ~${m.bpm} BPM.`);
       if (id === 'musica' && s.source.kind === 'meu' && b?.points.length) out.push('- Os sons citados aqui podem estar guardados nos Meus sons do usuário: veja com search_sounds e "mine": true e use os dele (add_sound com o soundId "meu:..."); o que não estiver lá, procure um som pronto ou livre e diga qual usou.');
     }
+  if (parts.some((p) => p.style.kit === 'recorte' && p.blocks.some((b) => b === 'design' || b === 'animacoes'))) out.push('', PAPER_GUIDE);
   return out.join('\n');
 }
 
@@ -604,24 +610,28 @@ const wordsIn = (t: string): BlockId[] => BLOCK_IDS.filter((id) => BLOCK_WORDS[i
  * Os estilos guardados que o pedido cita pelo nome, com as partes ditas perto de cada um. `sure`: o pedido já diz o que
  * quer ("só o design", "tudo"); sem isso, o chat mostra as partes para marcar antes de mandar.
  */
-export function mentionedStyles(message: string, styles: (Pick<StyleEntry, 'id' | 'name' | 'blocks'> & { source?: Pick<StyleSource, 'kind'> })[]): { picks: StylePick[]; sure: boolean } | null {
+export function mentionedStyles(message: string, styles: (Pick<StyleEntry, 'id' | 'name' | 'blocks' | 'kit'> & { source?: Pick<StyleSource, 'kind'> })[]): { picks: StylePick[]; sure: boolean } | null {
   const t = ` ${fold(message).replace(/[^a-z0-9]+/g, ' ')} `;
-  if (!/ (estilos?|inspiracao|inspirad[oa]|meu jeito) /.test(t)) return null;
+  // O nome do recorte de papel já diz tudo: "ilustra em recorte de papel" não precisa da palavra estilo.
+  const named = / (estilos?|inspiracao|inspirad[oa]|meu jeito) /.test(t);
   const found: { s: (typeof styles)[number]; at: number; end: number }[] = [];
   // O nome mais comprido primeiro: "Neon 2" não é "Neon".
   for (const s of [...styles].sort((a, b) => b.name.length - a.name.length)) {
     const name = fold(s.name).replace(/[^a-z0-9]+/g, ' ').trim();
-    if (!name) continue;
+    if (!name || (!named && !s.kit)) continue;
     const at = t.indexOf(` ${name} `);
     if (at < 0 || found.some((f) => at < f.end && at + name.length > f.at)) continue;
     found.push({ s, at, end: at + name.length + 1 });
   }
   // "no meu estilo", "do meu jeito": o estilo que a própria pessoa escreveu, mesmo com outro nome (só quando há um).
   if (!found.length) {
-    const own = styles.filter((x) => x.source?.kind === 'meu' && x.blocks.length);
+    const own = !named ? [] : styles.filter((x) => x.source?.kind === 'meu' && x.blocks.length);
     const at = t.search(/ (meu|nosso) (proprio )?(estilo|jeito) /);
     if (own.length === 1 && at >= 0) found.push({ s: own[0], at, end: at + 1 });
   }
+  // "ilustra a parte em que eu falo de...": sem dizer o estilo, é o das ilustrações (a não ser que peça foto, mapa...).
+  const paper = styles.filter((s) => s.kit && s.blocks.length);
+  if (!found.length && paper.length === 1 && / ilustr(a|e|ar|ando) /.test(t) && !/ (fotos?|imagem|imagens|mapas?|graficos?|icones?|emojis?) /.test(t)) found.push({ s: paper[0], at: 0, end: 0 });
   if (!found.length) return null;
   found.sort((a, b) => a.at - b.at);
   const all = / (tudo|inteiro|completo|igualzinho) /.test(t);
@@ -642,7 +652,8 @@ export function mentionedStyles(message: string, styles: (Pick<StyleEntry, 'id' 
     const rest = open[0].s.blocks.filter((b) => !taken.has(b));
     if (rest.length) picks.push({ id: open[0].s.id, blocks: rest });
   }
-  return picks.length ? { picks, sure: all || ((only || !!asked) && !open.length) } : null;
+  // O recorte de papel vai inteiro: as partes dele só funcionam juntas.
+  return picks.length ? { picks, sure: all || ((only || !!asked) && !open.length) || (found.length === 1 && !!found[0].s.kit) } : null;
 }
 
 // ---------- para o Claude ----------

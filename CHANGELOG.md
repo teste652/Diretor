@@ -4,6 +4,16 @@ Este arquivo registra mudanças para quem usa o Diretor e para continuar o traba
 
 ## Ainda não publicado
 
+- **Estilo "Recorte de papel": ilustrar o que você fala** (Mídia › **Estilos** › **Recorte de papel**). Você grava falando, diz qual parte quer ver ilustrada e a IA põe a cena animada por cima, com a sua voz continuando.
+  - **Peça do seu jeito:** "ilustra a parte em que eu falo de Jesus no meio do povo". A IA acha o trecho pela fala, monta a cena, acerta os avisos e confere as imagens antes de dizer que está pronto.
+  - **Cenas prontas**, para vídeo deitado e em pé, no campo ou no deserto: Falando ao povo, Pastor e ovelhas, Caminhando e Conversa a dois. Um clique põe na agulha; esticar ou encurtar a ponta refaz os movimentos no tamanho novo.
+  - **Personagens novos sempre no mesmo traço e na mesma luz:** cabelo, barba, véu, pano, coroa, capacete, manto, cajado, sentado, de costas, mulher, homem e criança se combinam, com a cor que você quiser.
+  - **Movimento novo, Ouvir:** quem ouve respira, vira a cabeça e concorda de vez em quando.
+  - **Conferência da cena:** a IA recebe um aviso quando um rosto fica tapado, uma mão encosta em alguém, uma cabeça sai do quadro ou duas pessoas se mexem iguais.
+  - **Mexer numa pessoa só:** dois cliques nela, na prévia. A cena ocupa uma barra só na linha do tempo.
+  - Os **personagens saíram do Adicionar** e agora ficam dentro deste estilo, com as regras dele em outra aba.
+  - Para a IA: `addScene`, `pessoa-...` e `inside` no `addFigure`, e `warnings` no `propose_edit`.
+- **Prévia mais leve com muitas camadas:** uma cena cheia de gente toca mais de duas vezes mais rápido, e escolher um grupo com centenas de camadas não trava mais o Diretor.
 - **Filtro de Vídeos Curtos, roteiro escrito:** em **Avaliar um vídeo curto** há uma quarta origem, **Um roteiro escrito**. O vídeo passa pelo filtro antes de gravar: uma linha por frase, com as partes separadas por `|` (fala | o que aparece na tela | texto na tela | segundos).
   - Quais critérios o texto deixa avaliar vem do **arquivo de critérios** (chave `roteiro_escrito`, a partir da 0.3.3). Com os critérios embutidos (0.3.2) a tela avisa que faltam as regras.
   - **Sem a descrição do que aparece, o critério da imagem fica "não observado", nunca "faltou".** O que depende do vídeo pronto (som, ritmo, montagem) também fica sem nota, com o que faltou para avaliar.
@@ -20,7 +30,7 @@ Este arquivo registra mudanças para quem usa o Diretor e para continuar o traba
   - **Frases completas** (até o ponto final): só nas divisas entre elas a IA corta ou muda um pedaço de lugar. Corte numa vírgula é só proposta, com aviso.
   - **Tempo acertado pelo som:** onde há pausa, a frase acaba onde o som acaba e começa onde ele começa (a voz sozinha errava de 0,1 a 0,45 s). Onde não há pausa entre as palavras, o corte encosta no ponto mais baixo do som e a IA avisa que ele precisa ser ouvido.
   - As legendas do **Legendar pela fala** e o ditado do chat continuam como eram.
-- **Personagens que se mexem, em recorte de papel** (Adicionar › **Personagens**): homem de túnica, três ovelhas, árvore, folhagem, nuvem, pedra, campo com céu e a textura de papel. Cada um já entra com movimento e é feito de partes com juntas.
+- **Personagens que se mexem, em recorte de papel** (Estilos › **Recorte de papel**): homem de túnica, três ovelhas, árvore, folhagem, nuvem, pedra, campo com céu e a textura de papel. Cada um já entra com movimento e é feito de partes com juntas.
   - **Movimentos prontos**, nas Propriedades: Falar, Acenar, Respirar, Andar, Pastar, Abaixar a cabeça, Vento e Passear. Cada um tem começo, fim, força e ritmo, e **Outros gestos** sorteia de novo.
   - **A roupa acompanha o braço:** o pano sobe e desce junto com ele em qualquer pose e continua preso no ombro e na cintura. Num pedaço escolhido do personagem, **Dobra junto com** mostra com que parte ele anda, quanto e até onde; o anel na prévia é onde os dois se tocam. Ao andar, a túnica e os braços vão com o passo.
   - **Seguir a voz:** com a gravação na linha do tempo, o personagem gesticula só onde há fala e para nas pausas.

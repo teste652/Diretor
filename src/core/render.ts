@@ -44,7 +44,8 @@ import { setLinkQuad } from './link';
 import { fadesOf, type GroupFade, type GroupWrap, liftLike, liftOuter } from './groupFade';
 import { type Fogged, type Lens, lensAt, lensLook, type LensLook, throughLens } from './lens';
 import { drawnLine, lineReach, polysD, shapePolys, tipD, tipSize } from './shapePath';
-import type { P2, Poly } from './svgPath';
+import { figureOf } from './figureInfo';
+import { flattenPath, inPolygon, type P2, type Poly, polyBox } from './svgPath';
 import { cssFont } from './fonts';
 import { emphasisOf, karaokeWord } from './captions';
 import { shownSource } from './speed';
@@ -3777,7 +3778,16 @@ export function hitTestAll(
       if (!f) continue;
       if (inside(c.kind === 'video' ? videoRect(p, c, f, t) : imageRect(p, c, f, t)) && hit(c)) break;
     } else if (c.kind === 'shape') {
-      if ((c.shape.type === 'path' && c.shape.hollow ? nearLine(p, c, t, x, y) : inside(shapeRect(p, c, t))) && hit(c)) break;
+      if (!(c.shape.type === 'path' && c.shape.hollow ? nearLine(p, c, t, x, y) : inside(shapeRect(p, c, t)))) continue;
+      // Num personagem, só o recorte mesmo: numa cena cheia, a caixa de um braço cobre a pessoa de trás.
+      if (c.shape.type === 'path' && c.shape.d && !c.shape.hollow && figureOf(p, c)) {
+        const r = shapeRect(p, c, t);
+        const q = unturn(x, y, r.x + r.w / 2, r.y + r.h / 2, flatTurn(c, t));
+        const polys = flattenPath(c.shape.d, 2);
+        const [bx, by, bw, bh] = polyBox(polys);
+        if (!polys.some((s) => inPolygon(bx + ((q.x - r.x) / (r.w || 1)) * bw, by + ((q.y - r.y) / (r.h || 1)) * bh, s.pts))) continue;
+      }
+      if (hit(c)) break;
     } else {
       const L = layoutText(ctx, p, c, t);
       const [hw, hh] = textHalf(c, L);

@@ -1622,13 +1622,13 @@ export function parentOf(p: Project, c: Clip): (Layer3DClip | CameraClip) | unde
 }
 
 /** Seguir `parentId` a partir de `c` volta para `c`? (ou passa por uma camada que não existe mais) */
-export function parentLoops(p: Project, c: Clip, parentId: string): boolean {
+export function parentLoops(p: Project, c: Clip, parentId: string, byId?: ReadonlyMap<string, Clip>): boolean {
   const seen = new Set<string>([c.id]);
   let id: string | undefined = parentId;
   while (id) {
     if (seen.has(id)) return true;
     seen.add(id);
-    const par = p.clips.find((x) => x.id === id);
+    const par: Clip | undefined = byId ? byId.get(id) : p.clips.find((x) => x.id === id);
     if (!par) return false;
     id = (par as Layer3DFields).parentId;
   }
@@ -1638,11 +1638,12 @@ export function parentLoops(p: Project, c: Clip, parentId: string): boolean {
 /** Tira o `parentId` que não vale mais (a camada seguida sumiu ou a ligação fecha uma volta). Muda `p`. Devolve quantos saíram. */
 export function dropBrokenParents(p: Project): number {
   let n = 0;
+  const byId = new Map(p.clips.map((c) => [c.id, c]));
   for (const c of p.clips) {
     const f = c as Layer3DFields;
     if (!f.parentId) continue;
-    const par = p.clips.find((x) => x.id === f.parentId);
-    if (!par || par.id === c.id || !(par.kind === 'camera' || isLayer3DKind(par.kind)) || parentLoops(p, c, f.parentId)) {
+    const par = byId.get(f.parentId);
+    if (!par || par.id === c.id || !(par.kind === 'camera' || isLayer3DKind(par.kind)) || parentLoops(p, c, f.parentId, byId)) {
       delete f.parentId;
       n++;
     }

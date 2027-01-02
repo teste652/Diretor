@@ -461,9 +461,12 @@ function InspectorBody() {
 
 /** As camadas do grupo, para escolher uma com um clique. */
 function GroupMembers({ clip: c }: { clip: Clip }) {
+  const p = session.view;
+  // Numa cena com personagens, a lista é de quem está nela; as partes de cada um aparecem ao escolher a pessoa.
+  const list = groupMembers(p, c.id).filter((m) => figureInfo(c) || (figureOf(p, m) ?? m) === m);
   return (
     <div className="group-members" data-testid="group-members">
-      {groupMembers(session.view, c.id).map((m) => (
+      {list.map((m) => (
         <button key={m.id} className="btn small" title="Escolher só esta camada" onClick={() => session.setSelection({ clipIds: [m.id] })}>
           {clipLabel(m) || KIND_LABEL[m.kind]}
         </button>
