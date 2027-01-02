@@ -50,7 +50,7 @@ export const openRequests = {
     const answer = new Promise<OpenAnswer>((r) => (reply = r));
     ask = { card, phase: 'asking', answer, reply };
     emit();
-    // "Editar sozinho" ligado e ninguém mexendo no Diretor: abre sem perguntar (o de agora é salvo antes).
+    // "Notebook sempre pronto" ligado e ninguém mexendo no Diretor: abre sem perguntar (o de agora é salvo antes).
     if (autonomy.free()) void openRequests.accept();
     return answer;
   },

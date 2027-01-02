@@ -1661,7 +1661,7 @@ const kfAfter = await ev(() => {
 check('lixeira com ponto selecionado remove só o ponto', kfAfter >= 0 && kfAfter < kfBefore, `pontos: ${kfBefore} → ${kfAfter}`);
 await ev(() => window.__diretor.session.undo());
 
-// As chaves do pedido (Aplicar direto, Modo econômico, Completar pedido, Roteiro antes) ficam
+// As opções do pedido (Mudanças da IA, Modo econômico, Completar pedido, Roteiro antes) ficam
 // num menu, no botão Pedido ao lado do microfone: abre, liga ou desliga e fecha.
 // @comum
 const openChatOptions = async () => {
@@ -1714,8 +1714,8 @@ const pedido = await ev(() => ({
   ligadas: document.querySelectorAll('[data-testid=chat-options-menu] .chat-opt[aria-pressed=true]').length,
 }));
 check(
-  'Pedido (antigo Opções): as 4 chaves na ordem, cada uma com a frase do que faz, e o botão conta as ligadas',
-  JSON.stringify(pedido.chaves) === JSON.stringify(['Aplicar direto', 'Modo econômico', 'Completar pedido', 'Roteiro antes']) && pedido.frases === 4 && pedido.botao === `Pedido${pedido.ligadas}`,
+  'Pedido (antigo Opções): a escolha Mudanças da IA e as 3 chaves na ordem, cada uma com a frase do que faz, e o botão conta as ligadas',
+  JSON.stringify(pedido.chaves) === JSON.stringify(['Aceitar tudo que a IA fizer', 'Esperar meu ok', 'Modo econômico', 'Completar pedido', 'Roteiro antes']) && pedido.frases === 5 && pedido.botao === `Pedido${pedido.ligadas}`,
   JSON.stringify(pedido),
 );
 const ecoState = () => ev(() => ({ on: window.__diretor.session.settings.economy, pressed: document.querySelector('[data-testid=eco-toggle]').getAttribute('aria-pressed') }));
@@ -11842,7 +11842,7 @@ await videoProject('Com vídeo');
   check('voz: um clique grava (botão fica vermelho), outro para e o texto transcrito entra na caixa do chat', vozGravando && micVermelho && vozTexto, JSON.stringify({ vozGravando, micVermelho, vozTexto }));
   await page.fill('[data-testid=ai-input]', '');
 
-  await chatOption('auto-apply');
+  await chatOption('auto-apply-off');
   await shot('ajustes-kf-area');
   await ev(() => {
     window.__diretor.session.dirty = false;
@@ -18887,12 +18887,79 @@ await app.close();
   await cel.getByTestId('phone-video').waitFor();
   const sobrou = await cel.getByTestId('phone-mark-row').count();
   const vazio = await pedir('get_phone_marks');
-  await clienteC.close();
   check(
     'celular: o Claude de fora lê as marcações, edita sem ninguém aceitar e manda o vídeo novo para o celular',
     /Primeiro/.test(aviso.phoneMarks ?? '') && JSON.stringify(lidas.projects?.[0]?.marks) === JSON.stringify([{ n: 1, time: 1, clock: '0:01' }, { n: 2, time: 2, clock: '0:02', text: 'aqui também' }]) && abriu.state === 'opened' && mandou.state === 'queued' && recado && JSON.stringify(falado.titulos) === '[["FALADO",1]]' && !falado.suja && guardadas === 0 && sobrou === 0 && vazio.projects.length === 0,
     JSON.stringify({ aviso: aviso.phoneMarks, lidas, abriu: abriu.state, prop: propC.status ?? propC, mandou, recado, falado, guardadas, sobrou }),
   );
+
+  // "Mudanças da IA": muda no celular, muda aqui. Esperando o ok, a mudança do Claude de fora chega com Aceitar e Recusar.
+  const direto = () => pc.evaluate(() => window.__diretor.session.settings.autoApply);
+  const voltar = () => cel.evaluate(() => void history.back());
+  await voltar();
+  await cel.getByTestId('phone-settings').click();
+  await cel.getByTestId('phone-direct-off').click();
+  const mudouAqui = await pc.waitForFunction(() => !window.__diretor.session.settings.autoApply, null, { timeout: 15_000 }).then(() => true, () => false);
+  await pc.evaluate(() => window.__diretor.session.updateSettings({ autoApply: true }));
+  let mudouLa = '';
+  for (let i = 0; i < 15 && mudouLa !== 'true'; i++) {
+    await cel.waitForTimeout(2000);
+    await cel.getByTestId('phone-settings').click();
+    mudouLa = await cel.getByTestId('phone-direct-on').getAttribute('aria-pressed');
+    if (mudouLa !== 'true') await voltar();
+  }
+  await cel.getByTestId('phone-direct-off').click();
+  await pc.waitForFunction(() => !window.__diretor.session.settings.autoApply, null, { timeout: 15_000 });
+  check('celular: "Mudanças da IA" é uma escolha só, e mudar num lado muda no outro', mudouAqui && mudouLa === 'true' && !(await direto()), JSON.stringify({ mudouAqui, mudouLa }));
+  const porTitulo = async (id) => {
+    const c = await pedir('get_context');
+    return pedir('propose_edit', { requestId: `celular-${id}`, baseRevision: c.revision, title: id, summary: '', steps: [{ label: id, ops: [{ op: 'addClip', clip: { kind: 'title', id, text: id, start: 0, duration: 1 } }] }] });
+  };
+  const tem = (id) => pc.evaluate((x) => window.__diretor.session.project.clips.some((c) => c.id === x), id);
+  const partes = (a, b) => pedir('set_phone_progress', { items: [{ text: 'Título', done: a }, { text: 'Cena do barco', done: b }] });
+  await partes(false, false);
+  await porTitulo('ok-um');
+  await partes(true, false);
+  await pedir('send_to_phone', { note: 'O título entrou.' });
+  const naLista = await cel.getByTestId('phone-project').filter({ hasText: 'IA trabalhando · 1 de 2' }).waitFor({ timeout: 90_000 }).then(() => true, () => false);
+  await cel.screenshot({ path: join(out, 'celular-14-trabalhando.png') });
+  await cel.getByTestId('phone-project').filter({ hasText: 'Primeiro' }).click();
+  await cel.getByTestId('phone-plan').filter({ hasText: 'O título entrou' }).waitFor({ timeout: 90_000 });
+  const cedo = (await cel.getByTestId('phone-ask').count()) + (await cel.getByTestId('phone-result').count());
+  await partes(true, true);
+  await cel.getByTestId('phone-ask').filter({ hasText: 'O título entrou' }).waitFor({ timeout: 30_000 });
+  await cel.screenshot({ path: join(out, 'celular-15-ok.png') });
+  await cel.getByTestId('phone-ask-change').click();
+  const pedindo = await cel.getByTestId('phone-mark').isVisible();
+  await cel.waitForTimeout(300);
+  await voltar();
+  await cel.getByTestId('phone-ask-yes').click();
+  const aceitou = await pc.waitForFunction(() => !Object.keys(window.__diretor.phoneStudio.get().info.asks ?? {}).length, null, { timeout: 15_000 }).then(() => true, () => false);
+  await cel.getByTestId('phone-mark').waitFor();
+  check('celular: o Claude de fora conta o que falta, o vídeo só fica pronto no fim, e Aceitar fica com a mudança', naLista && !cedo && pedindo && aceitou && (await tem('ok-um')), JSON.stringify({ naLista, cedo, pedindo, aceitou }));
+  await porTitulo('ok-dois');
+  const entrou2 = await tem('ok-dois');
+  await pedir('send_to_phone', { note: 'Mais um título.' });
+  await cel.getByTestId('phone-ask').filter({ hasText: 'Mais um título' }).waitFor({ timeout: 90_000 });
+  const cartao = await pc.getByTestId('ai-ask').count();
+  await cel.getByTestId('phone-ask-no').click();
+  const recusou = await pc.waitForFunction(() => !window.__diretor.session.project.clips.some((c) => c.id === 'ok-dois'), null, { timeout: 60_000 }).then(() => true, () => false);
+  await cel.getByTestId('phone-more').click({ timeout: 90_000 });
+  const sobrouPergunta = await cel.getByTestId('phone-ask').count();
+  // O pedido feito no próprio celular também espera o ok.
+  const titulos = () => pc.evaluate(() => window.__diretor.session.project.clips.filter((c) => c.kind === 'title').length);
+  await pc.evaluate(() => void (window.__diretor.phoneTimes.outside = 0));
+  const titAntes = await titulos();
+  await marcar(1, 'põe um título aqui');
+  await cel.getByTestId('phone-send').click();
+  await cel.getByTestId('phone-ask').waitFor({ timeout: 90_000 });
+  const comPedido = await titulos();
+  await cel.getByTestId('phone-ask-no').click();
+  await cel.getByTestId('phone-more').click({ timeout: 90_000 });
+  check('celular: com "Esperar meu ok", o pedido do celular também espera, e Recusar desfaz', comPedido > titAntes && (await titulos()) === titAntes, JSON.stringify({ titAntes, comPedido }));
+  await pc.evaluate(() => window.__diretor.session.updateSettings({ autoApply: true }));
+  check('celular: Recusar volta o projeto para a versão de antes da mudança', entrou2 && cartao === 1 && recusou && (await tem('ok-um')) && !sobrouPergunta, JSON.stringify({ entrou2, cartao, recusou, sobrouPergunta }));
+  await clienteC.close();
 
   await pc.evaluate(() => void (window.__diretor.phoneTimes.outside = 0));
   // Um projeto novo feito no celular: vídeo e foto da galeria, o pedido, e a edição acompanhada de lá.

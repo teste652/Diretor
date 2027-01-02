@@ -2,7 +2,7 @@ import { beforeEach, describe, expect, it } from 'vitest';
 // @ts-expect-error o servidor de mentira é JavaScript puro, dividido com o e2e
 import { memoryBucket } from '../scripts/caixa-simulada.mjs';
 import { type Bucket, type Env, handle, sha256 } from '../src/phone/worker';
-import { cleanPhoneRequest, phoneClock, type PhoneState, type PhoneView } from '../src/shared/phone';
+import { cleanPhoneRequest, PHONE_DIRECT, PHONE_NEW, phoneAskTarget, phoneClock, type PhoneState, type PhoneView } from '../src/shared/phone';
 
 const KEY = 'ab'.repeat(32);
 const CODE = '12'.repeat(16);
@@ -64,6 +64,8 @@ describe('a caixa do celular', () => {
     expect(ask({ kind: 'control', act: 'pause', target: 'pedido-8' })).toMatchObject({ kind: 'control', act: 'pause', target: 'pedido-8' });
     expect(ask({ kind: 'control', act: 'pause', target: '../state' })).toBeNull();
     expect(ask({ kind: 'control', act: 'apagar', target: 'pedido-8' })).toBeNull();
+    expect(ask({ kind: 'control', act: 'accept', target: phoneAskTarget(2) })).toMatchObject({ act: 'accept', target: 'versao-2' });
+    expect(ask({ project: PHONE_NEW, kind: 'control', act: 'direct', target: PHONE_DIRECT.off })).toMatchObject({ act: 'direct', target: 'esperar-ok' });
     // Para falar, a marcação pode vir sem texto; para a IA do Diretor, não.
     const marks = [{ n: 1, at: 1, text: '' }, { n: 2, at: 2, text: 'zoom' }];
     expect(ask({ kind: 'talk', marks })?.marks).toEqual(marks);

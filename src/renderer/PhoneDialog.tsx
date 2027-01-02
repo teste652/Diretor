@@ -1,5 +1,6 @@
-// O celular: o botão da tela Projetos, a janela que liga a conta, mostra o QR code e o "Editar sozinho", e o aviso que
+// O celular: o botão da tela Projetos, a janela que liga a conta, mostra o QR code, a escolha "Mudanças da IA" e o "Notebook sempre pronto", e o aviso que
 // aparece enquanto um pedido está sendo feito. O site do celular é src/phone/site.
+import { AiChangesChoice } from './AiChanges';
 import qrcode from 'qrcode-generator';
 import { useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import type { PhoneInfo, PhoneTask } from '../main/phone';
@@ -219,10 +220,14 @@ function Connected({ info, onClose }: { info: PhoneInfo; onClose: () => void }) 
   };
   return (
     <>
+      <div className="phone-changes">
+        <span>Mudanças da IA</span>
+        <AiChangesChoice />
+      </div>
       <div className="ex-switch phone-alone">
         <span className="ex-switch-text">
-          <span id="phone-alone-label">Editar sozinho</span>
-          <small>A IA faz os pedidos do celular sem perguntar e guarda a versão de antes.</small>
+          <span id="phone-alone-label">Notebook sempre pronto</span>
+          <small>Na tomada ele não dorme, e o Diretor abre junto com o Windows. Os pedidos do celular andam sem você aqui.</small>
         </span>
         <button type="button" role="switch" aria-checked={info.alone} aria-labelledby="phone-alone-label" className={`switch${info.alone ? ' on' : ''}`} onClick={() => void window.diretor!.phoneAlone(!info.alone).then(phoneStudio.take)} data-testid="phone-alone">
           <i />
@@ -230,9 +235,7 @@ function Connected({ info, onClose }: { info: PhoneInfo; onClose: () => void }) 
       </div>
       {info.alone && (
         <ul className="phone-notes">
-          <li>Sem ninguém mexendo no Diretor, as edições do Claude de fora também entram sem perguntar.</li>
-          <li>Na tomada, o Diretor não deixa o notebook dormir. Fechar a tampa ainda faz ele dormir.</li>
-          <li>O Diretor abre junto com o Windows e continua a fila. Se o Windows pedir senha, ele só abre depois dela.</li>
+          <li>Fechar a tampa ainda faz o notebook dormir. Se o Windows pedir senha, o Diretor só abre depois dela.</li>
         </ul>
       )}
       {info.tasks.length > 0 && (

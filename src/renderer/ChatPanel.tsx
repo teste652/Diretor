@@ -1,3 +1,4 @@
+import { AiAskCard, AiChangesChoice } from './AiChanges';
 import { Fragment, type ReactNode, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import { analyzeRequest, type BriefContext, composeBriefedPrompt, COVER_BEFORE, isCreationRequest } from '../core/briefing';
 import { appliedSince, type Flow, type FlowView, flowSteps, flowView, scrollForCard } from '../core/chatFlow';
@@ -516,6 +517,7 @@ function ProjectChat() {
           />
         )}
 
+        <AiAskCard />
         <StoryboardCard kind={tab} />
 
         {p && <ProposalCard key={p.id} p={p} kind={tab} />}
@@ -720,13 +722,6 @@ function PedidoMenu({ briefOn, onBrief }: { briefOn: boolean; onBrief: (on: bool
   const { open, setOpen, ref, menuRef } = usePopup();
   const opts = [
     {
-      id: 'auto-apply',
-      name: 'Aplicar direto',
-      on: s.settings.autoApply,
-      set: (on: boolean) => s.updateSettings({ autoApply: on }),
-      what: 'A edição da IA entra na hora e Ctrl+Z desfaz. Desligado, ela vira rascunho para você aceitar ou descartar.',
-    },
-    {
       id: 'eco-toggle',
       name: 'Modo econômico',
       on: s.settings.economy,
@@ -767,6 +762,10 @@ function PedidoMenu({ briefOn, onBrief }: { briefOn: boolean; onBrief: (on: bool
       </button>
       {open && (
         <div className="chat-options-menu" ref={menuRef} role="group" aria-label="Pedido" data-testid="chat-options-menu">
+          <div className="chat-menu-head">
+            <b>Mudanças da IA</b>
+          </div>
+          <AiChangesChoice />
           <div className="chat-menu-head">
             <b>Pedido</b>
             <span>
