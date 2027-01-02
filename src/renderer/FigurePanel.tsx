@@ -2,7 +2,7 @@
 // Propriedades (os movimentos prontos com força e ritmo, as cores e a lista das partes).
 
 import { useEffect, useRef, useState } from 'react';
-import { type FigureDef, FIGURES, figureDef, figureTints, TINT_LABEL } from '../core/figures';
+import { type FigureDef, FIGURES, figureDef, isBackdrop, figureTints, TINT_LABEL } from '../core/figures';
 import { FOLLOW_MAX, type FollowSpec, figureInfo, jointsOf, MOVE_LABEL, type MoveId } from '../core/figureInfo';
 import { type AddSceneSpec, PLACES, type PlaceId, type SceneId, SCENES } from '../core/figureScenes';
 import { bentAlike, touchOf } from '../core/follow';
@@ -32,7 +32,7 @@ function demoOf(def: FigureDef): Project | null {
       base.settings = { width: W, height: H, fps: 30 };
       const [scale, y] = FIT[def.id] ?? (def.kind === 'personagens' ? [0.95, 480] : [1, 0]);
       const ops: Op[] = [{ op: 'addBackground', background: 'cor-preto', at: 0, duration: LOOP, id: 'fundo', colors: [def.id === 'papel' ? '#d9a066' : '#bfe5f5'] }];
-      ops.push({ op: 'addFigure', figure: def.id, id: 'demo', at: 0, duration: LOOP, ...(def.id === 'papel' || def.id === 'campo' ? {} : { scale, x: def.id === 'arvore' ? 60 : 0, y }) });
+      ops.push({ op: 'addFigure', figure: def.id, id: 'demo', at: 0, duration: LOOP, ...(def.id === 'papel' || isBackdrop(def.id) ? {} : { scale, x: def.id === 'arvore' ? 60 : 0, y }) });
       if (def.id === 'papel') ops.push({ op: 'updateClip', clipId: 'demo', set: { shape: { pattern: { size: 12, width: 45 } } } });
       p = applyOps(base, ops).project;
       if (def.move) p = applyOps(p, [{ op: 'moveFigure', clipId: 'demo', move: def.move, ...(def.move === 'passear' ? { force: 3, speed: 3 } : {}) }]).project;

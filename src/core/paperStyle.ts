@@ -15,6 +15,8 @@ const RULES: Record<BlockId, { summary: string; points: string[] }> = {
       'Pessoa com silhueta firme, um pouco quadrada. O rosto é sempre o mesmo: dois olhos pretos, lisos, bem perto da sobrancelha, e a sobrancelha em duas linhas retas; sem nariz nem boca. Cabelo em poucas massas grandes; barba só no queixo, nunca saindo da orelha; mão numa forma só, sem dedos separados.',
       'Roupa em camadas largas, com poucas dobras, e do tempo da história: túnica, manto, véu, sandália. Nada de roupa de hoje.',
       'Cada peça é mais clara no meio e escurece de leve na beirada; o cabelo escurece perto do rosto.',
+      'Casa, mesa, vaso, bicho e todo objeto seguem o mesmo traço, a mesma luz e a mesma textura. Nenhum canto fica pontudo. Bicho não tem olho, como as ovelhas.',
+      'Os dois braços de uma pessoa têm a mesma cor.',
       'Uma luz só, de cima e da esquerda: cada coisa tem um lado claro, um lado de sombra à direita ou embaixo e uma sombra leve no chão, com a mesma força na cena inteira.',
       'O personagem principal é o maior e tem espaço livre em volta. Nada passa na frente do rosto nem da mão dele.',
       'Personagem novo pode ser criado à vontade: muda roupa, cabelo, barba, idade, cor da pele e o que leva na mão. O traço, o rosto e a luz não mudam.',

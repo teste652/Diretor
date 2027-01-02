@@ -11,13 +11,15 @@ import type { NewClipSpec, Op } from './operations';
 import { frontLevelAt } from './stack';
 import { round } from './time';
 
-export const SCENE_IDS = ['povo', 'rebanho', 'caminho', 'conversa'] as const;
+export const SCENE_IDS = ['povo', 'rebanho', 'caminho', 'conversa', 'casa', 'pasto'] as const;
 export type SceneId = (typeof SCENE_IDS)[number];
 export const SCENES: { id: SceneId; label: string; hint: string; main: string }[] = [
   { id: 'povo', label: 'Falando ao povo', hint: 'uma pessoa fala de pé e a multidão escuta em volta, sentada, de pé e de costas', main: 'jesus' },
   { id: 'rebanho', label: 'Pastor e ovelhas', hint: 'o pastor fala no campo com as ovelhas pastando', main: 'pessoa-pano-barba-manto-longa' },
   { id: 'caminho', label: 'Caminhando', hint: 'uma pessoa anda na frente e duas vão atrás', main: 'jesus' },
   { id: 'conversa', label: 'Conversa a dois', hint: 'uma pessoa fala com outra, frente a frente', main: 'jesus' },
+  { id: 'casa', label: 'Dentro de casa', hint: 'uma pessoa fala numa casa da época, ao lado da mesa com pão, vaso e lamparina; o lugar é sempre a casa', main: 'jesus' },
+  { id: 'pasto', label: 'No pasto', hint: 'o pastor com o boi e a vaca pastando e a casa ao fundo', main: 'pastor' },
 ];
 export const PLACES = { campo: 'Campo', deserto: 'Deserto' } as const;
 export type PlaceId = keyof typeof PLACES;
@@ -150,7 +152,51 @@ const LAYOUT: Record<SceneId, { wide: Item[]; tall: Item[] }> = {
       one('mato', -420, 900, 1.1, { move: 'vento' }),
     ],
   },
+  casa: {
+    wide: [
+      one('mesa', 395, 436, 1),
+      one('vaso', 166, 53, 0.95),
+      one('paes', 418, 61, 1),
+      one('lamparina', 648, 57, 0.9, { move: 'vento' }),
+      one('banco', 740, 493, 1),
+      one('', -385, 499, 0.9, { role: 'main' }),
+    ],
+    tall: [
+      one('mesa', 290, 520, 0.7),
+      one('vaso', 160, 250, 0.56),
+      one('paes', 300, 257, 0.7),
+      one('lamparina', 455, 254, 0.64, { move: 'vento' }),
+      one('', -230, 640, 0.88, { role: 'main' }),
+      one('banco', 330, 800, 0.95),
+    ],
+  },
+  pasto: {
+    wide: [
+      one('nuvem', -790, -390, 0.8, { move: 'passear' }),
+      one('nuvem', 200, -368, 0.6, { move: 'passear', force: 0.7 }),
+      one('mato', 338, 40, 0.55, { move: 'vento' }),
+      one('casa', 636, 57, 0.56),
+      one('mato', -867, 137, 0.8, { move: 'vento' }),
+      one('boi', 74, 206, 0.8),
+      one('vaca', 608, 470, 1.02),
+      one('mato', 63, 519, 0.9, { move: 'vento' }),
+      one('', -557, 499, 0.9, { role: 'main' }),
+    ],
+    tall: [
+      one('nuvem', -300, -640, 0.9, { move: 'passear' }),
+      one('nuvem', 250, -760, 0.7, { move: 'passear', force: 0.7 }),
+      one('casa', 280, 170, 0.56),
+      one('mato', -440, 230, 0.8, { move: 'vento' }),
+      one('boi', 300, 400, 0.62),
+      one('', -215, 640, 0.86, { role: 'main' }),
+      one('vaca', 285, 830, 0.82),
+      one('mato', -400, 900, 1.1, { move: 'vento' }),
+    ],
+  },
 };
+/** Dentro de casa, a sombra no chão é da cor do barro. */
+const INDOOR = '#7a3c12';
+const ANIMAL = /^(ovelha|vaca|boi)/;
 /** Quanto a pessoa anda na cena "Caminhando" (px, num quadro com 1080 no lado menor). */
 const WALK = { wide: 760, tall: 480 };
 
@@ -161,7 +207,7 @@ const sceneDuration = (p: Project, at: number): number => {
   const left = projectDuration(p) - at;
   return left > 0.5 && left <= 15 ? round(left) : 8;
 };
-const isPerson = (figure: string) => figureDef(figure)?.kind === 'personagens' && !figure.startsWith('ovelha');
+const isPerson = (figure: string) => figureDef(figure)?.kind === 'personagens' && !ANIMAL.test(figure);
 
 export function sceneErrors(s: Record<string, unknown>): string[] {
   const def = SCENES.find((d) => d.id === s.scene);
@@ -188,7 +234,8 @@ export function sceneOps(p: Project, s: AddSceneSpec): Op[] {
   const { width: W, height: H } = p.settings;
   const u = Math.min(W, H) / 1080;
   const shape = H > W * 1.05 ? 'tall' : 'wide';
-  const dry = s.place === 'deserto';
+  const indoor = def.id === 'casa';
+  const dry = !indoor && s.place === 'deserto';
   const at = round(s.at ?? 0);
   const duration = round(s.duration ?? sceneDuration(p, at));
   const id = s.id ?? newId('cena');
@@ -196,7 +243,9 @@ export function sceneOps(p: Project, s: AddSceneSpec): Op[] {
   const time = { at, duration, inside: id };
   const ops: Op[] = [{ op: 'addClip', clip: { kind: 'shape', id, name: freshName(p, s.name?.trim() || `Cena: ${def.label}`), start: at, duration, group: { x: 0, y: 0, together: true }, ...(level ? { level } : {}) } as NewClipSpec }];
   const moves: Op[] = [];
-  ops.push({ op: 'addFigure', figure: 'campo', id: `${id}_fundo`, ...time, ...(dry ? { colors: DRY.campo } : {}) });
+  // Em pé, a casa anda para o lado: a janela fica no meio do quadro.
+  if (indoor) ops.push({ op: 'addFigure', figure: 'sala', id: `${id}_fundo`, ...time, ...(shape === 'tall' ? { x: round(-612 * (H / 1920)) } : {}) });
+  else ops.push({ op: 'addFigure', figure: 'campo', id: `${id}_fundo`, ...time, ...(dry ? { colors: DRY.campo } : {}) });
   let n = 0;
   for (const it of LAYOUT[def.id][shape]) {
     const main = it.role === 'main';
@@ -206,6 +255,7 @@ export function sceneOps(p: Project, s: AddSceneSpec): Op[] {
     const colors = main
       ? { ...(s.mainColors ?? {}) }
       : { ...(it.roupa ? { roupa: it.roupa, couro: TONE.couro } : {}), ...(it.manto ? { manto: it.manto } : {}), ...(it.cabelo ? { cabelo: it.cabelo } : {}), ...(dry && it.figure === 'mato' ? DRY.mato : {}) };
+    if (indoor) Object.assign(colors, { sombra: INDOOR });
     if (dry && !['nuvem'].includes(figure)) Object.assign(colors, { sombra: DRY.sombra });
     ops.push({ op: 'addFigure', figure, id: fid, ...time, x: round(it.x * u), y: round(it.y * u), scale: it.scale, ...(it.flip ? { flip: true } : {}), ...(Object.keys(colors).length ? { colors } : {}), ...(main ? { name: lookOf(figure) ? `${figureDef(figure)!.label} (principal)` : figureDef(figure)!.label } : {}) });
     const seed = 3 + n * 7;
@@ -222,7 +272,7 @@ export function sceneOps(p: Project, s: AddSceneSpec): Op[] {
     else if (main) go('falar', s.speech ? { speech: s.speech } : {});
     else if (person) go('ouvir');
     else if (figure === 'ovelhaDeitada') go('abaixar');
-    else if (figure.startsWith('ovelha')) go('pastar');
+    else if (ANIMAL.test(figure)) go('pastar');
   }
   ops.push({ op: 'addFigure', figure: 'papel', id: `${id}_papel`, ...time });
   // Por cima de uma gravação, a cena entra e sai com uma passagem curta; sem nada embaixo, é corte seco.

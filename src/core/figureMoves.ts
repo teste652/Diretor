@@ -343,7 +343,7 @@ const MOVES: Record<MoveId, { can: (r: Rig) => boolean; write: (r: Rig, c: Ctx, 
     },
   },
   vento: {
-    can: (r) => r.all(/^(folha|copa)/).length > 0,
+    can: (r) => r.all(/^(folha|copa|chama)/).length > 0,
     write: (r, c, out) => {
       // Os pedaços da copa balançam juntos, em volta do mesmo ponto: cada um no seu ritmo, eles se descolam e abre fresta.
       const top = r.all(/^copa/);
@@ -355,11 +355,11 @@ const MOVES: Record<MoveId, { can: (r: Rig) => boolean; write: (r: Rig, c: Ctx, 
         out(q, 'x', turn.map(([t, v, e]): Key => [t, -v * dy, e]));
         out(q, 'y', turn.map(([t, v, e]): Key => [t, v * dx, e]));
       });
-      r.all(/^folha/).forEach((q, i) => out(q, 'rotZ', sway(c, 4.5 * c.force, 2.6 / c.speed, (i % 4) * 0.1)));
+      r.all(/^(folha|chama)/).forEach((q, i) => out(q, 'rotZ', sway(c, 4.5 * c.force, 2.6 / c.speed, (i % 4) * 0.1)));
     },
   },
   passear: {
-    can: (r) => !r.by('cabeca') && !r.all(/^folha|^copa/).length,
+    can: (r) => !r.by('cabeca') && !r.all(/^(folha|copa|chama)/).length,
     write: (r, c, out) => out({ clip: r.root, role: '', pivot: [0, 0], tip: [0, 0] }, 'x', [[c.from, 0, 'linear'], [c.to, 9 * c.force * c.speed * (c.to - c.from)]]),
   },
 };
@@ -375,6 +375,7 @@ function cloth(r: Rig, c: Ctx, out: Out): void {
 
 /** A orelha mexe de vez em quando, rápido: duas batidinhas. Com `hang` (os giros do pescoço), ela pende para o chão enquanto ele desce. */
 function flick(r: Rig, c: Ctx, out: Out, hang: Key[] = []): void {
+  out(r.by('rabo'), 'rotZ', sway(c, 9 * c.force, 2.1 / c.speed, 0.15, 0.4));
   const ear = r.by('orelha');
   if (!ear) return;
   const s = (ear.tip[0] < 0 ? 1 : -1) * 16 * c.force;

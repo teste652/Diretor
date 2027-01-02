@@ -96,13 +96,25 @@ export const TURBAN: Plane[] = [
 /** A lâmina de ouro na frente do turbante do sumo sacerdote. */
 export const GOLD_PLATE: Plane = ['Lâmina de ouro', 'ouro', '545,49:2 602,42:2 601,61:2 548,69:2', '#f6b62c', '#dc930f', 20];
 // prettier-ignore
-export const CROWN: Plane[] = [
-  // A volta de trás, vista por dentro: é ela que mostra que a coroa envolve a cabeça.
-  ['Coroa por dentro', 'ouro', '450,70 448,40:5 458,34:5 478,46 496,24:5 508,24:5 528,40 548,20:5 560,20:5 576,36 592,28:5 598,58', '#a9660a', '#8a4f06', 80],
-  ['Coroa', 'ouro', '445,94:5 436,36:6 448,28:6 476,54:3 490,13:6 503,11:6 522,45:3 544,4:6 557,4:6 573,40:3 591,19:6 603,22:6 603,62:5 562,66 520,73 482,87', '#f6b62c', '#e59a14', 80],
-  ['Coroa: sombra', 'ouro', '551,4:6 557,4:6 573,40:3 591,19:6 603,22:6 603,62:5 562,66 548,42', '#d68a12', '#c27608', 80],
-  ['Coroa: aro', 'ouro', '442,77:3 480,69 520,55 561,49 603,45:3 603,62:5 562,66 520,73 482,87 445,94:5', '#ffd05a', '#e9a01a', 20],
-];
+/**
+ * A coroa: cinco pontas iguais em cima de um aro que desce no meio, como um U (é a curva que mostra que ela dá a volta). A
+ * frente sobe rente à testa, na linha da sobrancelha de longe; o cabelo aparece um pouco entre as pontas.
+ */
+const crown = (x: number, wide: number, y: number, rise: number): Plane[] => {
+  const at = (u: number, up: number): string => `${Math.round((x + u * wide + (u - 0.5) * up * 0.08) * 10) / 10},${Math.round((y - rise * u + 38 * u * (1 - u) - up) * 10) / 10}`;
+  const [aro, vale, ponta] = [16, 25, 60];
+  const tip = (n: number) => [`${at(0.1 + n * 0.2 - 0.018, ponta)}:3`, `${at(0.1 + n * 0.2 + 0.018, ponta)}:3`];
+  const top = (from: number) => Array.from({ length: 5 - from }, (_, k) => [...(k ? [`${at((from + k) * 0.2, vale)}:2`] : []), ...tip(from + k)]).flat();
+  const under = ['1', '0.75', '0.5', '0.25', '0'].map((u) => `${at(Number(u), 0)}${u === '1' || u === '0' ? ':4' : ''}`);
+  return [
+    ['Coroa', 'ouro', [`${at(0, vale)}:3`, ...top(0), `${at(1, vale)}:3`, ...under].join(' '), '#f6b62c', '#e59a14', 80],
+    ['Coroa: sombra', 'ouro', [tip(3)[1], ...top(3).slice(2), `${at(1, vale)}:3`, at(1, aro), at(0.75, aro), at(0.66, aro)].join(' '), '#d68a12', '#c27608', 80],
+    ['Coroa: aro', 'ouro', [...['0', '0.25', '0.5', '0.75', '1'].map((u) => at(Number(u), aro)), ...under].join(' '), '#ffd05a', '#e9a01a', 20],
+  ];
+};
+export const CROWN: Plane[] = crown(444, 138, 86, 28);
+/** De costas, a coroa fica reta. */
+export const CROWN_BACK: Plane[] = crown(442, 168, 80, 0);
 /** A crista do centurião. */
 // prettier-ignore
 export const CREST: Plane[] = [

@@ -45,12 +45,12 @@ export const FIGURES: FigureDef[] = [
   { id: 'banco', label: 'Banco', kind: 'cenario' },
   { id: 'vaso', label: 'Vaso de barro', kind: 'cenario' },
   { id: 'paes', label: 'Pães', kind: 'cenario' },
-  { id: 'lamparina', label: 'Lamparina', kind: 'cenario' },
+  { id: 'lamparina', label: 'Lamparina', kind: 'cenario', move: 'vento' },
   { id: 'papel', label: 'Textura de papel', kind: 'cenario' },
 ];
 /** Uma pessoa montada de pedaços ("pessoa-longo-barba") também é uma figura. */
 export const figureDef = (id: unknown): FigureDef | undefined => FIGURES.find((f) => f.id === id) ?? (lookOf(id) && !lookErrors(String(id)).length ? { id: String(id), label: lookName(lookOf(id)!), kind: 'personagens', move: 'ouvir' } : undefined);
-export const TINT_LABEL: Record<string, string> = { pele: 'Pele e focinho', cabelo: 'Cabelo e barba', roupa: 'Túnica', manto: 'Manto', couro: 'Cinto e sandália', la: 'Lã', madeira: 'Cajado', ouro: 'Coroa', metal: 'Capacete', tronco: 'Tronco', copa: 'Copa', folhas: 'Folhas', nuvem: 'Nuvem', pedra: 'Pedra', ceu: 'Céu', campo: 'Campo', sombra: 'Sombra', olhos: 'Olhos', detalhe: 'Faixas e franja', objeto: 'O que leva na mão', papiro: 'Rolo', gemas: 'Pedras' };
+export const TINT_LABEL: Record<string, string> = { pele: 'Pele e focinho', cabelo: 'Cabelo e barba', roupa: 'Túnica', manto: 'Manto', couro: 'Cinto e sandália', la: 'Lã', madeira: 'Cajado', ouro: 'Coroa', metal: 'Capacete', tronco: 'Tronco', copa: 'Copa', folhas: 'Folhas', nuvem: 'Nuvem', pedra: 'Pedra', ceu: 'Céu', campo: 'Campo', sombra: 'Sombra', olhos: 'Olhos', detalhe: 'Faixas e franja', objeto: 'O que leva na mão', papiro: 'Rolo', gemas: 'Pedras', pelo: 'Pelo', mancha: 'Manchas', focinho: 'Focinho', chifre: 'Chifres', casco: 'Cascos', parede: 'Parede', chao: 'Chão', barro: 'Barro', pao: 'Pão', chama: 'Chama' };
 
 const SKY = ['#bde4f7', '#cdebf9'];
 const SHADE = '#0a5f12';
@@ -61,6 +61,8 @@ const FIELD: FigureArt = {
     { key: 'fundo', name: '', planes: [['Céu', 'ceu', '0,-20:0 1671,-20:0 1671,660:0 0,660:0', SKY[0], SKY[1], 90], ...HILLS.map(([name, pts, c, c2, a]): Plane => [name, 'campo', pts, c, ...(c2 ? ([c2, a] as [string, number | undefined]) : ([] as [])) ] as Plane)] },
   ],
 };
+/** O fundo do tamanho do quadro (campo, sala): cobre o quadro inteiro em qualquer formato. */
+export const isBackdrop = (id: string): boolean => id === 'campo' || BACKDROPS.some((b) => b.id === id);
 export const figureArt = (id: string): FigureArt | undefined => (id === 'campo' ? FIELD : ([...FIGURE_ART, ...PLACE_ART, ...BACKDROPS].find((a) => a.id === id) ?? castArt(id)));
 
 /** Os planos de lado (a borda clara e a borda escura): virada a figura, eles trocam, e a luz continua vindo da esquerda. */
@@ -164,7 +166,7 @@ const px = (v: number) => Math.round(v * 100) / 100 || 0;
 
 /** O ponto do desenho em que a figura se apoia (o grupo de fora): o chão dela, ou o meio. */
 export function figureFoot(art: FigureArt): [number, number] {
-  if (art.id === 'campo') return [ART_W / 2, ART_H / 2];
+  if (isBackdrop(art.id)) return [ART_W / 2, ART_H / 2];
   if (art.foot) return art.foot;
   if (art.ground) return [art.ground[0], art.ground[1]];
   const box = artBox(art);
@@ -172,7 +174,7 @@ export function figureFoot(art: FigureArt): [number, number] {
 }
 export const artBox = (art: FigureArt): [number, number, number, number] => polyBox(art.parts.flatMap((q) => q.planes.map((pl) => ({ pts: points(pl[2]).map(([x, y]): [number, number] => [x, y]), closed: true }))));
 /** Onde a figura entra sem lugar pedido: a pessoa com folga em cima, a nuvem no alto, o resto no chão. */
-const homeOf = (id: string): [number, number] => (id === 'campo' ? [0, 0] : id === 'nuvem' ? [0, -0.36] : id === 'arvore' ? [0.27, 0.34] : [0, 0.44]);
+const homeOf = (id: string): [number, number] => (isBackdrop(id) ? [0, 0] : id === 'nuvem' ? [0, -0.36] : id === 'arvore' ? [0.27, 0.34] : [0, 0.44]);
 
 /** Até o fim do vídeo, se ele acaba logo; senão, uma cena de 8 s. */
 const figureDuration = (p: Project, at: number): number => {
@@ -186,7 +188,7 @@ export function figureOps(p: Project, s: AddFigureSpec): Op[] {
   if (s.figure === 'papel') return paperOps(p, s);
   const art = litArt(figureArt(s.figure)!, s.flip);
   const { width: W, height: H } = p.settings;
-  const scene = s.figure === 'campo';
+  const scene = isBackdrop(s.figure);
   const k = (scene ? Math.max(W / ART_W, H / ART_H) : Math.min(W, H) / ART_H) * (s.scale ?? 1);
   const at = round(s.at ?? 0);
   const duration = round(s.duration ?? figureDuration(p, at));

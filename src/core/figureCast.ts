@@ -274,7 +274,7 @@ function build(words: readonly string[]): { parts: FigurePart[]; ground: NonNull
 /** Os planos da cabeça, do fundo para a frente. */
 function facePlanes(top: (typeof LOOKS.cabeca)[number], back: boolean, has: (w: string) => boolean): Plane[] {
   const crest = has('crista');
-  if (back) return [...HAIR_BACK, ...(top === 'capacete' ? [...W.HELMET_BACK, ...(crest ? [W.CREST_BACK] : [])] : top === 'coroa' ? W.CROWN : top === 'turbante' ? W.TURBAN : [])];
+  if (back) return [...HAIR_BACK, ...(top === 'capacete' ? [...W.HELMET_BACK, ...(crest ? [W.CREST_BACK] : [])] : top === 'coroa' ? W.CROWN_BACK : top === 'turbante' ? W.TURBAN : [])];
   const beard = has('barba') ? W.BEARD : [];
   const skin = [...NECK, ...FACE];
   switch (top) {
@@ -286,8 +286,8 @@ function facePlanes(top: (typeof LOOKS.cabeca)[number], back: boolean, has: (w: 
     case 'aparado': return [...W.TRIMMED_HAIR, ...skin, ...beard];
     case 'cacheado': return [...W.CURLY_HAIR, ...skin, ...beard];
     case 'longo': return [...W.LONG_HAIR, ...skin, ...beard];
-    // O cabelo fica todo por dentro da coroa: nada passa por fora nem por cima dela.
-    case 'coroa': return [W.CROWN[0], ...W.LONG_HAIR.map((pl): Plane => [pl[0], pl[1], pl[2].split(' ').map((q) => { const [p, r] = q.split(':'); const [x, y] = p.split(',').map(Number); return y < 54 ? `${Math.max(456, Math.min(576, x))},${54 + (590 - x) * 0.06}:${r ?? 2}` : y < 90 && x > 576 ? `576,${y}:${r ?? 2}` : q; }).join(' '), pl[3], pl[4], pl[5], pl[6]]), ...skin, ...beard, ...W.CROWN.slice(1)];
+    // O cabelo fica por dentro da coroa: aparece um pouco entre as pontas, e nada passa pelos lados.
+    case 'coroa': return [...W.LONG_HAIR.map((pl): Plane => [pl[0], pl[1], pl[2].replace('449,80:5 502,27:5 560,16:5', '456,74 474,44:6 546,26:6').replace('591,42:5 591,62:5 580,80', '564,36:6 568,58 566,76').replace('580,32 516,60', '566,38 516,60'), pl[3], pl[4], pl[5], pl[6]]), ...skin, ...beard, ...W.CROWN];
     default: return [...part('cabeca').planes.slice(0, 3), ...skin, ...beard];
   }
 }

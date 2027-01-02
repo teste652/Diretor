@@ -31,7 +31,7 @@ describe('figuras de recorte de papel', () => {
   it('cada figura entra como um grupo com as juntas, e volta igual do arquivo', () => {
     for (const f of FIGURES.filter((x) => x.id !== 'papel')) {
       const p = withFigure(f.id);
-      const art = FIGURE_ART.find((a) => a.id === f.id);
+      const art = FIGURE_ART.find((a) => a.id === f.id) ?? (f.kind === 'cenario' ? figureArt(f.id) : undefined);
       const root = by(p, 'f');
       expect(root.group?.figure?.id).toBe(f.id);
       if (art || f.kind !== 'personagens') expect(jointsOf(p, root).length).toBe(art ? art.parts.filter((q) => q.at).length : 0);
