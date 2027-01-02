@@ -940,6 +940,8 @@ export interface Project {
   settings: ProjectSettings;
   /** O formato foi escolhido pela pessoa (ao criar o projeto): o primeiro vídeo importado não o troca. */
   formatChosen?: boolean;
+  /** Curto ou longo, escolhido pela pessoa (Novo projeto ou botão do formato). Sem ele, vale o formato: ver `videoKind`. */
+  videoKind?: VideoKind;
   /** Criado pela IA (create_project) e ainda só com o que ela fez: a proposta oferece Aceitar tudo. A primeira edição da pessoa tira. */
   startedByAi?: boolean;
   /**
@@ -1034,6 +1036,14 @@ export function newId(prefix: string): string {
   const rand = Math.random().toString(36).slice(2, 7);
   return `${prefix}_${Date.now().toString(36)}${idCounter.toString(36)}${rand}`;
 }
+
+/** Vídeo curto (Reels, TikTok, Shorts) ou longo (YouTube): cada um com o seu começo. */
+export type VideoKind = 'curto' | 'longo';
+export const isVideoKind = (v: unknown): v is VideoKind => v === 'curto' || v === 'longo';
+/** O que o formato sugere: em pé, quadrado, retrato e 4:3 (que sai em pé) são curto; deitado é longo. */
+export const kindOfSize = (width: number, height: number): VideoKind => (width / height > 1.34 ? 'longo' : 'curto');
+/** Curto ou longo: a escolha da pessoa ou, sem ela (projeto antigo, criado pela IA ou pelo celular), o que o formato sugere. */
+export const videoKind = (p: Pick<Project, 'settings' | 'videoKind'>): VideoKind => p.videoKind ?? kindOfSize(p.settings.width, p.settings.height);
 
 /** Formatos prontos da tela de novo projeto (e o padrão, que segue o primeiro vídeo importado). */
 export const PROJECT_FORMATS: { id: string; label: string; hint: string; width: number; height: number }[] = [
@@ -1345,6 +1355,7 @@ export function parseProject(json: unknown): Project {
     revision: Math.max(0, Math.floor(num(p.revision, 0))),
     settings,
     ...(p.formatChosen === true ? { formatChosen: true } : {}),
+    ...(isVideoKind(p.videoKind) ? { videoKind: p.videoKind } : {}),
     ...(p.startedByAi === true ? { startedByAi: true } : {}),
     ...(p.fpsChosen === true && (settings.fps === 30 || settings.fps === 60) ? { fpsChosen: true } : {}),
     edgePx: 'final',

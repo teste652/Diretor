@@ -4,7 +4,7 @@ import { appliedSince, type Flow, type FlowView, flowSteps, flowView, scrollForC
 import { describeOp } from '../core/operations';
 import type { Proposal } from '../core/session';
 import { tagNotes, withTagNotes } from '../core/tags';
-import { type Project, projectDuration } from '../core/model';
+import { type Project, projectDuration, videoKind } from '../core/model';
 import { activityInTab, proposalInTab } from './chatScope';
 import { peekProjects, stepsChangePrompt, stepWhere } from '../core/stepChange';
 import { PartViewer, type ViewerPart } from './PartViewer';
@@ -851,6 +851,7 @@ function briefContext(s: ReturnType<typeof useSession>): BriefContext {
     formatChosen: !!p.formatChosen,
     clipCount: p.clips.length,
     media: p.media.map((m) => ({ name: m.name, duration: m.duration, width: m.width, height: m.height, still: m.still, hasAudio: m.hasAudio })),
+    short: videoKind(p) === 'curto',
     cover: coverOf(p),
   };
 }

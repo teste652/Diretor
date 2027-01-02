@@ -5,7 +5,7 @@ import { coverForContext } from './cover';
 import { glueSummary } from './glue';
 import { toTimeline } from './speed';
 import { tempoOf } from './beats';
-import { type Clip, type Project, findClip, isSoundClip, isVoiceAudio, projectDuration } from './model';
+import { type Clip, type Project, findClip, isSoundClip, isVoiceAudio, projectDuration, videoKind } from './model';
 import { ANIMATION_PRESETS, applyOps, repeatedKeyframes } from './operations';
 import { figureWarnings } from './figureCheck';
 import { matchWarnings } from './matchLayer';
@@ -235,6 +235,8 @@ export function buildContext(s: EditorSession, params: ContextParams = {}): Reco
   // As etiquetas que o usuário pôs na linha do tempo: ele cita nos pedidos ("na etiqueta 2").
   const tags = tagsForContext(p);
   if (tags.length) ctx.etiquetas = tags;
+  // Curto ou longo: no curto, o título e a thumb não vêm antes do vídeo.
+  ctx.tipo = videoKind(p);
   // O título e a thumb que o vídeo tem de cumprir (tela Título e thumb).
   const cover = coverForContext(p.cover);
   if (cover) ctx.capa = cover;

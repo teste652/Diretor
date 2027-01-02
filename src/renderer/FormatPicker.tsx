@@ -4,7 +4,7 @@
 // também, já marcado com o último usado, e fica travado até a exportação.
 
 import { type RefObject, useEffect, useLayoutEffect, useRef, useState, useSyncExternalStore } from 'react';
-import { PROJECT_FORMATS, PROJECT_FPS, type ProjectFps } from '../core/model';
+import { PROJECT_FORMATS, PROJECT_FPS, type ProjectFps, type VideoKind, videoKind } from '../core/model';
 import { formatLabel } from '../core/projectList';
 import type { ReframeFit } from '../core/reframe';
 import { isTallFormat } from '../core/safeArea';
@@ -45,6 +45,9 @@ function AspectBox({ w, h, size = 34 }: { w: number; h: number; size?: number })
 /** A proporção como a pessoa vê: o "Curto em 4:3" é um vídeo 9:16 com o quadro 4:3 dentro. */
 const ratioText = (id: string) => (id === '4x3' ? '9:16 com 4:3' : id.replace('x', ':'));
 
+/** O nome no cartão: ao lado do Curto e do Longo, "Vídeo curto" confundiria. */
+const nameOf = (f: (typeof PROJECT_FORMATS)[number]) => (f.id === '9x16' ? 'Em pé' : f.label);
+
 /** O desenho do formato: no "Curto em 4:3", a tela em pé com o quadro 4:3 na parte de cima. */
 function FormatBox({ f, size = 34 }: { f: (typeof PROJECT_FORMATS)[number]; size?: number }) {
   if (f.id !== '4x3') return <AspectBox w={f.width} h={f.height} size={size} />;
@@ -56,13 +59,14 @@ function FormatBox({ f, size = 34 }: { f: (typeof PROJECT_FORMATS)[number]; size
 }
 
 /** Os cartões de formato. `onPick(null)` é "Pelo primeiro vídeo". */
-export function FormatChoices({ onPick }: { onPick: (f: (typeof PROJECT_FORMATS)[number] | null) => void }) {
+export function FormatChoices({ onPick, ids, onOthers }: { onPick: (f: (typeof PROJECT_FORMATS)[number] | null) => void; ids?: string[]; onOthers?: () => void }) {
+  const formats = ids ? ids.map((id) => PROJECT_FORMATS.find((f) => f.id === id)!) : PROJECT_FORMATS;
   return (
     <div className="fmt-grid">
-      {PROJECT_FORMATS.map((f) => (
+      {formats.map((f) => (
         <button key={f.id} className="fmt-card" title={f.hint} onClick={() => onPick(f)} data-testid={`format-${f.id}`}>
           <FormatBox f={f} />
-          <strong>{f.label}</strong>
+          <strong>{nameOf(f)}</strong>
           <span className="hint">{ratioText(f.id)}</span>
         </button>
       ))}
@@ -71,6 +75,13 @@ export function FormatChoices({ onPick }: { onPick: (f: (typeof PROJECT_FORMATS)
         <strong>Pelo primeiro vídeo</strong>
         <span className="hint">como vier</span>
       </button>
+      {onOthers && (
+        <button key="others" type="button" className="fmt-card" onClick={onOthers} data-testid="format-others">
+          <span className="fmt-box">⋯</span>
+          <strong>Outros</strong>
+          <span className="hint">formatos</span>
+        </button>
+      )}
     </div>
   );
 }
@@ -89,6 +100,14 @@ export function NewProjectModal() {
   return <NewProjectDialog dialog={dialog} />;
 }
 
+/** Curto ou longo: cada um com o seu caminho. O formato vem junto: em pé, quadrado e 4:3 no curto, deitado no longo. */
+const KINDS: { id: VideoKind; label: string; hint: string; w: number; h: number; formats: string[] }[] = [
+  { id: 'curto', label: 'Curto', hint: 'Reels, TikTok e Shorts', w: 9, h: 16, formats: ['9x16', '4x3', '1x1', '4x5'] },
+  { id: 'longo', label: 'Longo', hint: 'YouTube', w: 16, h: 9, formats: ['16x9'] },
+];
+/** O último escolhido no Novo projeto. */
+const KIND_LAST = 'diretor.novo.tipo';
+
 /** A última escolha de "Começar pelo título e pela thumb". */
 const COVER_FIRST = 'diretor.novo.capa';
 
@@ -96,12 +115,17 @@ const COVER_FIRST = 'diretor.novo.capa';
 function NewProjectDialog({ dialog }: { dialog: RefObject<HTMLDialogElement> }) {
   const [fps, setFps] = useState<ProjectFps>(defaultFps);
   const [coverFirst, setCoverFirst] = useState(() => localStorage.getItem(COVER_FIRST) === '1');
+  const [kind, setKind] = useState<VideoKind>(() => (localStorage.getItem(KIND_LAST) === 'longo' ? 'longo' : 'curto'));
+  const [others, setOthers] = useState(false);
+  const own = KINDS.find((k) => k.id === kind)!.formats;
   // O projeto novo nasce salvo em Documentos/Diretor/Projetos (o de agora é gravado antes).
   const create = (f: (typeof PROJECT_FORMATS)[number] | null) => {
     rememberFps(fps);
     newProjectModal.set(false);
-    localStorage.setItem(COVER_FIRST, coverFirst ? '1' : '0');
-    void createNew(f, fps).then((ok) => ok && coverFirst && pages.set('capa'));
+    localStorage.setItem(KIND_LAST, kind);
+    const cover = kind === 'longo' && coverFirst;
+    if (kind === 'longo') localStorage.setItem(COVER_FIRST, coverFirst ? '1' : '0');
+    void createNew(f, fps, kind).then((ok) => ok && cover && pages.set('capa'));
   };
   return (
     <dialog
@@ -117,12 +141,23 @@ function NewProjectDialog({ dialog }: { dialog: RefObject<HTMLDialogElement> }) 
       data-testid="new-project"
     >
       <div className="fmt-modal-head">
-        <strong id="new-project-title">Novo projeto · para onde vai o vídeo?</strong>
+        <strong id="new-project-title">Novo projeto</strong>
         <button className="btn ghost icon" title="Fechar (Esc)" aria-label="Fechar" onClick={() => newProjectModal.set(false)}>
           ✕
         </button>
       </div>
       <div className="fmt-modal-body">
+        <div className="fmt-kinds" role="radiogroup" aria-label="Curto ou longo">
+          {KINDS.map((k) => (
+            <button key={k.id} type="button" role="radio" aria-checked={kind === k.id} className={`fmt-kind ${kind === k.id ? 'on' : ''}`} onClick={() => (setKind(k.id), setOthers(false))} data-testid={`new-kind-${k.id}`}>
+              <AspectBox w={k.w} h={k.h} size={38} />
+              <span>
+                <strong>{k.label}</strong>
+                <span className="hint">{k.hint}</span>
+              </span>
+            </button>
+          ))}
+        </div>
         <div className="fmt-fps" title="O vídeo sai neste FPS. Ele não muda sozinho: só você troca, na linha do tempo ou na tela Exportar.">
           <span>Quadros por segundo</span>
           <div className="seg" role="radiogroup" aria-label="Quadros por segundo">
@@ -134,15 +169,17 @@ function NewProjectDialog({ dialog }: { dialog: RefObject<HTMLDialogElement> }) 
           </div>
           <span className="hint">{fps === 60 ? 'Movimento mais liso' : 'O padrão das redes'}</span>
         </div>
-        <label className="fmt-cover">
-          <input type="checkbox" checked={coverFirst} onChange={(e) => setCoverFirst(e.target.checked)} data-testid="new-cover-first" />
-          <span>
-            <strong>Começar pelo título e pela thumb</strong>
-            <em>recomendado</em>
-            <span>É por eles que a pessoa decide clicar. Feitos antes, o vídeo já nasce mostrando o que prometem.</span>
-          </span>
-        </label>
-        <FormatChoices onPick={create} />
+        {kind === 'longo' && (
+          <label className="fmt-cover">
+            <input type="checkbox" checked={coverFirst} onChange={(e) => setCoverFirst(e.target.checked)} data-testid="new-cover-first" />
+            <span>
+              <strong>Começar pelo título e pela thumb</strong>
+              <em>recomendado</em>
+              <span>É por eles que a pessoa decide clicar. Feitos antes, o vídeo já nasce mostrando o que prometem.</span>
+            </span>
+          </label>
+        )}
+        <FormatChoices onPick={create} ids={others ? undefined : own} onOthers={others ? undefined : () => setOthers(true)} />
       </div>
     </dialog>
   );
@@ -217,6 +254,7 @@ export function FormatButton() {
   const { width: W, height: H } = s.project.settings;
   const [fit, setFit] = useState<ReframeFit>('fill');
   const [busy, setBusy] = useState(false);
+  const kind = videoKind(s.project);
   useEffect(() => {
     if (!st.open) return;
     const away = (e: PointerEvent) => !ref.current?.contains(e.target as Node) && formatMenu.set(false);
@@ -264,6 +302,13 @@ export function FormatButton() {
       </button>
       {st.open && (
         <div className="fmt-pop" role="dialog" aria-label="Formato do vídeo" data-testid="format-pop">
+          <div className="seg" role="radiogroup" aria-label="Curto ou longo">
+            {KINDS.map((k) => (
+              <button key={k.id} type="button" role="radio" aria-checked={kind === k.id} className={kind === k.id ? 'on' : ''} onClick={() => kind !== k.id && run([{ op: 'setVideoKind', kind: k.id }], `Vídeo ${k.label.toLowerCase()}`)} data-testid={`format-kind-${k.id}`}>
+                {k.label}
+              </button>
+            ))}
+          </div>
           <strong className="fmt-pop-title">Formato do vídeo</strong>
           <div className="fmt-pop-grid">
             {PROJECT_FORMATS.map((f) => {
@@ -280,7 +325,7 @@ export function FormatButton() {
                   data-testid={`format-pick-${f.id}`}
                 >
                   <FormatBox f={f} size={26} />
-                  <strong>{f.label}</strong>
+                  <strong>{nameOf(f)}</strong>
                   <span className="hint">{now ? 'agora' : ratioText(f.id)}</span>
                 </button>
               );
