@@ -294,7 +294,7 @@ const draftOps = (step: ProposalStep): Op[] => step.ops.filter((o) => !TAG_OPS.i
  * Edições que não mexem na linha do tempo (importar mídia, faixas, nome do projeto, LUT, etiquetas): com um rascunho da
  * IA aberto, vão para o projeto e o rascunho continua aberto por cima. Qualquer outra entra com o rascunho junto.
  */
-const KEEPS_DRAFT: Op['op'][] = ['addMedia', 'removeMedia', 'relinkMedia', 'updateTrack', 'renameProject', 'addLut', 'setCover', ...TAG_OPS];
+const KEEPS_DRAFT: Op['op'][] = ['addMedia', 'removeMedia', 'relinkMedia', 'updateTrack', 'renameProject', 'setVideoKind', 'addLut', 'setCover', ...TAG_OPS];
 const keepsDraft = (ops: Op[]) => ops.every((o) => KEEPS_DRAFT.includes(o.op));
 
 export class EditorSession {

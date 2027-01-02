@@ -134,6 +134,13 @@ describe('título e thumb antes do vídeo', () => {
     expect(analyzeRequest(BRUNO, ctx()).questions.some((q) => q.id === 'capa')).toBe(false);
     expect(analyzeRequest('anima o título', ctx({ cover: { started: false } })).questions).toEqual([]);
   });
+  it('vídeo curto: não pergunta; o título já escolhido continua valendo', () => {
+    const capa = (c: Partial<BriefContext>, t = BRUNO) => analyzeRequest(t, ctx({ cover: { started: false }, ...c })).questions.some((q) => q.id === 'capa');
+    expect(capa({ short: true })).toBe(false);
+    expect(capa({ short: false })).toBe(true);
+    expect(capa({ formatChosen: false }, 'cria um Reels de 15 segundos')).toBe(false);
+    expect(analyzeRequest(BRUNO, ctx({ short: true, cover: { title: 'X', started: true } })).items.some((i) => i.id === 'capa')).toBe(true);
+  });
   it('com o título escolhido, ele entra no resumo para o vídeo cumprir', () => {
     const b = analyzeRequest(BRUNO, ctx({ cover: { title: 'Comprei todos os salgados dessa loja', started: true } }));
     expect(b.questions.some((q) => q.id === 'capa')).toBe(false);

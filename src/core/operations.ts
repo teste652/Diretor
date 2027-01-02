@@ -140,6 +140,7 @@ import {
   TAG_NAME_MAX,
   type GroupSound,
   readGroupSound,
+  isVideoKind, kindOfSize, type VideoKind,
 } from './model';
 import { READY_SOUNDS } from './audio/sounds';
 import { nextTagNumber, tagColorFor } from './tags';
@@ -807,6 +808,8 @@ export type Op =
    * tamanho e no mesmo lugar. O FPS não muda.
    */
   | { op: 'setFormat'; width: number; height: number; fit?: ReframeFit }
+  /** Curto ou longo (botão do formato): não muda nada do que está no vídeo. */
+  | { op: 'setVideoKind'; kind: VideoKind }
   /**
    * Macro da tela Cor: a mesma cor em um ou vários vídeos ("all" = todos). `set` = controles (temperatura,
    * contraste, rodas...); `relative` soma ao valor atual; `curves` e `look` (null tira); `reset` volta ao
@@ -1237,6 +1240,7 @@ const OP_KEYS: Record<Op['op'], string[]> = {
   setCanvas: ['width', 'height', 'fps', 'chosen'],
   setTimelineFps: ['fps'],
   setFormat: ['width', 'height', 'fit'],
+  setVideoKind: ['kind'],
   setColor: ['clipIds', 'set', 'relative', 'curves', 'look', 'reset'],
   setClipColor: ['clipId', 'set', 'curves', 'look', 'reset'],
   addLut: ['lut'],
@@ -3633,6 +3637,9 @@ export function validateOp(p: Project, o: Op, index = 0): OpError[] {
         push('out_of_range', 'Largura e altura pares, entre 16 e 3840.');
       if (o.fit !== undefined && !REFRAME_FITS.includes(o.fit)) push('invalid_param', 'fit: "fill" (cobre o quadro novo, cortando as sobras) ou "fit" (inteiro, com faixas).');
       break;
+    case 'setVideoKind':
+      if (!isVideoKind(o.kind)) push('invalid_param', 'kind: "curto" ou "longo".');
+      break;
     default:
       push('unknown_op', `Operação desconhecida "${name}".`);
   }
@@ -5784,6 +5791,7 @@ function applyPrimitive(p: Project, o: Op): void {
       p.name = o.name.trim();
       return;
     case 'setCanvas':
+      if (o.chosen) keepKind(p, o.width, o.height);
       p.settings = { width: o.width, height: o.height, fps: p.fpsChosen ? p.settings.fps : o.fps ?? p.settings.fps };
       if (o.chosen) p.formatChosen = true;
       refitAll(p);
@@ -5792,7 +5800,11 @@ function applyPrimitive(p: Project, o: Op): void {
       p.settings.fps = o.fps;
       p.fpsChosen = true;
       return;
+    case 'setVideoKind':
+      p.videoKind = o.kind;
+      return;
     case 'setFormat':
+      keepKind(p, o.width, o.height);
       reframeProject(p, o.width, o.height, o.fit);
       refitAll(p);
       return;
@@ -5803,6 +5815,11 @@ function applyPrimitive(p: Project, o: Op): void {
     case 'overlapSeams':
       throw new Error('overlapSeams deve ser expandida antes de aplicar');
   }
+}
+
+/** Trocar de deitado para em pé (ou o contrário) desfaz a escolha de curto ou longo: o formato novo diz qual é. */
+function keepKind(p: Project, width: number, height: number): void {
+  if (kindOfSize(p.settings.width, p.settings.height) !== kindOfSize(width, height)) delete p.videoKind;
 }
 
 export interface ApplyResult {
@@ -6143,6 +6160,8 @@ export function describeOp(o: Op): string {
       return `Formato ${o.width}×${o.height}`;
     case 'setTimelineFps':
       return `${o.fps} FPS na linha do tempo`;
+    case 'setVideoKind':
+      return o.kind === 'curto' ? 'Vídeo curto' : 'Vídeo longo';
     case 'setFormat':
       return `Formato ${formatLabel(o.width, o.height)}`;
     case 'animate':

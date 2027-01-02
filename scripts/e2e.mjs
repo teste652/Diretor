@@ -220,6 +220,7 @@ check(
   JSON.stringify({ homeStart, noProject, noProjectStatus }),
 );
 await page.getByTestId('projects-new').click();
+await page.getByTestId('new-kind-longo').click();
 await page.getByRole('dialog', { name: /Novo projeto/ }).getByTestId('format-auto').click();
 await page.waitForFunction(() => window.__diretor.projects.isOpen() && !window.__diretor.projects.isHome() && !!window.__diretor.session.filePath, null, { timeout: 10_000 });
 const firstFile = await ev(() => window.__diretor.session.filePath);
@@ -251,6 +252,7 @@ check('aplicar direto começa ligado e o projeto vazio oferece os formatos pront
     await page.getByTestId('projects-home').waitFor();
     await page.getByTestId('projects-new').click();
     const picker = page.getByRole('dialog', { name: /Novo projeto/ });
+    await picker.getByTestId('new-kind-longo').click();
     await picker.getByTestId('format-16x9').click({ trial: true });
     await picker.getByTestId('format-auto').click({ trial: true });
     await page.keyboard.press('Escape');
@@ -2605,7 +2607,8 @@ const freshProject = (name) =>
 /** O começo de uma parte que roda sozinha: projeto novo, rascunho ligado (como o roteiro inteiro) e o vídeo de teste. */
 async function startPart() {
   await page.getByTestId('projects-new').click();
-  await page.getByRole('dialog', { name: /Novo projeto/ }).getByTestId('format-auto').click();
+  await page.getByTestId('new-kind-longo').click();
+await page.getByRole('dialog', { name: /Novo projeto/ }).getByTestId('format-auto').click();
   await page.waitForFunction(() => window.__diretor.projects.isOpen() && !window.__diretor.projects.isHome() && !!window.__diretor.session.filePath, null, { timeout: 10_000 });
   await ev(() => window.__diretor.session.updateSettings({ autoApply: false }));
   await videoProject('Parte');
@@ -15894,10 +15897,13 @@ await app.close();
 
   // Novo projeto oferece começar por aqui, e abre a tela.
   await pageK.getByTestId('projects-new').click();
+  const capaNoCurto = await pageK.getByTestId('new-cover-first').count();
+  await pageK.getByTestId('new-kind-longo').click();
   await pageK.getByTestId('new-cover-first').check();
   await foto('0-novo-projeto');
   await pageK.getByTestId('new-project').getByTestId('format-16x9').click();
   await pageK.getByTestId('cover-theme').waitFor({ timeout: 10_000 });
+  check('Novo projeto: só o Longo oferece título e thumb, e a escolha fica no projeto', capaNoCurto === 0 && (await pageK.evaluate(() => window.__diretor.session.project.videoKind)) === 'longo');
   check('Novo projeto com "Começar pelo título e pela thumb" abre a tela Título e thumb', await pageK.evaluate(() => window.__diretor.pages.get() === 'capa'));
   const semTema = await pageK.getByTestId('cover-titles').isDisabled();
   await pageK.getByTestId('cover-theme').fill('vou comprar todos os salgados de uma padaria e ver quanto custa');
@@ -16283,6 +16289,7 @@ await app.close();
   const foto = (n) => pageY.screenshot({ path: join(out, `momentos-${n}.png`) });
   const st = () => pageY.evaluate(() => window.__diretor.moments.get());
   await pageY.getByTestId('projects-new').click();
+  await pageY.getByTestId('new-kind-longo').click();
   await pageY.getByTestId('new-project').getByTestId('format-16x9').click();
   await pageY.waitForFunction(() => window.__diretor.projects.isOpen());
   await pageY.evaluate((dest) => window.__diretor.downloadsActions.updateSettings({ dest }), pasta);

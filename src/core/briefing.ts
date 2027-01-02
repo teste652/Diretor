@@ -385,9 +385,11 @@ export function analyzeRequest(text: string, ctx: BriefContext): Brief {
     );
 
   // Título e thumb: feitos antes, o vídeo já nasce entregando o que eles prometem. Com eles prontos, o título vai no resumo.
+  // Em vídeo curto ninguém escolhe pelo título: a pergunta não aparece (nem quando o pedido diz "Reels" e o projeto está sem formato).
+  const short = ctx.short || (!ctx.formatChosen && !!said && /^(9:16|1:1|4:5|4:3)/.test(said));
   const title = ctx.cover?.title?.trim();
   if (title) add('capa', 'Título e thumb', `O vídeo já tem o título “${title}”: ele precisa entregar o que o título promete, de preferência logo nos primeiros segundos.`, 'projeto');
-  else if (!ctx.short && ctx.cover && !ctx.cover.started && !MENTIONS_COVER.test(t))
+  else if (!short && ctx.cover && !ctx.cover.started && !MENTIONS_COVER.test(t))
     questions.unshift({
       id: 'capa',
       label: 'Título e thumb',

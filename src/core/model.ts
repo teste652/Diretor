@@ -940,6 +940,8 @@ export interface Project {
   settings: ProjectSettings;
   /** O formato foi escolhido pela pessoa (ao criar o projeto): o primeiro vídeo importado não o troca. */
   formatChosen?: boolean;
+  /** Curto ou longo, escolhido pela pessoa (Novo projeto ou botão do formato). Sem ele, vale o formato: ver `videoKind`. */
+  videoKind?: VideoKind;
   /** Criado pela IA (create_project) e ainda só com o que ela fez: a proposta oferece Aceitar tudo. A primeira edição da pessoa tira. */
   startedByAi?: boolean;
   /**
@@ -1035,10 +1037,18 @@ export function newId(prefix: string): string {
   return `${prefix}_${Date.now().toString(36)}${idCounter.toString(36)}${rand}`;
 }
 
+/** Vídeo curto (Reels, TikTok, Shorts) ou longo (YouTube): cada um com o seu começo. */
+export type VideoKind = 'curto' | 'longo';
+export const isVideoKind = (v: unknown): v is VideoKind => v === 'curto' || v === 'longo';
+/** O que o formato sugere: em pé, quadrado, retrato e 4:3 (que sai em pé) são curto; deitado é longo. */
+export const kindOfSize = (width: number, height: number): VideoKind => (width / height > 1.34 ? 'longo' : 'curto');
+/** Curto ou longo: a escolha da pessoa ou, sem ela (projeto antigo, criado pela IA ou pelo celular), o que o formato sugere. */
+export const videoKind = (p: Pick<Project, 'settings' | 'videoKind'>): VideoKind => p.videoKind ?? kindOfSize(p.settings.width, p.settings.height);
+
 /** Formatos prontos da tela de novo projeto (e o padrão, que segue o primeiro vídeo importado). */
 export const PROJECT_FORMATS: { id: string; label: string; hint: string; width: number; height: number }[] = [
   { id: '16x9', label: 'YouTube', hint: 'Deitado 16:9 (1920×1080): YouTube e telas de computador e TV.', width: 1920, height: 1080 },
-  { id: '9x16', label: 'Em pé', hint: 'Em pé 9:16 (1080×1920): TikTok, Reels e Shorts.', width: 1080, height: 1920 },
+  { id: '9x16', label: 'Vídeo curto', hint: 'Em pé 9:16 (1080×1920): TikTok, Reels e Shorts.', width: 1080, height: 1920 },
   { id: '4x3', label: 'Curto em 4:3', hint: 'Você edita em 4:3 e o vídeo sai no tamanho do Reels (1080×1920), com o 4:3 em cima e o resto preto: a ideia é ele continuar à vista com os comentários abertos.', width: 1440, height: 1080 },
   { id: '1x1', label: 'Quadrado', hint: 'Quadrado 1:1 (1080×1080): feed do Instagram e do LinkedIn.', width: 1080, height: 1080 },
   { id: '4x5', label: 'Retrato', hint: 'Retrato 4:5 (1080×1350): foto de feed, ocupa mais tela no celular.', width: 1080, height: 1350 },
@@ -1345,6 +1355,7 @@ export function parseProject(json: unknown): Project {
     revision: Math.max(0, Math.floor(num(p.revision, 0))),
     settings,
     ...(p.formatChosen === true ? { formatChosen: true } : {}),
+    ...(isVideoKind(p.videoKind) ? { videoKind: p.videoKind } : {}),
     ...(p.startedByAi === true ? { startedByAi: true } : {}),
     ...(p.fpsChosen === true && (settings.fps === 30 || settings.fps === 60) ? { fpsChosen: true } : {}),
     edgePx: 'final',
