@@ -4,6 +4,12 @@ Este arquivo registra mudanças para quem usa o Diretor e para continuar o traba
 
 ## Ainda não publicado
 
+- **Conversa em grupo** (Adicionar › Peças de aplicativo › **Conversa**), no mesmo painel de antes. As conversas já feitas continuam iguais.
+  - **Quem falou:** em cada mensagem, escolha Eu, Contato, uma pessoa do grupo ou **Nova pessoa...**. O nome aparece no balão com a cor dela; em **Mais** dá para mudar os dois, e vale para todas as mensagens da pessoa.
+  - **Aviso no meio**, como "Hoje" ou "anos depois".
+  - **Formato Cartão:** a conversa num cartão com a altura que você escolher, sem o celular e sem a barra de escrever, para dividir a tela com o vídeo.
+  - **Mensagem no segundo 0** já está na tela quando a conversa começa. Para ela entrar com animação, desligue **Já na tela**.
+  - Para a IA: `from`, `shown` e `who: "notice"` nas mensagens, `people` e `height` em `addChat` e `setChat`; `head` na caixa do texto.
 - **Tela Roteiro, nos projetos curtos** (no lugar da aba Título e thumb; a capa continua na tela **Exportar**). O plano do vídeo antes de montar: a dúvida que ele abre, a resposta, e uma linha para Hook, Primeira prova, Desenvolvimento, Resposta e Fecho, com o que se fala, o que aparece e o texto na tela.
   - Clique em qualquer texto para mudar, ou peça o roteiro no chat. O tempo de cada linha sai do trecho da gravação ou, sem ela, é estimado pela fala. Ctrl+Z desfaz.
   - **Conferir** passa o roteiro pelo Filtro de Vídeos Curtos. Nada disso mexe na linha do tempo.
@@ -16,6 +22,9 @@ Este arquivo registra mudanças para quem usa o Diretor e para continuar o traba
   - **Botão "Conferir com mais 2 leituras"**, junto do veredito, logo depois de avaliar: a IA lê mais duas vezes o que já foi medido, sem medir de novo, e a avaliação continua a mesma, agora com as 3 leituras. Ele aparece enquanto o Diretor está aberto na avaliação que acabou de fazer.
   - Também dá para pedir no chat da IA ("confere esse vídeo com 3 leituras"). Gasta e demora cerca de 3 vezes mais. Se a IA falhar no meio, tentar de novo continua das leituras já prontas.
   - Para a IA: `leituras: 3` em `check_short_video` e `check_short_script`; a resposta traz `leituras` (o veredito de cada leitura e os critérios divididos).
+- **Filtro de Vídeos Curtos, critérios 0.3.8:** o Diretor passa a vir com a versão 0.3.8 do arquivo de critérios, que passou na mesma rodada final (o vídeo de referência continuou "pronto" nas 3 rodadas).
+  - **Ideia:** o reforço da premissa agora vale também quando quem vê o começo consegue chutar a resposta, ou o que vem depois, sem ter certeza. Pergunta dita não vale mais que afirmação: o que conta é a dúvida aberta.
+  - **Números do post:** três campos novos, todos opcionais: **Plataforma**, **Seguidores ganhos** e **Ficaram para assistir** (só no YouTube Shorts). Dois avisos novos: pico no gráfico só quer dizer que reviram no YouTube, e o Instagram não recomenda vídeo que pede palavra ou emoji nos comentários (isso não reprova).
 - **Filtro de Vídeos Curtos, critérios 0.3.7:** o arquivo de critérios que vem com o Diretor ganha três regras no roteiro de criação, tiradas do teste dos 2 planos em texto: testar só hook e entrega antes de fechar o plano e preferir menos cortes na fala; imagem criada não mostra a frase antes da voz; imagem criada vale como primeira prova se mostra a situação do hook (rótulo ou palavra solta não vale). A avaliação de vídeos e de roteiros não muda.
 - **Filtro de Vídeos Curtos, critérios 0.3.6:** o Diretor passa a vir com a versão 0.3.6 do arquivo de critérios, que passou na rodada final (o vídeo de referência continuou "pronto" nas 3 rodadas).
   - **A fala agora pesa:** em vídeo com fala, o Diretor pergunta a você, depois de ouvir o vídeo inteiro, se a fala soa natural. "Não" dá "ajustar" com o aviso "Não poste antes de corrigir a fala". A IA não dá essa nota.

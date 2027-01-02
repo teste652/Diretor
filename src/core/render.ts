@@ -1601,7 +1601,7 @@ setTextSize((p, c, t) => {
   const room = box?.maxWidth ? Math.max(each, box.maxWidth - px * 2) : Infinity;
   const rows = c.text.split('\n').flatMap((row) => row.split(' ').reduce<string[]>((a, w) => (a.length && (a[a.length - 1].length + 1 + w.length) * each <= room ? [...a.slice(0, -1), `${a[a.length - 1]} ${w}`] : [...a, w]), []));
   const [w, h] = [Math.max(...rows.map((x) => x.length)) * each, rows.length * c.style.fontSize * (c.style.lineHeight ?? 1.2)];
-  return box ? [Math.max(box.minWidth ?? 0, w + px * 2), Math.max(box.minHeight ?? 0, h + py * 2)] : [w, h];
+  return box ? [Math.max(box.minWidth ?? 0, w + px * 2), Math.max(box.minHeight ?? 0, h + py * 2 + (box.head ?? 0))] : [w, h];
 });
 setTextInk((_p, c) => {
   const rows = shownText(c, c.start).split('\n');
@@ -3012,10 +3012,10 @@ export function layoutText(ctx: Ctx2D, p: Project, c: TitleClip | CaptionClip, t
       if (boxed.grow || (c.kind === 'title' && c.anchor)) extra.glide = true;
     } else size = contentOf(lines);
     const w = Math.max(boxed.minWidth ?? 0, size[0] + padX * 2);
-    const h = Math.max(boxed.minHeight ?? 0, size[1] + padY * 2);
+    const h = Math.max(boxed.minHeight ?? 0, size[1] + padY * 2 + (boxed.head ?? 0));
     const side = w / 2 - padX - textWidth / 2;
     // As linhas ficam no alto do espaço delas: a caixa crescendo abre lugar embaixo para a linha que vem.
-    extra.box = { w, h, all: h, y: 0, tx: c.style.align === 'left' ? -side : c.style.align === 'right' ? side : 0, ty: (textHeight - size[1]) / 2 };
+    extra.box = { w, h, all: h, y: 0, tx: c.style.align === 'left' ? -side : c.style.align === 'right' ? side : 0, ty: (textHeight - size[1] + (boxed.head ?? 0)) / 2 };
     Object.assign(extra, { textWidth, textHeight });
   }
   let width = extra.box ? extra.box.w - c.style.fontSize * 0.9 : textWidth;

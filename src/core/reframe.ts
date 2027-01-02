@@ -244,7 +244,7 @@ export function roughTextBox(c: TitleClip, W: number): { w: number; h: number } 
     }
   }
   const h = lines * fs * (c.style.lineHeight ?? 1.2);
-  return b ? { w: Math.max(b.minWidth ?? 0, w + padX * 2), h: Math.max(b.minHeight ?? 0, h + padY * 2) } : { w, h };
+  return b ? { w: Math.max(b.minWidth ?? 0, w + padX * 2), h: Math.max(b.minHeight ?? 0, h + padY * 2 + (b.head ?? 0)) } : { w, h };
 }
 
 function reframeTitle(c: TitleClip, W: number, H: number, W2: number, H2: number, u: number): void {
