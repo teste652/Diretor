@@ -38,6 +38,11 @@ header { display: flex; align-items: center; gap: 8px; height: 56px; padding: 0 
 .fill { background: var(--text); }
 .knob { position: absolute; top: 33px; width: 21px; height: 21px; margin-left: -10px; border-radius: 50%; background: #fff; }
 .pin { position: absolute; top: 2px; width: 26px; height: 32px; margin-left: -13px; padding: 0 0 7px; border: 0; background: var(--c); color: #10151b; font-size: 14px; font-weight: 700; clip-path: polygon(0 0, 100% 0, 100% 72%, 50% 100%, 0 72%); }
+.cuts i { position: absolute; top: 37px; height: 13px; border-radius: 3px; background: rgba(255, 92, 92, 0.75); pointer-events: none; }
+/* Cortando: o vídeo menor, para os botões caberem junto dele na tela. */
+.cutting .stage { height: 34vh; height: 34svh; }
+.steps { align-items: center; justify-content: center; font-variant-numeric: tabular-nums; }
+.steps b { min-width: 76px; text-align: center; font-size: 17px; }
 .clock { display: block; margin-top: -4px; color: var(--muted); font-size: 13.5px; font-variant-numeric: tabular-nums; }
 
 .below { display: flex; flex-direction: column; gap: 10px; padding: 10px 12px 20px; }

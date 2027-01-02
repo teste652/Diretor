@@ -3,6 +3,7 @@
 import qrcode from 'qrcode-generator';
 import { useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import type { PhoneInfo, PhoneTask } from '../main/phone';
+import { phoneLabel } from '../core/phoneAsk';
 import { phoneClock, type PhoneJob } from '../shared/phone';
 import { phoneStudio, usePhone } from './phoneStudio';
 
@@ -23,7 +24,7 @@ const doing = (j: PhoneJob): string => {
   if (j.step === 'limit') return 'O uso do Claude acabou. Tenta de novo sozinho';
   if (j.step === 'opening') return j.kind === 'create' ? 'Buscando o que o celular mandou' : 'Abrindo o projeto';
   if (j.kind === 'create' && j.step === 'rendering') return `Baixando o link${j.percent ? `: ${j.percent}%` : ''}`;
-  if (j.step === 'editing') return j.kind === 'covers' ? 'A IA está escolhendo as capas' : 'A IA está editando';
+  if (j.step === 'editing') return j.kind === 'quick' ? 'Cortando' : j.kind === 'covers' ? 'A IA está escolhendo as capas' : 'A IA está editando';
   if (j.step === 'rendering') return `${j.kind === 'covers' ? 'Olhando o vídeo' : j.kind === 'cover' ? 'Fazendo a capa' : j.kind === 'final' ? 'Gerando o vídeo em alta qualidade' : 'Gerando o vídeo leve'}${j.percent ? `: ${j.percent}%` : ''}`;
   if (j.step === 'sending') return 'Mandando para o celular';
   return 'Na fila';
@@ -31,6 +32,7 @@ const doing = (j: PhoneJob): string => {
 const wanted = ({ request: r }: PhoneTask): string => {
   if (r.kind === 'create') return 'Criar o projeto';
   if (r.kind === 'video') return 'Gerar o vídeo';
+  if (r.kind === 'quick') return phoneLabel(r);
   if (r.kind === 'restore') return `Voltar para a versão ${r.version}`;
   if (r.kind === 'cover') return `Capa do instante ${phoneClock(r.time ?? 0)}`;
   if (r.kind === 'covers') return r.general ? `Sugerir capas: ${r.general}` : 'Sugerir capas';

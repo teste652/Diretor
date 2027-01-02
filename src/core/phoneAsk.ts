@@ -1,5 +1,5 @@
 // O pedido do celular vira a mensagem para a IA do Diretor, e a resposta dela volta como um recado por marcação.
-import { phoneClock, type PhoneAnswer, type PhoneRequest } from '../shared/phone';
+import { PHONE_EFFECTS, phoneClock, type PhoneAnswer, type PhoneRequest } from '../shared/phone';
 
 /** O nome da etiqueta que marca cada ponto na linha do tempo enquanto a IA trabalha (ela anda junto com os cortes). */
 export const phoneTagName = (n: number): string => `Celular ${n}`;
@@ -50,6 +50,10 @@ export function phoneShown(r: PhoneRequest): string {
 /** "2 marcações e pedido geral": o nome da versão que sai deste pedido. */
 export function phoneLabel(r: PhoneRequest): string {
   if (r.fresh) return 'Primeira edição';
+  if (r.kind === 'quick') {
+    const n = r.cuts?.length ?? 0;
+    return [n ? (n === 1 ? '1 corte' : `${n} cortes`) : '', PHONE_EFFECTS.find((e) => e.id === r.fx?.id)?.label ?? ''].filter(Boolean).join(' e ');
+  }
   const n = r.marks?.length ?? 0;
   const all = r.general ? 'pedido geral' : r.style ? `estilo ${r.style}` : '';
   return [n ? (n === 1 ? '1 marcação' : `${n} marcações`) : '', all].filter(Boolean).join(' e ') || 'Pedido do celular';

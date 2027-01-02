@@ -9,6 +9,9 @@ Este arquivo registra mudanças para quem usa o Diretor e para continuar o traba
 - **Diretor no celular: Novo projeto**, no pé da tela: nome, formato (em pé, deitado ou quadrado), o que você quer no vídeo, estilo, vídeos, fotos e sons do celular (até 20 arquivos e 1,5 GB por vez) e um link.
   - O notebook busca os arquivos (ficam em **Do celular**, na pasta dos projetos), monta os vídeos em sequência, as fotos depois deles e o som na Música, e a IA faz a primeira edição. Sem pedido, o projeto chega só com o material, pronto para você marcar.
   - Os arquivos saem da nuvem assim que o notebook busca.
+- **Diretor no celular: Cortar e efeitos.** Embaixo do vídeo, tirar o que vem antes ou depois de um ponto, ou um pedaço do meio, e pôr um efeito com um toque (Zoom nos cortes, Reflexo de cinema, Luz vazando, Glitch, Fita VHS, Super 8 ou Preto e branco), no vídeo todo ou em 2 segundos.
+  - Ao tocar, o vídeo do celular já pula o que vai sair. **Aplicar** manda para o notebook, que faz na hora, sem a IA, e devolve uma versão nova. A anterior continua guardada.
+  - A Música não pula num corte do meio, como no Diretor, e acaba junto com o vídeo.
 - **Diretor no celular: o vídeo vai sozinho.** Com o Diretor parado há 5 minutos, ele gera o vídeo leve dos projetos mexidos na última semana (de até 5 minutos). Se você voltar a usar o computador, ele para.
 - **Filtro de Vídeos Curtos, roteiro escrito:** em **Avaliar um vídeo curto** há uma quarta origem, **Um roteiro escrito**. O vídeo passa pelo filtro antes de gravar: uma linha por frase, com as partes separadas por `|` (fala | o que aparece na tela | texto na tela | segundos).
   - Quais critérios o texto deixa avaliar vem do **arquivo de critérios** (chave `roteiro_escrito`, a partir da 0.3.3). Com os critérios embutidos (0.3.2) a tela avisa que faltam as regras.

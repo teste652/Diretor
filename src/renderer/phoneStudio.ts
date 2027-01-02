@@ -16,6 +16,7 @@ import { type ExportOutput, isExporting } from './exporter';
 import { outputFor } from './ExportPage';
 import { exportQueue } from './exportQueue';
 import { flush, openSaved, projects, refresh, samePath } from './projects';
+import { quickOps } from '../core/phoneQuick';
 import { createFromPhone } from './phoneCreate';
 import { coverAt, coverIdeas, liveShot, type MadeCover } from './phoneCover';
 import { playback, session } from './store';
@@ -215,7 +216,8 @@ async function run(t: PhoneTask): Promise<void> {
       }
       // Ficou pela metade (o notebook desligou no meio): começa de novo, de antes do pedido. O de agora fica guardado,
       // sem tocar na cópia de antes: o projeto ainda pode ter as etiquetas do pedido.
-      const half = kind === 'edit' ? base : undefined;
+      const edits = kind === 'edit' || kind === 'quick';
+      const half = edits ? base : undefined;
       const now = await keep('Como estava no notebook', !half);
       if (half) await load(half);
       const start = (base = half || now);
@@ -224,6 +226,15 @@ async function run(t: PhoneTask): Promise<void> {
       if (kind === 'edit') {
         await step({ step: 'editing' });
         said = await edit(t, start, here);
+        version = await keep(phoneLabel(t.request));
+      } else if (kind === 'quick') {
+        // Os tempos valem para o vídeo que a pessoa viu: noutra versão, cortariam o lugar errado.
+        if (start !== t.request.version) throw new Error('O projeto mudou no notebook depois do vídeo que você viu. Veja o vídeo novo e corte de novo.');
+        await step({ step: 'editing' });
+        const { ops, note } = quickOps(session.project, t.request);
+        const r = session.dispatch(ops, `Do celular: ${phoneLabel(t.request)}`);
+        if (!r.ok) throw new Error(r.message);
+        said = { note };
         version = await keep(phoneLabel(t.request));
       } else if (kind === 'restore') {
         await load(t.request.version!);
@@ -244,7 +255,7 @@ async function run(t: PhoneTask): Promise<void> {
     // Era só um adiantamento, e a pessoa voltou a usar o notebook: fica para depois.
     if (t.auto && e instanceof Stopped) return void (await api().phoneCancel(id));
     // A edição parou no meio: o projeto volta a ser o de antes do pedido.
-    const undo = kind === 'edit' && !version && !!base;
+    const undo = (kind === 'edit' || kind === 'quick') && !version && !!base;
     const clean = undo && loads >= 0 && session.loads === loads && (await load(base!).then(() => true, () => false));
     // Já voltou: a próxima tentativa parte do projeto como ele estiver, com o que a pessoa fizer enquanto o pedido espera.
     const from = clean ? { from: 0 } : {};
@@ -300,7 +311,6 @@ async function runSide(t: PhoneTask): Promise<void> {
 
 const tries = new Map<string, number>();
 
-/** Entrega o pedido à IA do Diretor e espera ela terminar. */
 /** O que a IA está fazendo, para quem acompanha no celular: as últimas etapas, e uma imagem do projeto quando ele muda. */
 function follow(t: PhoneTask): () => Promise<void> {
   let seen = session.activity.at(-1)?.id ?? 0;
@@ -333,6 +343,7 @@ function follow(t: PhoneTask): () => Promise<void> {
   };
 }
 
+/** Entrega o pedido à IA do Diretor e espera ela terminar. */
 async function edit(t: PhoneTask, version: number, here: () => void): Promise<{ answers?: PhoneAnswer[]; note?: string }> {
   const r = t.request;
   const end = projectDuration(session.project);

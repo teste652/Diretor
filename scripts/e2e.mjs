@@ -18515,9 +18515,54 @@ await app.close();
     JSON.stringify({ botao, aoVivo, imagem, etapas, nasceu, viagem, novo: /O projeto é novo/.test(pedidoNovo), material }),
   );
 
+  // Cortar e efeitos: o começo e um pedaço saem, com um efeito pronto, sem a IA. Tocando, o celular já pula o que vai sair.
+  await cel.getByTestId('phone-more').click();
+  await baixado();
+  const irPara = async (t) => {
+    await cel.evaluate((t) => void (document.querySelector('video').currentTime = t), t);
+    await cel.waitForFunction((t) => Math.abs(document.querySelector('video').currentTime - t) < 0.05, t);
+  };
+  await cel.getByTestId('phone-cut').click();
+  await irPara(0.9);
+  await cel.getByTestId('phone-cut-plus').click();
+  await cel.waitForFunction(() => Math.abs(document.querySelector('video').currentTime - 1) < 0.03);
+  await cel.getByTestId('phone-cut-before').click();
+  await irPara(3);
+  await cel.getByTestId('phone-cut-from').click();
+  await irPara(4);
+  await cel.getByTestId('phone-cut-to').click();
+  await cel.getByTestId('phone-cut-row').nth(1).waitFor();
+  await cel.getByTestId('phone-fx-vhs-caseira').click();
+  await cel.evaluate(() => scrollTo(0, 0));
+  await cel.screenshot({ path: join(out, 'celular-19-cortar.png') });
+  await cel.evaluate(() => scrollTo(0, 1e4));
+  await cel.screenshot({ path: join(out, 'celular-20-efeitos.png') });
+  await irPara(0);
+  const pulou = await cel.evaluate(async () => {
+    const v = document.querySelector('video');
+    v.muted = true;
+    await v.play();
+    await new Promise((r) => setTimeout(r, 700));
+    v.pause();
+    return v.currentTime;
+  });
+  const iaAntes = readFileSync(iaCel, 'utf8').length;
+  await cel.getByTestId('phone-cut-go').click();
+  const cortou = await naTela('Tirei 2,0 s do vídeo');
+  const dito = cortou ? await cel.getByTestId('phone-result').innerText() : '';
+  await cel.screenshot({ path: join(out, 'celular-21-cortado.png') });
+  await baixado();
+  const novoTempo = await cel.evaluate(() => document.querySelector('video').duration);
+  const noProjeto = await pc.evaluate(() => ({ nome: window.__diretor.session.project.name, efeitos: window.__diretor.session.project.clips.filter((c) => c.kind === 'effect').map((c) => [c.start, c.duration]), suja: window.__diretor.session.dirty }));
+  check(
+    'celular: cortar o começo e um pedaço, com um efeito pronto, sai sem a IA e volta como versão nova',
+    pulou >= 1 && pulou < 2.5 && cortou && /Fita VHS/.test(dito) && Math.abs(novoTempo - 7) < 0.1 && noProjeto.nome === 'Viagem' && JSON.stringify(noProjeto.efeitos) === '[[0,7]]' && !noProjeto.suja && readFileSync(iaCel, 'utf8').length === iaAntes,
+    JSON.stringify({ pulou, cortou, dito, novoTempo, noProjeto }),
+  );
+
   // Só com um link, sem pedido: o vídeo baixa no notebook, e o projeto já chega com o vídeo leve, sem a IA.
   const pedidosIa = readFileSync(iaCel, 'utf8').trim().split('\n').length;
-  await cel.getByRole('button', { name: 'Voltar' }).click();
+  await cel.getByRole('button', { name: 'Voltar', exact: true }).click();
   await cel.getByTestId('phone-new').click();
   await cel.getByTestId('phone-new-name').fill('viagem');
   await cel.getByTestId('phone-new-link').fill('https://videos.test/curto');
