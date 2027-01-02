@@ -36,7 +36,7 @@ export function TextBoxSection({ clip: c, time: t }: { clip: TextClip; time: num
   };
   const style = (patch: Partial<TextStyle>, label: string) => run([{ op: 'updateClip', clipId: c.id, set: { style: patch } }] as Op[], label);
   const box = (patch: BoxPatch, label: string) => (st.box ? style({ box: patch as TextBox }, label) : keep({ style: { box: patch } }, label));
-  const num = (k: 'padX' | 'padY' | 'maxWidth' | 'minWidth' | 'minHeight' | 'corner', label: string, help: string, value: number) => (
+  const num = (k: 'padX' | 'padY' | 'maxWidth' | 'minWidth' | 'minHeight' | 'corner' | 'head', label: string, help: string, value: number) => (
     <div className="prop-row">
       <label title={help}>{label}</label>
       <NumberField value={value} min={BOX_LIMITS[k][0]} max={BOX_LIMITS[k][1]} step={1} digits={0} testId={`box-${k}`} onCommit={(v) => box({ [k]: v } as BoxPatch, label)} />
@@ -189,6 +189,7 @@ export function TextBoxSection({ clip: c, time: t }: { clip: TextClip; time: num
               {num('minWidth', 'Largura mínima', 'A caixa nunca fica mais estreita que isto (px). 0: sem limite', b.minWidth ?? 0)}
               {num('minHeight', 'Altura mínima', 'A caixa nunca fica mais baixa que isto (px). 0: sem limite', b.minHeight ?? 0)}
               {num('corner', 'Espaço no canto', 'Lugar guardado embaixo à direita, para a hora e o visto (largura em px)', b.corner ?? 0)}
+              {num('head', 'Espaço em cima', 'Lugar guardado em cima do texto, para um nome (altura em px)', b.head ?? 0)}
             </>
           )}
         </>

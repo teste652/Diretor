@@ -133,12 +133,73 @@ describe('Conversa pronta', () => {
     expect(at).toEqual([['tecla:pronto:enviada', expect.closeTo(3.2, 1)], ['tecla:pronto:pop', 5], ['tecla:pronto:enviada', 7]]);
     expect(strokeSounds(set(p, { sounds: false }), 1)).toEqual([]);
   });
+  it('em grupo: o nome no primeiro balão de cada um, com a cor da pessoa, e o aviso no meio', () => {
+    const p = make([{ who: 'me', text: 'Vou empreender!', at: 0 }, { who: 'them', from: 'Duda', text: 'kkk', at: 2 }, { who: 'them', from: 'Duda', text: 'boa', at: 3 }, { who: 'them', from: 'Léo', text: 'sério?', at: 4 }, { who: 'notice', text: 'anos depois', at: 6 }, { who: 'them', from: 'Léo', text: 'Sempre acreditei', at: 8 }]);
+    const ink = (q: Project, id: string) => get<TitleClip>(q, `c_msg_${id}_nome`)?.style.color;
+    expect(get<TitleClip>(p, 'c_msg_m2_nome').text).toBe('Duda');
+    expect(ink(p, 'm3')).toBeUndefined();
+    expect(ink(p, 'm4')).toBe(ink(p, 'm6'));
+    expect(ink(p, 'm4')).not.toBe(ink(p, 'm2'));
+    expect(get<TitleClip>(p, 'c_msg_m2_balao').style.box!.head).toBeGreaterThan(20);
+    expect(get<TitleClip>(p, 'c_topo_status').text).toBe('Duda, Léo, você');
+    expect(get<TitleClip>(p, 'c_digitando_m2').text).toBe('Duda está digitando...');
+    expect(get(p, 'c_msg_m5').name).toBe('Aviso 5');
+    expect(p.clips.some((c) => /m5_(hora|visto|nome)/.test(c.id))).toBe(false);
+    // A cor de um não muda a do outro; o nome trocado fica com a cor dele; tirar o grupo tira os nomes.
+    const ids = ['m1', 'm2', 'm3', 'm4', 'm5', 'm6'].map((id) => ({ id }));
+    const q = set(p, { people: { Duda: '#123456' } });
+    expect([ink(q, 'm2'), ink(q, 'm4')]).toEqual(['#123456', ink(p, 'm4')]);
+    const r = set(q, { messages: ids.map((m) => (m.id === 'm2' || m.id === 'm3' ? { ...m, from: 'Eduarda' } : m)), people: { Eduarda: '#123456' } });
+    expect(chatInfo(get(r, 'c'))!.people).toEqual({ Eduarda: '#123456', Léo: ink(p, 'm4') });
+    expect(chatInfo(get(parseProject(JSON.parse(JSON.stringify(r))), 'c'))).toEqual(chatInfo(get(r, 'c')));
+    const alone = set(r, { messages: ids.map((m) => ({ ...m, from: null })) });
+    expect(alone.clips.some((c) => /_nome$/.test(c.id) && c.id !== 'c_topo_nome')).toBe(false);
+    expect(get<TitleClip>(alone, 'c_topo_status').text).toBe('online');
+  });
+  it('no tempo 0 a mensagem nova já está na tela; a de uma conversa de antes continua entrando', () => {
+    const p = make([{ who: 'me', text: 'Oi', at: 0 }, { who: 'them', text: 'Olá', at: 3 }]);
+    const m1 = get(p, 'c_msg_m1');
+    expect([m1.props.opacity.keyframes.length, m1.props.scale.keyframes.length]).toEqual([0, 0]);
+    expect(evalClipProp(get(p, 'c_lista'), 'y', 1)).toBeLessThan(-50);
+    expect(evalClipProp(get(p, 'c_lista'), 'y', 1)).toBe(evalClipProp(get(p, 'c_lista'), 'y', 1.5));
+    expect(strokeSounds(p, 1).filter((s) => s.source.includes('pronto'))).toHaveLength(1);
+    // Gravada antes, sem o campo: nada muda ao abrir e mexer.
+    const old = make([{ who: 'me', text: 'Oi', at: 0, shown: false }, { who: 'them', text: 'Olá', at: 3 }]);
+    const back = parseProject(JSON.parse(JSON.stringify(old)));
+    expect(chatInfo(get(back, 'c'))!.messages[0].shown).toBeUndefined();
+    expect(get(set(back, { messages: [{ id: 'm1' }, { id: 'm2', text: 'Opa' }] }), 'c_msg_m1').props.opacity.keyframes.length).toBe(2);
+    // Trazida para o 0, passa a já estar lá.
+    expect(chatInfo(get(set(make(), { messages: [{ id: 'm1', at: 0 }, { id: 'm2' }, { id: 'm3' }] }), 'c'))!.messages[0]).toMatchObject({ shown: true, typed: false });
+  });
+  it('em cartão: a altura pedida, sem celular, campo nem teclado; volta ao celular inteira', () => {
+    const p = make(talk, { height: 800 });
+    const paper = get<ShapeClip>(p, 'c_papel').shape;
+    expect(paper.height).toBeCloseTo(800, 0);
+    expect(paper.width).toBeCloseTo(972, 0);
+    expect(p.clips.some((c) => /_(campo|teclado|escrita|topo_hora|topo_bateria)/.test(c.id))).toBe(false);
+    expect(get<ShapeClip>(set(p, { height: 600 }), 'c_papel').shape.height).toBeCloseTo(600, 0);
+    const q = set(p, { frame: true });
+    expect(chatInfo(get(q, 'c'))!.height).toBeUndefined();
+    expect(get(q, 'c_teclado_m1')).toBeDefined();
+    const plainChat = set(make(), {});
+    const bare = (x: Project) => x.clips.map((c) => [c.id, c.start, c.duration, c.props.y?.value]).sort();
+    expect(bare(q)).toEqual(bare(plainChat));
+    // Virar cartão não é ajuste à mão, em nenhum tamanho de quadro.
+    for (const [width, height] of [[1280, 720], [1080, 1920], [1920, 1080]]) {
+      const x = createProject();
+      x.settings = { width, height, fps: 30 };
+      for (const scale of [0.3, 1]) expect(plan(run(x, [{ op: 'addChat', id: 'c', scale, messages: talk }]), { height: 400 }).conflicts).toEqual([]);
+    }
+  });
   it('recusa o pedido errado, com o motivo', () => {
     const bad = (o: object) => () => make(talk, o);
     expect(bad({ look: 'roxo' })).toThrow(/look/);
     expect(bad({ messages: [{ who: 'eu', text: 'x', at: 1 }] })).toThrow(/who/);
     expect(bad({ messages: [{ text: 'x' }] })).toThrow(/at/);
     expect(bad({ messages: [{ photo: 'nada', at: 1 }] })).toThrow(/mediaId/);
+    expect(bad({ height: 50 })).toThrow(/height/);
+    expect(bad({ people: { Ana: 'azul' } })).toThrow(/people/);
+    expect(bad({ messages: [{ text: 'x', at: 2, shown: true }] })).toThrow(/shown/);
     expect(() => set(make(), { messages: [{ id: 'm9' }] })).toThrow(/m9/);
   });
 });
