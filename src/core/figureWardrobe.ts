@@ -103,14 +103,16 @@ export const GOLD_PLATE: Plane = ['Lâmina de ouro', 'ouro', '545,49:2 602,42:2 
 const crown = (x0: number, y0: number, x1: number, y1: number): Plane[] => {
   // As pontas ficam em pé mesmo com a beirada inclinada, e os dois lados, retos.
   const at = (u: number, up: number, r?: number): string => `${Math.round((x0 + u * (x1 - x0)) * 10) / 10},${Math.round((y0 + u * (y1 - y0) - up) * 10) / 10}${r ? `:${r}` : ''}`;
-  const [aro, vale, ponta] = [17, 27, 60];
-  const tips = [0, 1, 2, 3].flatMap((n) => [...(n ? [at(n / 4, vale, 2)] : []), at(n / 4 + 0.103, ponta, 3), at(n / 4 + 0.147, ponta, 3)]);
+  const [aro, vale, ponta] = [17, 37, 71];
+  // Pontas e vãos com a mesma largura no fim, para arredondarem igual.
+  const end = (u: number, up: number): string[] => [at(u - 0.022, up, 3), at(u + 0.022, up, 3)];
+  const top = [at(0, ponta, 3), at(0.05, ponta, 3), ...end(0.2, vale), ...end(0.35, ponta), ...end(0.5, vale), ...end(0.65, ponta), ...end(0.8, vale), at(0.95, ponta, 3), at(1, ponta, 3)];
   return [
-    ['Coroa', 'ouro', [at(0, 0, 4), at(0, vale, 3), ...tips, at(1, vale, 3), at(1, 0, 4)].join(' '), '#f6b62c', '#e59a14', 80],
+    ['Coroa', 'ouro', [at(0, 0, 4), ...top, at(1, 0, 4)].join(' '), '#f6b62c', '#e59a14', 80],
     ['Coroa: aro', 'ouro', [at(0, 0, 4), at(0, aro), at(1, aro), at(1, 0, 4)].join(' '), '#ffd05a', '#f0ae2c', 20],
   ];
 };
-export const CROWN: Plane[] = crown(454, 87, 581, 65);
+export const CROWN: Plane[] = crown(454, 86, 581, 68);
 /** De costas, sem inclinar. */
 export const CROWN_BACK: Plane[] = crown(450, 84, 604, 84);
 /** A crista do centurião. */

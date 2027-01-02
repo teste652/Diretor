@@ -287,7 +287,7 @@ function facePlanes(top: (typeof LOOKS.cabeca)[number], back: boolean, has: (w: 
     case 'cacheado': return [...W.CURLY_HAIR, ...skin, ...beard];
     case 'longo': return [...W.LONG_HAIR, ...skin, ...beard];
     // O cabelo fica por dentro da coroa: aparece um pouco entre as pontas, e nada passa pelos lados.
-    case 'coroa': return [...W.LONG_HAIR.map((pl): Plane => [pl[0], pl[1], pl[2].replace('449,80:5 502,27:5 560,16:5', '456,74 474,44:6 546,26:6').replace('591,42:5 591,62:5 580,80', '564,36:6 568,58 566,76').replace('580,32 516,60', '566,38 516,60'), pl[3], pl[4], pl[5], pl[6]]), ...skin, ...beard, ...W.CROWN];
+    case 'coroa': return [...W.LONG_HAIR.map((pl): Plane => [pl[0], pl[1], pl[2].replace('449,80:5 502,27:5 560,16:5', '458,72 468,38:7 540,20:7').replace('591,42:5 591,62:5 580,80', '566,28:7 572,56 566,76').replace('580,32 516,60', '566,32 516,60'), pl[3], pl[4], pl[5], pl[6]]), ...skin, ...beard, ...W.CROWN];
     default: return [...part('cabeca').planes.slice(0, 3), ...skin, ...beard];
   }
 }
