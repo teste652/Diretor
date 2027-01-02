@@ -257,7 +257,7 @@ function projectScreen(p: PhoneProject): void {
     const play = src ? player(src, p, 0.1) : null;
     const stage = play?.stage ?? h('div', { class: 'stage novideo' }, p.thumb ? h('img', { src: `/api/thumb/${p.id}.jpg?v=${p.thumb}`, alt: '' }) : null);
     open = { id: p.id, cover: false, src, play, below, tools, side, title, cutting: open?.id === p.id ? open.cutting : undefined };
-    root.replaceChildren(h('header', {}, h('button', { class: 'back', type: 'button', 'aria-label': 'Voltar', onclick: () => (location.hash = '') }, '‹'), title, side), stage, ...(play ? [play.bar] : []), below, tools);
+    root.replaceChildren(h('header', {}, h('button', { class: 'back', type: 'button', 'aria-label': 'Voltar', onclick: () => (location.hash = '') }, '‹'), title, side), stage, ...(play ? [play.bar, tools] : [tools]), below);
   }
   open.title.textContent = p.name;
   open.side.textContent = 'Versões';
@@ -664,9 +664,7 @@ function drawBelow(p: PhoneProject): void {
     if (p.changed)
       out.push(h('div', { class: 'note row' }, h('span', {}, 'O projeto mudou no notebook depois deste vídeo.'), h('button', { class: 'btn small', type: 'button', onclick: () => void send({ project: p.id, kind: 'video' }) }, 'Atualizar')));
     out.push(sideNote(p, ['final']));
-    if (!size(d)) out.push(h('p', { class: 'hint' }, 'Arraste a linha do tempo até o ponto e toque em Marcar. Serve também para música: diga qual, ou cole o link, e ela começa ali.'));
   }
-  if (open.play && p.trail) out.push(h('p', { class: 'hint' }, 'O rastro ao andar só aparece no vídeo final.'));
   if (d.marks.length && d.version && p.version && d.version !== p.version) out.push(h('p', { class: 'hint' }, `Estas marcações foram feitas na versão ${d.version}.`));
   for (const m of d.marks)
     out.push(h('button', { class: 'mark', type: 'button', 'data-testid': 'phone-mark-row', onclick: () => markSheet(p.id, m) }, badge(m.n), h('span', {}, m.text || h('em', {}, 'Sem texto: explique por áudio'), h('small', {}, phoneClock(m.at)))));
@@ -679,7 +677,6 @@ function drawBelow(p: PhoneProject): void {
     );
     return el.replaceChildren(...out.filter((c): c is Node => !!c));
   }
-  if (d.marks.length) out.push(h('p', { class: 'hint' }, 'Enviar: o Diretor faz pelo que está escrito. Falar com o Claude: você explica por áudio no chat dele.'));
   // Sem vídeo não há a fileira de baixo: o pedido geral fica aqui.
   if (n || !open.play)
     out.push(
@@ -758,7 +755,7 @@ function finalSheet(id: string): void {
   openSheet(
     h('b', {}, 'Baixar o vídeo para postar'),
     h('span', { 'data-testid': 'phone-final-what' }, `Melhor qualidade${p.out ? `: ${p.out.width}×${p.out.height}, ${Math.round(p.out.fps)} quadros por segundo` : ''}.`),
-    h('small', {}, `É o mesmo vídeo que está na tela, ${latest ? 'com a última edição' : `na versão ${p.version}, a que você escolheu`}. Aqui você assiste a uma cópia leve, só para não travar. O que baixa é feito do original.`),
+    h('small', {}, `É o mesmo vídeo que está na tela, ${latest ? 'com a última edição' : `na versão ${p.version}, a que você escolheu`}. Aqui você assiste a uma cópia leve, só para não travar. O que baixa é feito do original${p.trail ? ', com o rastro ao andar' : ''}.`),
     p.changed && h('small', { class: 'bad' }, 'O projeto mudou no notebook depois deste vídeo. Para levar a mudança, feche e toque em Atualizar antes.'),
     j && h('p', { class: 'working' }, sideText(j)),
     h(

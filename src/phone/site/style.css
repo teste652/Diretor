@@ -43,7 +43,7 @@ header { display: flex; align-items: center; gap: 8px; height: 56px; padding: 0 
 .ctl { display: flex; align-items: center; justify-content: space-between; height: 54px; padding: 0 8px; }
 .play, .step { width: 48px; height: 48px; border: 0; background: none; }
 .play::after { content: ''; display: block; width: 0; margin: 0 auto; border-style: solid; border-width: 11px 0 11px 18px; border-color: transparent transparent transparent #fff; }
-.playing .play::after { width: 17px; height: 20px; border: solid #fff; border-width: 0 6px; }
+.playing .play::after { width: 6px; height: 20px; border: solid #fff; border-width: 0 6px; }
 .clock { display: flex; flex-direction: column; align-items: center; line-height: 1.25; font-variant-numeric: tabular-nums; }
 .clock b { font-weight: 500; font-size: 15px; }
 .steps, .play { min-width: 96px; }
@@ -63,8 +63,10 @@ header { display: flex; align-items: center; gap: 8px; height: 56px; padding: 0 
 .pin { position: absolute; top: 0; width: 28px; height: 32px; margin-left: -14px; padding: 0 0 7px; border: 0; background: var(--c); color: #10151b; font-size: 14px; font-weight: 700; clip-path: polygon(0 0, 100% 0, 100% 72%, 50% 100%, 0 72%); }
 .cuts i { position: absolute; top: 30px; bottom: 6px; background: rgba(226, 56, 56, 0.62); pointer-events: none; }
 
-.tools { display: flex; justify-content: space-around; max-width: 100%; padding: 4px 2px calc(8px + env(safe-area-inset-bottom)); border-top: 1px solid var(--panel-3); overflow-x: auto; scrollbar-width: none; }
+.tools { display: flex; justify-content: space-around; max-width: 100%; padding: 2px 2px 0; overflow-x: auto; scrollbar-width: none; }
 .tools:empty { display: none; }
+/* Sem nada embaixo, os botões ficam um pouco acima da beirada do celular. */
+.tools:has(+ .below:empty) { padding-bottom: calc(22px + env(safe-area-inset-bottom)); }
 .tools > * { display: flex; flex: 1 0 auto; flex-direction: column; align-items: center; justify-content: center; gap: 4px; min-width: 52px; min-height: 56px; padding: 0 3px; border: 0; background: none; color: var(--text); font-size: 12px; text-decoration: none; white-space: nowrap; }
 .tools svg { display: block; width: 25px; height: 25px; }
 .tools .pri { color: var(--accent); font-weight: 600; }
