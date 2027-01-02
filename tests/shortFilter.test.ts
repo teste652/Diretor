@@ -8,6 +8,7 @@ import v033 from '../src/core/shortFilter/filtro-videos-curtos-0.3.3.json';
 import v034 from '../src/core/shortFilter/filtro-videos-curtos-0.3.4.json';
 import v035 from '../src/core/shortFilter/filtro-videos-curtos-0.3.5.json';
 import v036 from '../src/core/shortFilter/filtro-videos-curtos-0.3.6.json';
+import v037 from '../src/core/shortFilter/filtro-videos-curtos-0.3.7.json';
 import {
   answeredNo,
   answerQuestion,
@@ -115,18 +116,18 @@ const noteIn = (e: Evaluation, code: string) => e.criterios.find((c) => c.codigo
 
 describe('arquivo de critérios', () => {
   it('as versões ficam lado a lado, e a que vem com o Diretor é a mais nova', () => {
-    const files = [builtIn, v03, v031, v032, v033, v034, v035, v036];
+    const files = [builtIn, v03, v031, v032, v033, v034, v035, v036, v037];
     const all = files.map((raw) => parsed(raw));
-    expect(all.map((r) => r.spec.versao)).toEqual(['0.2', '0.3', '0.3.1', '0.3.2', '0.3.3', '0.3.4', '0.3.5', '0.3.6']);
+    expect(all.map((r) => r.spec.versao)).toEqual(['0.2', '0.3', '0.3.1', '0.3.2', '0.3.3', '0.3.4', '0.3.5', '0.3.6', '0.3.7']);
     // O V2 (voz clara) só se resolve perguntando ao criador. Enquanto ele é reforço, fica escondido; na 0.3.6 ele passa a
     // essencial e vira pergunta ao criador, fora da lista que a IA julga.
-    expect(all.map((r) => r.spec.criterios.length + r.spec.escondidos.length + r.spec.perguntados.length)).toEqual([28, 36, 37, 37, 37, 37, 37, 37]);
-    expect(all.map((r) => r.spec.escondidos.map((c) => c.codigo))).toEqual([[], ['V2'], ['V2'], ['V2'], ['V2'], ['V2'], ['V2'], []]);
-    expect(all.map((r) => r.spec.perguntados.map((c) => c.codigo))).toEqual([[], [], [], [], [], [], [], ['V2']]);
+    expect(all.map((r) => r.spec.criterios.length + r.spec.escondidos.length + r.spec.perguntados.length)).toEqual([28, 36, 37, 37, 37, 37, 37, 37, 37]);
+    expect(all.map((r) => r.spec.escondidos.map((c) => c.codigo))).toEqual([[], ['V2'], ['V2'], ['V2'], ['V2'], ['V2'], ['V2'], [], []]);
+    expect(all.map((r) => r.spec.perguntados.map((c) => c.codigo))).toEqual([[], [], [], [], [], [], [], ['V2'], ['V2']]);
     // A que vem com o Diretor é a última que passou no teste do estudo.
-    expect(builtInSpec().versao).toBe('0.3.6');
+    expect(builtInSpec().versao).toBe('0.3.7');
     // A primeira prova calculada vem a partir da 0.3.4: nas anteriores, a IA dá a nota de todos os critérios.
-    expect(all.map((r) => computedCodes(r.spec))).toEqual([[], [], [], [], [], ['P1', 'P2'], ['P1', 'P2'], ['P1', 'P2']]);
+    expect(all.map((r) => computedCodes(r.spec))).toEqual([[], [], [], [], [], ['P1', 'P2'], ['P1', 'P2'], ['P1', 'P2'], ['P1', 'P2']]);
     // A 0.3.5 só acrescenta duas frases ao passo 1 do pedido (sim só apontando a parte do hook; hook só visual que ainda se forma).
     const step1 = (raw: { pedido: string[] }) => raw.pedido.find((l) => l.startsWith('1. '))!;
     expect(step1(v035).startsWith(step1(v034))).toBe(true);
@@ -142,6 +143,14 @@ describe('arquivo de critérios', () => {
     expect(crit(v036, 'G1')).toEqual({ ...crit(v035 as typeof v036, 'G1'), como_checar: 'Tirando o trecho, o vídeo perde alguma coisa. Repetição que pode sair com a frase inteira, sem o resto perder sentido, dá faltou. Se ela faz parte de uma frase necessária, dá no máximo fraco' });
     expect(v036.correcoes.regras).toEqual([...v035.correcoes.regras, 'Nunca sugira corte no meio de uma frase. Repetição só sai com a frase inteira, e se o resto continuar fazendo sentido. Se não der, diga que é limite da gravação.']);
     expect(v036.roteiro_de_criacao.regras).toEqual([...v035.roteiro_de_criacao.regras, 'Não crie pausa com imagem congelada ou silêncio total em pessoa falando. Use a gravação que continua.']);
+    // A 0.3.7 só acrescenta três regras ao roteiro de criação (vieram do teste dos 2 planos em texto): nada do que avalia muda.
+    expect({ ...v037, versao: '', mudancas: [], roteiro_de_criacao: { ...v037.roteiro_de_criacao, regras: [] } }).toEqual({ ...v036, versao: '', mudancas: [], roteiro_de_criacao: { ...v036.roteiro_de_criacao, regras: [] } });
+    expect(v037.roteiro_de_criacao.regras).toEqual([
+      ...v036.roteiro_de_criacao.regras,
+      'Antes de fechar o plano, teste só hook e entrega. Cada trecho a mais precisa de um motivo. Entre dois planos parecidos, prefira o que tem menos cortes na fala.',
+      'Imagem criada não entrega a frase antes da voz. Ela mostra a situação, e o texto da frase entra junto com a fala.',
+      'Imagem criada vale como primeira prova se mostra a situação do hook, como uma conversa ou um objeto. Rótulo ou palavra solta não vale.',
+    ]);
     // O V2 perguntado conta no veredito: "não" do criador é essencial "faltou" fora dos blocos decisivos, ou seja, ajustar.
     expect(all[7].spec.perguntados[0]).toMatchObject({ codigo: 'V2', bloco: 'geral', tipo: 'essencial' });
     expect(closeVerdict(all[7].spec, [...all[7].spec.criterios.map((c) => ({ bloco: c.bloco, tipo: c.tipo, nota: 'passou' })), { bloco: 'geral', tipo: 'essencial', nota: 'faltou' }]).veredito).toBe('ajustar');
@@ -173,7 +182,7 @@ describe('arquivo de critérios', () => {
     expect(s.modelos_de_hook[0]).toEqual({ id: 'mistura_inesperada', nome: 'Mistura inesperada', como_abre: 'Duas coisas conhecidas que não combinam', exemplo: 'Moto em cima de um barco; QR code em um caça', base: 'Em 4 de 6 acertos de uma mesma conta' });
     expect(s.roteiro_de_criacao?.passos).toHaveLength(8);
     expect(s.roteiro_de_criacao?.por_bloco.map((b) => b.bloco)).toEqual(['ideia', 'hook', 'primeira_prova', 'progressao', 'entrega', 'fecho']);
-    expect(s.roteiro_de_criacao?.regras).toHaveLength(6);
+    expect(s.roteiro_de_criacao?.regras).toHaveLength(9);
     expect(s.numeros_do_post.campos.find((c) => c.id === 'pedido_no_video')).toMatchObject({ tipo: 'texto', opcional: true });
     expect(s.numeros_do_post.campos.find((c) => c.id === 'salvamentos')).toEqual({ id: 'salvamentos', nome: 'Salvamentos', opcional: true });
     expect(postIndicators(s, { salvamentos: 80, contas_alcancadas: 1600 }).find((i) => i.id === 'salvamentos_por_100_contas')?.valor).toBe(5);
