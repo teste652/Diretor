@@ -38,6 +38,16 @@ export async function makeCover(project: Project, id: string, t: CoverTile, why?
   return { cover: { id, at: Date.now(), time: t.at, width: w, height: h, ...(text ? { text } : {}), ...(why ? { why } : {}) }, big: await jpg(c, 0.95), small: await jpg(s, 0.8) };
 }
 
+/** O projeto neste instante, pequeno: a imagem de quem acompanha a edição no celular. */
+export async function liveShot(project: Project, at: number): Promise<Uint8Array> {
+  const img = await createImageBitmap(await renderStill(project, at));
+  const k = Math.min(1, 540 / Math.min(img.width, img.height));
+  const c = new OffscreenCanvas(Math.round(img.width * k), Math.round(img.height * k));
+  c.getContext('2d')!.drawImage(img, 0, 0, c.width, c.height);
+  img.close();
+  return jpg(c, 0.75);
+}
+
 /** A capa do instante que a pessoa escolheu. */
 export function coverAt(project: Project, id: string, at: number, captions: boolean): Promise<MadeCover> {
   return makeCover(project, id, { at, hide: captions ? [] : spokenIds(project) });

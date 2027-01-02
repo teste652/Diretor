@@ -14,11 +14,39 @@ export interface PhoneMark {
 /**
  * edit: editar; video: gerar o vídeo leve de como o projeto está; restore: voltar para uma versão guardada;
  * cover: a capa de um instante; covers: as capas que a IA sugere; final: o vídeo em alta qualidade, para baixar;
- * talk: as marcações que o Claude de fora lê (a pessoa explica por áudio, no chat dele).
+ * talk: as marcações que o Claude de fora lê (a pessoa explica por áudio, no chat dele);
+ * create: um projeto novo, com o que a pessoa mandou do celular; quick: cortes e um efeito pronto, sem a IA.
  */
-export type PhoneRequestKind = 'edit' | 'video' | 'restore' | 'cover' | 'covers' | 'final' | 'talk';
+export type PhoneRequestKind = 'edit' | 'video' | 'restore' | 'cover' | 'covers' | 'final' | 'talk' | 'create' | 'quick';
 /** Os que não mexem no projeto: andam mesmo com o "Editar sozinho" desligado, e o celular continua marcando. */
 export const PHONE_SIDE: readonly PhoneRequestKind[] = ['cover', 'covers', 'final'];
+
+/** Os tamanhos de um projeto criado no celular. */
+export const PHONE_FORMATS = [
+  { id: '9x16', label: 'Em pé', width: 1080, height: 1920 },
+  { id: '16x9', label: 'Deitado', width: 1920, height: 1080 },
+  { id: '1x1', label: 'Quadrado', width: 1080, height: 1080 },
+] as const;
+/** Os efeitos prontos do celular: poucos, e todos com um toque. `zoom`: nos cortes; os outros são modelos da galeria do Diretor. */
+export const PHONE_EFFECTS = [
+  { id: 'zoom', label: 'Zoom nos cortes' },
+  { id: 'luz-cinema', label: 'Reflexo de cinema' },
+  { id: 'luz-vazando', label: 'Luz vazando' },
+  { id: 'glitch-leve', label: 'Glitch' },
+  { id: 'vhs-caseira', label: 'Fita VHS' },
+  { id: 'filme-super8', label: 'Super 8' },
+  { id: 'filme-pb', label: 'Preto e branco' },
+] as const;
+/** O "projeto" de um pedido que ainda vai criar o dele. */
+export const PHONE_NEW = 'novo';
+
+/** Um arquivo mandado do celular: na caixa, material/<pedido>/<file>. */
+export interface PhoneFile {
+  /** f1.mp4, f2.jpg... */
+  file: string;
+  /** O nome que ele tinha no celular. */
+  name: string;
+}
 
 export interface PhoneRequest {
   id: string;
@@ -37,6 +65,16 @@ export interface PhoneRequest {
   captions?: boolean;
   /** Nome de um estilo guardado no Diretor. */
   style?: string;
+  /** quick: os trechos que saem do vídeo, e um efeito pronto (sem from e to: no vídeo todo). */
+  cuts?: [number, number][];
+  fx?: { id: string; from?: number; to?: number };
+  /** create: o nome, o tamanho e o material. */
+  name?: string;
+  format?: string;
+  files?: PhoneFile[];
+  link?: string;
+  /** edit que nasceu de um create: o material já está na linha do tempo, sem edição nenhuma. */
+  fresh?: boolean;
 }
 
 export type PhoneStep =
@@ -78,6 +116,12 @@ export interface PhoneJob {
   /** limit: quando tenta de novo. */
   retryAt?: number;
   endedAt?: number;
+  /** create: o nome do projeto que vai nascer. */
+  name?: string;
+  fresh?: boolean;
+  /** O que a IA já fez nesta edição, e uma imagem de como está ficando (/api/cover/<projeto>/agora.jpg?v=<shot.v>, no instante `at`). */
+  log?: string[];
+  shot?: { v: number; at: number };
 }
 
 export interface PhoneVersion {
@@ -148,6 +192,9 @@ export interface PhoneState {
   /** Os estilos guardados no Diretor. */
   styles: string[];
   projects: PhoneProject[];
+  /** Projetos que ainda estão sendo criados, e o último que não deu certo. */
+  creating?: PhoneJob[];
+  createFailed?: PhoneJob;
 }
 
 /** O que o celular recebe: o estado, a hora da caixa e os pedidos que o Diretor ainda não buscou. */
@@ -161,8 +208,16 @@ export const PHONE_OFFLINE_MS = 150_000;
 /** De quanto em quanto tempo o Diretor procura pedidos. */
 export const PHONE_POLL_MS = 10_000;
 export const PHONE_MAX_MARKS = 40;
+export const PHONE_MAX_CUTS = 20;
 export const PHONE_MAX_TEXT = 1500;
 export const PHONE_MAX_GENERAL = 6000;
+export const PHONE_MAX_NAME = 80;
+/** O material de um projeto novo: quantos arquivos, e quanto cabe na caixa até o computador buscar. */
+export const PHONE_MAX_FILES = 20;
+export const PHONE_MAX_MATERIAL = 1_500_000_000;
+/** As partes em que o celular manda um arquivo (o R2 pede 5 MB no mínimo). */
+export const PHONE_PART = 8 << 20;
+export const PHONE_FILE = /^f\d{1,2}\.(?:mp4|mov|m4v|webm|mkv|3gp|jpg|jpeg|png|webp|mp3|m4a|aac|wav|ogg|opus)$/;
 /** Pedidos esperando na caixa. */
 export const PHONE_MAX_INBOX = 50;
 
@@ -189,7 +244,28 @@ export function cleanPhoneRequest(raw: unknown, at: number): PhoneRequest | null
     const wish = text(r.general, PHONE_MAX_TEXT);
     return { ...base, kind: 'covers', ...(v ? { version: v } : {}), ...(wish ? { general: wish } : {}) };
   }
+  if (r.kind === 'quick') {
+    const time = (x: unknown): number => (typeof x === 'number' && x >= 0 && x < 86_400 ? Math.round(x * 1000) / 1000 : NaN);
+    const cuts = (Array.isArray(r.cuts) ? r.cuts.slice(0, PHONE_MAX_CUTS) : []).map((c): [number, number] => [time(c?.[0]), time(c?.[1])]).filter(([a, b]) => b > a);
+    const f = r.fx as PhoneRequest['fx'] | undefined;
+    const [from, to] = [time(f?.from), time(f?.to)];
+    const fx = PHONE_EFFECTS.some((e) => e.id === f?.id) ? { id: f!.id, ...(to > from ? { from, to } : {}) } : undefined;
+    return v && (cuts.length || fx) ? { ...base, kind: 'quick', version: v, ...(cuts.length ? { cuts } : {}), ...(fx ? { fx } : {}) } : null;
+  }
   if (r.kind === 'final') return { ...base, kind: 'final', ...(v ? { version: v } : {}) };
+  if (r.kind === 'create') {
+    const name = text(r.name, PHONE_MAX_NAME).replace(/\s+/g, ' ');
+    const general = text(r.general, PHONE_MAX_GENERAL);
+    const style = text(r.style, 120);
+    const link = text(r.link, 2000);
+    const files: PhoneFile[] = [];
+    for (const f of Array.isArray(r.files) ? r.files.slice(0, PHONE_MAX_FILES) : []) {
+      const file = (f as PhoneFile | null)?.file;
+      if (typeof file === 'string' && PHONE_FILE.test(file) && !files.some((x) => x.file === file)) files.push({ file, name: text((f as PhoneFile).name, 120) || file });
+    }
+    if (!name || !PHONE_FORMATS.some((f) => f.id === r.format)) return null;
+    return { ...base, project: PHONE_NEW, kind: 'create', name, format: r.format as string, ...(general ? { general } : {}), ...(style ? { style } : {}), ...(/^https?:\/\/\S+$/i.test(link) ? { link } : {}), ...(files.length ? { files } : {}) };
+  }
   const talk = r.kind === 'talk';
   if (r.kind !== 'edit' && !talk) return null;
   const marks: PhoneMark[] = [];

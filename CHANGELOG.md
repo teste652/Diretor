@@ -21,6 +21,15 @@ Este arquivo registra mudanças para quem usa o Diretor e para continuar o traba
   - O tempo é estimado pela fala (palavras por segundo do arquivo). Linha sem fala precisa da duração; sem ela, os critérios de tempo ficam sem nota.
   - O veredito de um roteiro é sempre **parcial**, e o **público e o objetivo são obrigatórios**.
   - Para a IA: `check_short_script`.
+- **Diretor no celular: assistir sem travar.** O vídeo leve baixa inteiro antes de tocar (mostra a porcentagem), e uma queda da internet continua de onde parou. Os últimos 5 ficam no celular: abrir de novo não baixa outra vez.
+- **Diretor no celular: acompanhar a edição.** Enquanto a IA edita, o celular mostra as últimas etapas e uma imagem de como o vídeo está ficando. O vídeo novo aparece sozinho quando fica pronto.
+- **Diretor no celular: Novo projeto**, no pé da tela: nome, formato (em pé, deitado ou quadrado), o que você quer no vídeo, estilo, vídeos, fotos e sons do celular (até 20 arquivos e 1,5 GB por vez) e um link.
+  - O notebook busca os arquivos (ficam em **Do celular**, na pasta dos projetos), monta os vídeos em sequência, as fotos depois deles e o som na Música, e a IA faz a primeira edição. Sem pedido, o projeto chega só com o material, pronto para você marcar.
+  - Os arquivos saem da nuvem assim que o notebook busca.
+- **Diretor no celular: Cortar e efeitos.** Embaixo do vídeo, tirar o que vem antes ou depois de um ponto, ou um pedaço do meio, e pôr um efeito com um toque (Zoom nos cortes, Reflexo de cinema, Luz vazando, Glitch, Fita VHS, Super 8 ou Preto e branco), no vídeo todo ou em 2 segundos.
+  - Ao tocar, o vídeo do celular já pula o que vai sair. **Aplicar** manda para o notebook, que faz na hora, sem a IA, e devolve uma versão nova. A anterior continua guardada.
+  - A Música não pula num corte do meio, como no Diretor, e acaba junto com o vídeo.
+- **Diretor no celular: o vídeo vai sozinho.** Com o Diretor parado há 5 minutos, ele gera o vídeo leve dos projetos mexidos na última semana (de até 5 minutos). Se você voltar a usar o computador, ele para.
 - **Diretor no celular, desligar:** se um envio para a nuvem ainda estava a caminho na hora de desligar, ele chegava depois da limpeza e deixava um arquivo lá (e a Cloudflare não apaga um depósito com arquivo dentro). Agora o Diretor para de mandar e espera o envio acabar antes de apagar tudo.
 - **Filtro de Vídeos Curtos, pergunta ao criador:** quando o arquivo de critérios traz um critério essencial que só o criador responde (a fala clara e natural), a IA não dá nota a ele e a tela da avaliação pergunta: **Ouviu o vídeo inteiro? A fala soa natural?**
   - Sem resposta, o veredito vale e aparece **falta ouvir** ao lado dele (não conta como avaliação parcial). **Não** vale "faltou" e mostra **Não poste antes de corrigir a fala**; **Sim** vale "passou". Num vídeo em que ninguém fala, o critério não se aplica.

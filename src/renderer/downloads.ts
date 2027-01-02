@@ -324,6 +324,31 @@ export function enqueueWhole(o: { url: string; videoId: string; analysisId: stri
   return item.id;
 }
 
+/** Baixa o vídeo de um link e espera ele chegar (projeto novo pedido no celular). Não entra no projeto aberto. */
+export async function fetchLink(text: string, onPercent: (n: number) => void, quit: () => void): Promise<{ path: string } | { error: string }> {
+  const url = normalizeUrl(text);
+  if (!url) return { error: 'não parece um link de vídeo.' };
+  const r = await window.diretor!.downloadAnalyze(url, state.settings.cookies);
+  if ('error' in r) return { error: r.error };
+  const item = newItem({ url, analysisId: r.analysisId, title: r.info.title, site: r.info.site, thumb: r.thumb, mode: 'video', res: 1080, section: null, resolutions: r.info.resolutions, cookies: r.login ?? state.settings.cookies, addToProject: false });
+  set({ items: [item, ...state.items] });
+  pump();
+  try {
+    for (;;) {
+      await new Promise((ok) => setTimeout(ok, 500));
+      quit();
+      const it = state.items.find((x) => x.id === item.id);
+      if (!it || it.status === 'cancelled') return { error: 'o download foi cancelado no notebook.' };
+      if (it.status === 'error') return { error: it.error ?? 'não deu para baixar.' };
+      if (it.status === 'done' && it.path) return { path: it.path };
+      onPercent(Math.round(it.fraction * 100));
+    }
+  } catch (e) {
+    void cancel(item.id);
+    throw e;
+  }
+}
+
 export const setWholeParts = (id: string, parts: MomentPart[] | null) => patchItem(id, { whole: { ...state.items.find((x) => x.id === id)!.whole!, parts } });
 
 /** Põe o vídeo analisado na fila com as opções da tela. */

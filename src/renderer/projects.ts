@@ -263,9 +263,14 @@ export async function openSaved(path: string): Promise<{ ok: true } | { error: s
  * nome livre: nunca por cima de outro.
  */
 export async function createClosed(spec: { name: string; width: number; height: number; fps: ProjectFps }): Promise<{ path: string } | { error: string }> {
+  return saveClosed({ ...createProject(spec.name, spec, spec.fps), startedByAi: true });
+}
+
+/** Grava um projeto montado fora da tela, na pasta dos projetos: o que está aberto não muda. */
+export async function saveClosed(project: Project): Promise<{ path: string } | { error: string }> {
   const api = window.diretor;
   if (!api) return { error: 'Só funciona no aplicativo.' };
-  const r = await enqueue(() => api.projectsSave({ ...createProject(spec.name, spec, spec.fps), startedByAi: true }, null));
+  const r = await enqueue(() => api.projectsSave(project, null));
   await refresh();
   return r;
 }

@@ -3,10 +3,11 @@
 // mexer num ponto na linha do tempo também muda o painel.
 import { zoomLimit } from '../core/bars';
 import type { Clip, ImageClip, Project, VideoClip } from '../core/model';
-import { applyOps, type Op } from '../core/operations';
+import type { Op } from '../core/operations';
 import { evalClipProp } from '../core/properties';
 import { carried, CUT_ZOOM, CUT_ZOOM_MAX, planSceneZoom, readCutZoom, readZoom, sceneLayers, type CutZoomOp, type SceneZoomOp, ZOOM_STEP, zoomBlock } from '../core/sceneZoom';
 import { videoSeams } from '../core/transitions';
+import { cutZoomEverywhere } from '../core/zoomCuts';
 import { useBars } from './bars';
 import { CurvePicker } from './CurvePicker';
 import { Slider } from './ShinePanel';
@@ -114,32 +115,6 @@ export function SceneZoomSection({ clip: c, time: t }: { clip: Clip; time: numbe
       </div>
     </div>
   );
-}
-
-/**
- * O zoom deste corte em todos os cortes entre vídeos onde ele cabe (cada um vê o projeto já com os de antes: um vídeo
- * curto divide o tempo dele entre os dois cortes). `alternate`: um corte aproxima, o seguinte afasta.
- */
-export function cutZoomEverywhere(view: Project, z: { dir: 'in' | 'out'; zoom: number; before: number; after: number }, alternate: boolean): { ops: Op[]; skipped: number } {
-  const ops: Op[] = [];
-  let now = view;
-  let skipped = 0;
-  videoSeams(view).forEach((sm, i) => {
-    const dir = alternate && i % 2 ? (z.dir === 'in' ? 'out' : 'in') : z.dir;
-    // No máximo 45% de cada vídeo: sobra lugar para o corte do outro lado dele.
-    const before = Math.round(Math.min(z.before, sm.a.duration * 0.45) * 100) / 100;
-    const after = Math.round(Math.min(z.after, sm.b.duration * 0.45) * 100) / 100;
-    const op: Op = { op: 'cutZoom', clipId: sm.a.id, dir, zoom: z.zoom, before, after };
-    try {
-      if (before < 0.1 || after < 0.1) throw new Error('curto');
-      now = applyOps(now, [op]).project;
-      ops.push(op);
-    } catch {
-      // Vídeo curto demais, com 3D ou sem lugar para o zoom: este corte fica como está.
-      skipped++;
-    }
-  });
-  return { ops, skipped };
 }
 
 export function CutZoomSection({ a, b, view }: { a: VideoClip; b: VideoClip; view: Project }) {

@@ -67,6 +67,32 @@ describe('a caixa do celular', () => {
     expect(ask({ kind: 'talk' })).toBeNull();
   });
 
+  it('o material de um projeto novo: sobe em partes, só com o cookie, com limite, e some depois de buscado', async () => {
+    const cookie = await pairUp();
+    const id = `c${T.toString(36)}abcdef`;
+    const at = `/api/material/${id}/f1.mp4`;
+    const up = (path: string, method: string, body?: BodyInit, type = 'application/json') => call(path, { method, body, headers: { cookie, 'content-type': type } });
+    expect((await call(`${at}?bytes=10`, { method: 'POST', headers: { 'content-type': 'application/json' } })).status).toBe(401);
+    expect((await up(`/api/material/${id}/f1.exe?bytes=10`, 'POST')).status).toBe(404);
+    expect((await up(`${at}?bytes=${2e9}`, 'POST')).status).toBe(413);
+    const { id: envio } = (await (await up(`${at}?bytes=${(8 << 20) + 3}`, 'POST')).json()) as { id: string };
+    const parts = [];
+    for (const [i, size] of [8 << 20, 3].entries()) parts.push(await (await up(`${at}?envio=${envio}&parte=${i + 1}`, 'PUT', new Uint8Array(size), 'application/octet-stream')).json());
+    expect((await up(`${at}?envio=${envio}`, 'POST', JSON.stringify({ parts }))).status).toBe(200);
+    expect((await call(`/pc/material/${id}/f1.mp4`)).status).toBe(401);
+    expect((await (await pc(`/pc/material/${id}/f1.mp4`)).arrayBuffer()).byteLength).toBe((8 << 20) + 3);
+    expect((await pc(`/pc/material/${id}/f2.mp4`)).status).toBe(404);
+    await pc(`/pc/material/${id}`, 'DELETE');
+    expect([...bucket.files.keys()].filter((k) => k.startsWith('material/'))).toEqual([]);
+  });
+
+  it('o pedido de um projeto novo: nome, formato e os arquivos que valem', () => {
+    const ask = (o: object) => cleanPhoneRequest({ id: 'pedido-9', project: 'novo', kind: 'create', name: ' Viagem ', format: '9x16', ...o }, T);
+    expect(ask({ general: ' curto ', link: 'https://a.b/c', files: [{ file: 'f1.mp4', name: 'a.mp4' }, { file: '../x.mp4', name: 'b' }] })).toEqual({ id: 'pedido-9', at: T, project: 'novo', kind: 'create', name: 'Viagem', format: '9x16', general: 'curto', link: 'https://a.b/c', files: [{ file: 'f1.mp4', name: 'a.mp4' }] });
+    expect(ask({ link: 'file:///c:/x' })).not.toHaveProperty('link');
+    expect([ask({ name: ' ' }), ask({ format: '4x3' })]).toEqual([null, null]);
+  });
+
   it('o QR code vale uma vez e por pouco tempo', async () => {
     await pc('/pc/pair', 'POST', JSON.stringify({ hash: await sha256(CODE), minutes: 10 }));
     expect((await call('/api/pair', jsonPost({ code: '99'.repeat(16) }))).status).toBe(403);
