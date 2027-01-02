@@ -18443,6 +18443,22 @@ await app.close();
   const inteiro = await cel.evaluate(async () => ({ blob: document.querySelector('video').src.startsWith('blob:'), guardados: (await (await caches.open('videos')).keys()).length }));
   check('celular: o vídeo leve é gerado sem abrir o projeto, baixa inteiro e toca no celular', inteiro.blob && inteiro.guardados === 1 && gerou && antes.nome === 'Segundo' && leve.w === 360 && leve.h === 640 && Math.abs(leve.d - 3) < 0.2, JSON.stringify({ gerou, antes, leve, inteiro }));
 
+  // A linha do tempo: a tira feita pelo notebook corre embaixo da agulha, e arrastar anda no vídeo.
+  const tira = await cel.evaluate(async () => {
+    const fundo = document.querySelector('.cells i')?.style.backgroundImage ?? '';
+    const r = await fetch(/"(.+)"/.exec(fundo)?.[1] ?? '/nada');
+    const img = await createImageBitmap(await r.blob()).catch(() => null);
+    return { w: img?.width, h: img?.height, filme: Math.round(document.querySelector('.film').getBoundingClientRect().width) };
+  });
+  const naLinha = () => cel.evaluate(() => ({ t: document.querySelector('video').currentTime, x: document.querySelector('.roll').scrollLeft, parado: document.querySelector('video').paused }));
+  await cel.evaluate(() => void (document.querySelector('.roll').scrollLeft = 132));
+  const arrastou = await cel.waitForFunction(() => Math.abs(document.querySelector('video').currentTime - 1.5) < 0.05, null, { timeout: 5000 }).then(() => true, () => false);
+  await cel.getByTestId('phone-play').click();
+  const tocou = await cel.waitForFunction(() => !document.querySelector('video').paused && document.querySelector('.roll').scrollLeft > 150, null, { timeout: 8000 }).then(() => true, () => false);
+  await cel.getByTestId('phone-play').click();
+  const pausou = await naLinha();
+  check('celular: a linha do tempo mostra os quadros, arrastar anda no vídeo, e tocar leva ela junto até pausar', tira.w === 880 && tira.h === 148 && Math.abs(tira.filme - 264) < 12 && arrastou && tocou && pausou.parado && Math.abs(pausou.x - pausou.t * 88) < 12, JSON.stringify({ tira, arrastou, tocou, pausou }));
+
   // Duas marcações e um pedido geral: a IA abre o projeto, edita e manda a versão nova, sem ninguém aceitar nada.
   await marcar(2, 'impossível de fazer');
   await marcar(1, 'põe um título aqui');
@@ -18498,7 +18514,14 @@ await app.close();
   });
   await cel.close();
   await appC.close();
+  // Como um vídeo mandado antes de existir a tira: ao abrir, o Diretor faz a dele sozinho.
+  const indices = readdirSync(join(dados, 'versoes')).map((id) => join(dados, 'versoes', id, 'index.json'));
+  for (const f of indices) writeFileSync(f, readFileSync(f, 'utf8').replace(/,"strip":[\d.]+/g, ''));
+  for (const k of [...nuvem.bucket.files.keys()]) if (/^video\/.*\.jpg$/.test(k)) nuvem.bucket.files.delete(k);
+  const semTira = !indices.some((f) => /"strip"/.test(readFileSync(f, 'utf8')));
   [appC, pc] = await abrir();
+  const refez = await untilMs(() => indices.some((f) => /"strip"/.test(readFileSync(f, 'utf8'))) && [...nuvem.bucket.files.keys()].some((k) => /^video\/.*\.jpg$/.test(k)), 30_000);
+  check('celular: o vídeo que já estava lá ganha a linha do tempo sozinho', semTira && refez, JSON.stringify({ semTira, refez, indices: indices.length }));
   const fila = await pc.evaluate(() => window.__diretor.phoneStudio.get().info.tasks.map((t) => [t.projectName, t.job.step]));
   await pc.getByTestId('phone-open').click();
   await pc.screenshot({ path: join(out, 'celular-7-fila.png') });
@@ -18571,14 +18594,21 @@ await app.close();
 
   // O vídeo em alta qualidade, gerado quando a pessoa pede.
   await cel.getByRole('button', { name: 'Voltar' }).click();
+  await pc.evaluate(() => window.__diretor.exportQueue.setPrefs({ quality: 'leve' }));
   await cel.getByTestId('phone-final').click();
-  await cel.getByTestId('phone-final-get').waitFor({ timeout: 90_000 });
+  const qual = await cel.getByTestId('phone-final-what').innerText();
+  await cel.screenshot({ path: join(out, 'celular-10-qualidade.png') });
+  await cel.getByTestId('phone-final-go').click();
+  await cel.getByTestId('phone-final-ready').click({ timeout: 90_000 });
+  await cel.getByTestId('phone-final-get').waitFor();
   const alta = await pego('phone-final-get');
   const arquivoAlta = join(out, 'celular-alta.mp4');
   writeFileSync(arquivoAlta, Buffer.from(alta.bytes));
   const ficha = spawnSync(FFMPEG, ['-hide_banner', '-i', arquivoAlta], { encoding: 'utf8' }).stderr;
   await cel.screenshot({ path: join(out, 'celular-10-baixar.png') });
-  check('celular: o vídeo em alta qualidade sai do projeto e baixa com o nome dele', alta.nome === 'Primeiro.mp4' && /Video: h264.* 1080x1920/.test(ficha) && /Audio: aac/.test(ficha) && /Duration: 00:00:03/.test(ficha), JSON.stringify({ nome: alta.nome, bytes: alta.bytes.length, ficha: /Video: .*/.exec(ficha)?.[0] }));
+  await cel.locator('.sheet').getByRole('button', { name: 'Fechar' }).click();
+  await pc.evaluate(() => window.__diretor.exportQueue.setPrefs({ quality: 'alta' }));
+  check('celular: o vídeo em alta qualidade sai do projeto e baixa com o nome dele', alta.nome === 'Primeiro.mp4' && /Melhor qualidade: 1080×1920/.test(qual) && /Video: h264.* 1080x1920/.test(ficha) && /Audio: aac/.test(ficha) && /Duration: 00:00:03/.test(ficha), JSON.stringify({ qual, nome: alta.nome, bytes: alta.bytes.length, ficha: /Video: .*/.exec(ficha)?.[0] }));
 
   // Por áudio: as marcações vão para o Claude de fora, que edita sem ninguém aceitar e manda o vídeo novo para o celular.
   const marcarSo = async (at) => {
@@ -18605,6 +18635,19 @@ await app.close();
   const aviso = await pedir('editor_status');
   const lidas = await pedir('get_phone_marks');
   const abriu = await pedir('open_project', { name: lidas.projects?.[0]?.name ?? '' });
+  // Música pedida numa marcação: só o áudio do link, começando no segundo dela.
+  let musica = await pedir('add_sound', { link: 'https://videos.test/curto' });
+  for (let i = 0; i < 5 && musica.state === 'pending'; i++) musica = await pedir('add_sound', { link: 'https://videos.test/curto' });
+  const semLink = await pedir('add_sound', { link: 'uma música calma' });
+  const ctxM = await pedir('get_context');
+  await pedir('propose_edit', { requestId: 'celular-musica', baseRevision: ctxM.revision, title: 'Música', summary: '', steps: [{ label: 'Música', ops: [{ op: 'addClip', clip: { kind: 'audio', id: 'da-marca', mediaId: musica.mediaId, start: lidas.projects[0].marks[0].time } }] }] });
+  const somNaMarca = await pc.evaluate(() => {
+    const p = window.__diretor.session.project;
+    const c = p.clips.find((x) => x.id === 'da-marca');
+    const m = p.media.find((x) => x.id === c?.mediaId);
+    return { start: c?.start, kind: c?.kind, track: c?.track ?? 'music', largura: m?.width, arquivo: m?.path, nome: m?.name };
+  });
+  check('celular: uma música pedida na marca vem só com o áudio do link e começa no segundo dela', somNaMarca.start === 1 && somNaMarca.kind === 'audio' && somNaMarca.track === 'music' && somNaMarca.largura === 0 && /\.mp3$/.test(somNaMarca.arquivo ?? '') && semLink.error === 'download_failed', JSON.stringify({ musica, semLink, somNaMarca }));
   const ctxC = await pedir('get_context');
   const propC = await pedir('propose_edit', { requestId: 'celular-audio', baseRevision: ctxC.revision, title: 'Título', summary: '', steps: [{ label: 'Título', ops: [{ op: 'addClip', clip: { kind: 'title', id: 'falado', text: 'FALADO', start: 1, duration: 1 } }] }] });
   const mandou = await pedir('send_to_phone', { note: 'Marcação 1: pus o título FALADO.' });
@@ -18632,6 +18675,10 @@ await app.close();
   await cel.getByTestId('phone-new').click();
   await cel.getByTestId('phone-new-name').fill('Viagem');
   await cel.getByTestId('phone-new-general').fill('Um vídeo curto da viagem, aos poucos');
+  await cel.getByTestId('phone-format-16x9').click();
+  const longo = await cel.getByTestId('phone-new-about').innerText();
+  await cel.getByTestId('phone-format-9x16').click();
+  check('celular: o projeto novo tem os formatos do computador', /1920×1080/.test(longo) && /1080×1920/.test(await cel.getByTestId('phone-new-about').innerText()) && (await cel.locator('.formats b').allInnerTexts()).join() === '9:16,16:9,9:16 com 4:3,1:1,4:5', longo);
   const daGaleria = join(out, 'celular-galeria.mp4');
   copyFileSync(src, daGaleria);
   await cel.getByTestId('phone-new-input').setInputFiles([daGaleria, arquivoCapa]);
@@ -18676,10 +18723,9 @@ await app.close();
   await irPara(4);
   await cel.getByTestId('phone-cut-to').click();
   await cel.getByTestId('phone-cut-row').nth(1).waitFor();
-  await cel.getByTestId('phone-fx-vhs-caseira').click();
-  await cel.evaluate(() => scrollTo(0, 0));
   await cel.screenshot({ path: join(out, 'celular-19-cortar.png') });
-  await cel.evaluate(() => scrollTo(0, 1e4));
+  await cel.getByTestId('phone-tab-fx').click();
+  await cel.getByTestId('phone-fx-vhs-caseira').click();
   await cel.screenshot({ path: join(out, 'celular-20-efeitos.png') });
   await irPara(0);
   const pulou = await cel.evaluate(async () => {

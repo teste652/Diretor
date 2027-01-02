@@ -25,7 +25,7 @@ import { compactItems, cutRanges, removeOps, savedSeconds, zigzagPlan } from '..
 import { readySound } from '../core/audio/sounds';
 import { beatsOnTimeline, wordsOnTimeline } from '../core/beats';
 import { findClip, projectDuration } from '../core/model';
-import { importSound, loadMySounds, markBeats, markWords, refreshMySounds, saveMySound } from './sounds';
+import { importSound, importSoundLink, loadMySounds, markBeats, markWords, refreshMySounds, saveMySound } from './sounds';
 import { matchMySounds, mySoundForAi, mySoundIdOf, soundNameFromFile } from '../core/mySounds';
 import { followCandidates } from '../core/tracking';
 import { playback } from './store';
@@ -487,9 +487,28 @@ async function searchSoundsForChat(params: Record<string, unknown>): Promise<unk
   };
 }
 
+/** Os links de som baixando agora: a IA chama de novo e espera o mesmo download. */
+const soundLinks = new Map<string, Promise<unknown>>();
+
 /** Traz um som guardado, um pronto ou um da internet para a Mídia (sem pôr na linha do tempo: isso é do propose_edit). */
-async function addSoundForChat(params: Record<string, unknown>): Promise<unknown> {
-  if (typeof params.soundId !== 'string' || !params.soundId) return { error: 'invalid_param', message: 'Passe soundId: um som pronto ou um id da resposta do search_sounds.' };
+async function addSoundForChat(params: Record<string, unknown>, signal: AbortSignal): Promise<unknown> {
+  const link = typeof params.link === 'string' ? params.link.trim() : '';
+  if (link) {
+    let job = soundLinks.get(link);
+    if (!job) {
+      const loads = session.loads;
+      // Outro projeto aberto no meio: o som não pode cair nele.
+      const quit = () => {
+        if (session.loads !== loads) throw new Error('Outro projeto foi aberto durante o download. Traga o som de novo.');
+      };
+      job = importSoundLink(link, quit)
+        .then((r) => ('error' in r ? { error: 'download_failed', message: r.error } : { ...r, hint: `Ponha na linha do tempo com propose_edit: {"op":"addClip","clip":{"kind":"audio","mediaId":"${r.mediaId}","start":<segundos>}} (faixa Música).` }), (e) => ({ error: 'download_failed', message: e instanceof Error ? e.message : String(e) }))
+        .finally(() => soundLinks.delete(link));
+      soundLinks.set(link, job);
+    }
+    return upTo40(job, () => ({ state: 'pending', retryAfterSeconds: 10, message: 'Ainda baixando o som. Chame add_sound de novo com o mesmo link: ele não baixa duas vezes.' }), signal);
+  }
+  if (typeof params.soundId !== 'string' || !params.soundId) return { error: 'invalid_param', message: 'Passe soundId (um som pronto ou um id da resposta do search_sounds) ou link (o endereço que o usuário mandou).' };
   const r = await importSound(params.soundId);
   if ('error' in r) return { error: 'import_failed', message: r.error };
   const hit = readySound(params.soundId)?.hit;
@@ -1585,7 +1604,7 @@ export function connectBridge(): () => void {
       else if (method === 'inspect_image_media') result = await inspectImageForChat((params ?? {}) as Record<string, unknown>, ctrl.signal);
       else if (method === 'add_photo') result = await addPhotoForChat((params ?? {}) as Record<string, unknown>);
       else if (method === 'search_sounds') result = await searchSoundsForChat((params ?? {}) as Record<string, unknown>);
-      else if (method === 'add_sound') result = await addSoundForChat((params ?? {}) as Record<string, unknown>);
+      else if (method === 'add_sound') result = await addSoundForChat((params ?? {}) as Record<string, unknown>, ctrl.signal);
       else if (method === 'save_sound') result = await saveSoundForChat((params ?? {}) as Record<string, unknown>);
       else if (method === 'find_beats') result = await findBeatsForChat((params ?? {}) as Record<string, unknown>);
       else if (method === 'compare_videos') result = await compareForChat((params ?? {}) as Record<string, unknown>);

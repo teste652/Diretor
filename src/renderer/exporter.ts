@@ -57,6 +57,8 @@ export interface ExportOutput {
   fps: number;
   videoBitrate: number;
   audioBitrate: number;
+  /** Quadros entre os pontos de parada (o vídeo do celular: perto um do outro, para arrastar sem engasgar). */
+  gop?: number;
   quickSync: boolean;
   /** Volume: como está, Confortável (−12 LUFS, sobe no máximo 14 dB) ou Redes sociais (−9 LUFS). */
   volume: VolumeMode;
@@ -399,7 +401,7 @@ async function renderAndEncode(
   const outH = out?.height ?? H;
   const fps = out?.fps ?? project.settings.fps;
   const encode = out
-    ? { width: outW, height: outH, fps, videoBitrate: out.videoBitrate, audioBitrate: out.audioBitrate, quickSync: out.quickSync, loudness, content: out.content === 'video' ? ('video' as const) : ('both' as const), ...(out.alpha ? { alpha: true } : {}) }
+    ? { width: outW, height: outH, fps, videoBitrate: out.videoBitrate, audioBitrate: out.audioBitrate, ...(out.gop ? { gop: out.gop } : {}), quickSync: out.quickSync, loudness, content: out.content === 'video' ? ('video' as const) : ('both' as const), ...(out.alpha ? { alpha: true } : {}) }
     : undefined;
   const cache = opts.cache;
   const onGpu = hasRealGpu();

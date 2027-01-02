@@ -21,11 +21,13 @@ export type PhoneRequestKind = 'edit' | 'video' | 'restore' | 'cover' | 'covers'
 /** Os que não mexem no projeto: andam mesmo com o "Editar sozinho" desligado, e o celular continua marcando. */
 export const PHONE_SIDE: readonly PhoneRequestKind[] = ['cover', 'covers', 'final'];
 
-/** Os tamanhos de um projeto criado no celular. */
+/** Os formatos de um projeto criado no celular: os mesmos do Novo projeto no computador (PROJECT_FORMATS; um teste confere). */
 export const PHONE_FORMATS = [
-  { id: '9x16', label: 'Em pé', width: 1080, height: 1920 },
-  { id: '16x9', label: 'Deitado', width: 1920, height: 1080 },
-  { id: '1x1', label: 'Quadrado', width: 1080, height: 1080 },
+  { id: '9x16', ratio: '9:16', label: 'Vídeo curto', hint: 'Em pé, 1080×1920: TikTok, Reels e Shorts.', width: 1080, height: 1920 },
+  { id: '16x9', ratio: '16:9', label: 'YouTube', hint: 'Vídeo longo, deitado, 1920×1080: YouTube, computador e TV.', width: 1920, height: 1080 },
+  { id: '4x3', ratio: '9:16 com 4:3', label: 'Curto em 4:3', hint: 'Sai em 1080×1920, com o quadro 4:3 em cima e o resto preto.', width: 1440, height: 1080 },
+  { id: '1x1', ratio: '1:1', label: 'Quadrado', hint: 'Quadrado, 1080×1080: feed do Instagram e do LinkedIn.', width: 1080, height: 1080 },
+  { id: '4x5', ratio: '4:5', label: 'Retrato', hint: 'Em pé, 1080×1350: feed, ocupa mais tela no celular.', width: 1080, height: 1350 },
 ] as const;
 /** Os efeitos prontos do celular: poucos, e todos com um toque. `zoom`: nos cortes; os outros são modelos da galeria do Diretor. */
 export const PHONE_EFFECTS = [
@@ -130,7 +132,16 @@ export interface PhoneVersion {
   label: string;
   /** O vídeo leve desta versão está na caixa. */
   video?: boolean;
+  /** E a tira dele (/api/strip/<projeto>/<n>.jpg): quantos segundos cada quadrinho vale. */
+  strip?: number;
 }
+
+/** Os quadrinhos da linha do tempo do celular, em pontos da tela: a imagem tem `cols` por linha, com o som embaixo de cada um. */
+export const PHONE_CELL = { width: 44, height: 56, wave: 18, cols: 10 };
+/** Quantos segundos cada quadrinho vale. Um vídeo longo fica com até 300, para a imagem não pesar no celular. */
+export const phoneStripEvery = (duration: number): number => (duration <= 30 ? 0.5 : Math.max(1, duration / 300));
+/** Quadros entre os pontos de parada do vídeo leve: perto um do outro, arrastar mostra a imagem na hora. */
+export const PHONE_GOP = 15;
 
 /** Uma capa pronta na caixa: /api/cover/<projeto>/<id>.jpg (e -p.jpg, a miniatura). */
 export interface PhoneCover {
@@ -167,6 +178,8 @@ export interface PhoneProject {
   /** O projeto mudou no computador depois do vídeo da versão de agora. */
   changed?: boolean;
   versions: PhoneVersion[];
+  /** Como sai o vídeo para baixar, na melhor qualidade. */
+  out?: { width: number; height: number; fps: number };
   /** O projeto usa o Rastro ao andar, que o vídeo leve não mostra. */
   trail?: boolean;
   /** O pedido em andamento ou na fila. */
