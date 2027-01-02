@@ -60,6 +60,7 @@ Este arquivo registra mudanças para quem usa o Diretor e para continuar o traba
 - **Diretor no celular: barrinha de andamento** em toda espera do notebook, junto com o que ele está fazendo.
 - **Diretor no celular: quem edita um projeto novo.** "Eu marco antes" (já escolhido) cria o projeto com o material e espera as marcações, com o pedido e o estilo já guardados; "IA edita sozinha" começa a primeira edição na hora. Antes, escolher um estilo já fazia a IA começar.
 - **Diretor no celular: o envio do projeto novo aparece no toque.** A tela "Criando o seu projeto" mostra a barrinha andando o tempo todo, dá para cancelar ou continuar de onde parou, e o projeto abre sozinho quando nasce. Antes, a tela parecia travada.
+- **Diretor no celular: o voltar fecha só o que está aberto.** A setinha ou o gesto do Android fecha o Pedido, a Música, o Cortar, a Capa ou o Baixar e cai na linha do tempo do projeto; só dali volta para Projetos. O texto escrito e ainda não salvo fica guardado. No resultado de um pedido, o botão "Pedir mais" agora se chama "Entendi".
 - **Diretor no celular: telas sem textos explicativos.**
 - **Diretor no celular: acompanhar a edição.** Enquanto a IA edita, o celular mostra as últimas etapas e uma imagem de como o vídeo está ficando. O vídeo novo aparece sozinho quando fica pronto.
 - **Diretor no celular: Novo projeto**, no pé da tela: nome, formato (os mesmos do computador: 9:16, 16:9, 9:16 com 4:3, 1:1 e 4:5), o que você quer no vídeo, estilo, vídeos, fotos e sons do celular (até 20 arquivos e 1,5 GB por vez) e um link.
