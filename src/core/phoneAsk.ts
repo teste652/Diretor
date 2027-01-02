@@ -1,5 +1,5 @@
 // O pedido do celular vira a mensagem para a IA do Diretor, e a resposta dela volta como um recado por marcação.
-import { PHONE_EFFECTS, phoneClock, type PhoneAnswer, type PhoneRequest } from '../shared/phone';
+import { PHONE_EFFECTS, PHONE_GOP, phoneClock, type PhoneAnswer, type PhoneRequest } from '../shared/phone';
 
 /** O nome da etiqueta que marca cada ponto na linha do tempo enquanto a IA trabalha (ela anda junto com os cortes). */
 export const phoneTagName = (n: number): string => `Celular ${n}`;
@@ -28,6 +28,7 @@ export function phoneMessage(r: PhoneRequest, version: number | null): string {
     'Como fazer:',
     '- Faça agora, direto, com propose_edit: cada etapa entra sozinha no projeto. Não faça perguntas, não mande roteiro e não espere aprovação.',
     '- Na dúvida, escolha o mais provável e diga o que escolheu. Mude só o que foi pedido.',
+    '- Música ou som pedido: com um link, traga só o áudio com add_sound (link). Sem link, veja primeiro os sons guardados da pessoa (search_sounds, mine true) e depois as músicas livres da busca. Ponha na linha do tempo começando no segundo da marcação, na faixa Música, e diga o nome da que escolheu (e o crédito, se vier). Se ela pediu uma música pelo nome e não achar essa mesma, não troque por outra: NÃO DEU, e peça o link.',
     '- Confira o resultado com render_draft e corrija antes de terminar. Não exporte: o Diretor gera o vídeo do celular sozinho.',
     '',
     'Termine com uma linha para cada pedido, curta e sem termos técnicos, exatamente assim:',
@@ -91,10 +92,10 @@ const MAX_BYTES = 85_000_000;
 const AUDIO_BPS = 96_000;
 
 /** O vídeo leve para o celular: 540 linhas, até 30 quadros por segundo. null: longo demais para caber. */
-export function lightVideo(p: { width: number; height: number; fps: number }, duration: number): { width: number; height: number; fps: number; videoBitrate: number; audioBitrate: number } | null {
+export function lightVideo(p: { width: number; height: number; fps: number }, duration: number): { width: number; height: number; fps: number; videoBitrate: number; audioBitrate: number; gop: number } | null {
   const room = (MAX_BYTES * 8) / Math.max(1, duration) - AUDIO_BPS;
   if (room < 180_000) return null;
   const videoBitrate = Math.round(Math.min(1_500_000, room));
   const k = Math.min(1, (videoBitrate < 600_000 ? 360 : 540) / Math.min(p.width, p.height));
-  return { width: even(p.width * k), height: even(p.height * k), fps: p.fps > 30 ? p.fps / 2 : p.fps, videoBitrate, audioBitrate: AUDIO_BPS };
+  return { width: even(p.width * k), height: even(p.height * k), fps: p.fps > 30 ? p.fps / 2 : p.fps, videoBitrate, audioBitrate: AUDIO_BPS, gop: PHONE_GOP };
 }

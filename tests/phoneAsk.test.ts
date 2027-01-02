@@ -11,6 +11,8 @@ describe('o pedido do celular para a IA', () => {
     expect(m).toContain('2. Em 1:05 (65.00 s), "Celular 2": tira o texto');
     expect(m).toContain('olhando a versão 2, e o projeto agora está na 3');
     expect(phoneMessage(r, 2)).not.toContain('olhando a versão');
+    // Música pedida numa marca: o link de quem pediu, ou uma que ela tem direito de usar.
+    expect(m).toContain('add_sound (link)');
     expect(phoneLabel(r)).toBe('2 marcações e pedido geral');
     expect(phoneLabel({ ...r, marks: undefined, general: undefined })).toBe('estilo Calmo');
   });
@@ -41,7 +43,7 @@ describe('o pedido do celular para a IA', () => {
 
   it('o vídeo leve cabe num envio só', () => {
     const v = { width: 1080, height: 1920, fps: 60 };
-    expect(lightVideo(v, 60)).toEqual({ width: 540, height: 960, fps: 30, videoBitrate: 1_500_000, audioBitrate: 96_000 });
+    expect(lightVideo(v, 60)).toEqual({ width: 540, height: 960, fps: 30, videoBitrate: 1_500_000, audioBitrate: 96_000, gop: 15 });
     for (const s of [60, 600, 1800, 2400]) {
       const l = lightVideo(v, s)!;
       expect(((l.videoBitrate + l.audioBitrate) * s) / 8).toBeLessThan(86_000_000);

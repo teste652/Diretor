@@ -54,4 +54,10 @@ describe('versões guardadas para o celular', () => {
     expect(v.list('b').versions[0].video).toBeUndefined();
     expect(v.list('a').versions[0].video).toBe(true);
   });
+  it('a tira só vale com o vídeo na caixa', () => {
+    v.videoSent('d', v.keep('d', p(1), 'x').n, 10, 0.5);
+    expect(v.list('d').versions[0]).toMatchObject({ video: true, strip: 0.5 });
+    v.noVideos(['d']);
+    expect(v.list('d').versions[0].strip).toBeUndefined();
+  });
 });

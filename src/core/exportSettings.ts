@@ -87,6 +87,17 @@ export function presetFor(p: Project): ExportPreset {
   return 'custom';
 }
 
+/**
+ * O vídeo para postar pedido no celular: sempre na melhor qualidade, no tamanho do formato do projeto. O que na tela Exportar
+ * sairia com faixas pretas (o Retrato 4:5) sai no tamanho dele: no celular não há onde ver o aviso e trocar.
+ */
+export function bestSettings(p: Project, s: ExportSettings): ExportSettings {
+  const preset = presetFor(p);
+  const pr = preset === 'custom' ? null : PRESETS[preset];
+  const bars = !!pr && !isReels43(p) && Math.abs(pr.width / pr.height - p.settings.width / p.settings.height) > 0.01;
+  return { ...s, preset: bars ? 'custom' : preset, width: 0, height: 0, content: 'both', quality: 'alta', draft: false };
+}
+
 /** O FPS do vídeo que sai: sempre o do projeto (o mesmo da linha do tempo), em todos os formatos. */
 export const outputFps = (p: Project): number => Math.min(p.settings.fps, MAX_FPS);
 

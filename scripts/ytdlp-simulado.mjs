@@ -1,6 +1,7 @@
 // yt-dlp de mentira para a tela Melhores momentos (DIRETOR_YTDLP): um vídeo de 10 min com gráfico, legenda com o tempo de
 // cada palavra, comentários e miniaturas, no mesmo formato do de verdade. O trecho sai de um servidor local
 // (DIRETOR_TESTE_VIDEO). O link com "semlegenda00" não tem legenda, gráfico nem comentários.
+import { execFileSync } from 'node:child_process';
 import { appendFileSync, copyFileSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 
@@ -77,8 +78,11 @@ if (argv.includes('--write-comments')) {
     await new Promise((r) => setTimeout(r, 500));
   }
   console.log('DIRETOR_PROGRESSO finished 1000000 1000000 NA NA NA NA NA');
-  const destino = join(val('-P').replace(/^home:/, ''), `${base.title.replace('|', '')} [${id}].mp4`);
-  copyFileSync((curto && process.env.DIRETOR_TESTE_CURTO) || process.env.DIRETOR_TESTE_ARQUIVO, destino);
+  const som = argv.includes('-x');
+  const destino = join(val('-P').replace(/^home:/, ''), `${base.title.replace('|', '')} [${id}]${som ? ' (áudio).mp3' : '.mp4'}`);
+  const arquivo = (curto && process.env.DIRETOR_TESTE_CURTO) || process.env.DIRETOR_TESTE_ARQUIVO;
+  if (som) execFileSync(val('--ffmpeg-location'), ['-y', '-loglevel', 'error', '-i', arquivo, '-vn', destino]);
+  else copyFileSync(arquivo, destino);
   appendFileSync(argv[argv.indexOf('--print-to-file') + 2], `${destino}\n`);
 } else {
   console.error('ERROR: argumentos que o teste não conhece');

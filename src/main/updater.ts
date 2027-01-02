@@ -4,8 +4,8 @@
 // (campo "publish" do package.json). O CI publica lá o instalador novo e o latest.yml, que
 // diz qual é a versão mais nova.
 //
-// Quando procura: ao abrir, de meia em meia hora, quando a pessoa volta para a janela depois de um
-// tempo e quando ela clica em "Procurar atualização" (tela Projetos e editor). A versão nova baixa
+// Quando procura: ao abrir, a cada 10 minutos, quando a pessoa volta para a janela depois de uns
+// minutos e quando ela clica em "Procurar atualização" (tela Projetos e editor). A versão nova baixa
 // sozinha; pronta, quem decide é a interface (src/renderer/appUpdate.ts, regras em src/shared/update.ts):
 // - na tela Projetos, ou com o projeto aberto e nada mexido: reinicia sozinho, com contagem e "Agora não";
 // - no meio de uma edição: pergunta, como sempre; com "Depois", ela instala quando o Diretor ficar um
@@ -24,10 +24,10 @@ import { appendFileSync, mkdirSync, readFileSync, rmSync, writeFileSync } from '
 import { join } from 'node:path';
 import { type UpdateMarker, type UpdateSpot, type UpdateStart, type UpdateState, readMarker, updateErrorText } from '../shared/update';
 
-/** Procura de meia em meia hora com o Diretor aberto. */
-const INTERVALO_MS = 30 * 60 * 1000;
+/** Procura de tempos em tempos com o Diretor aberto (baixa só um arquivo de 300 bytes, fora do limite da API do GitHub). */
+const INTERVALO_MS = 10 * 60 * 1000;
 /** Ao voltar para a janela, procura de novo se a última procura foi há mais que isto. */
-const AO_VOLTAR_MS = 10 * 60 * 1000;
+const AO_VOLTAR_MS = 2 * 60 * 1000;
 const OCIOSO_MS = Number(process.env.DIRETOR_OCIOSO_MS) > 0 ? Number(process.env.DIRETOR_OCIOSO_MS) : 10 * 60 * 1000;
 
 /** Registro em <dados do app>/atualizacao.log, para entender o que aconteceu na máquina da pessoa. */
