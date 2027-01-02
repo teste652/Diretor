@@ -135,6 +135,8 @@ let halt: (() => void) | null = null;
 let material: Material | null = null;
 /** Quantas leituras a avaliação em andamento pede e as que já ficaram prontas: se a IA falhar no meio, "tentar de novo" continua dali. */
 let pending: { readings: number; done: Evaluation[] } = { readings: 1, done: [] };
+/** O que foi medido da última avaliação pronta com uma leitura só: dá para conferir com mais leituras sem medir outra vez. */
+let confirmable: { m: Material; id: string } | null = null;
 /** Com quantas leituras a IA confere um vídeo: em cada critério vale a nota que se repetiu. */
 export const CONFIRM_READINGS = 3;
 
@@ -500,6 +502,7 @@ async function judge(m: Material, alive: () => void, o: { readings?: number; don
   setStep('ia', DONE);
   material = null;
   pending = { readings: 1, done: [] };
+  confirmable = joined.leituras ? null : { m, id: joined.id };
   await shortFilter.refresh();
   return joined;
 }
@@ -516,6 +519,7 @@ async function evaluate(t: FilterTarget, form: FilterForm, readings = 1): Promis
   }
   material = null;
   pending = { readings: 1, done: [] };
+  confirmable = null;
   const spec = state.spec;
   const title = t.kind === 'projeto' ? session.project.name : t.kind === 'midia' ? t.media.name.replace(/\.[a-z0-9]{2,4}$/i, '') : t.kind === 'roteiro' ? t.titulo.trim() || 'Roteiro escrito' : t.url;
   const written: StepState = { state: 'skip', note: 'roteiro escrito' };
@@ -655,6 +659,17 @@ export const shortFilter = {
     return work(m.title, { preparar: DONE, medir: DONE, quadros: DONE, fala: DONE }, (alive) => judge(m, alive, { readings, done }));
   },
   canRetry: () => !!material,
+  /** A avaliação foi feita com uma leitura só e o que foi medido dela ainda está aqui: dá para conferir sem medir outra vez. */
+  canConfirm: (e: Pick<Evaluation, 'id' | 'leituras'>) => !!confirmable && !state.busy && e.id === confirmable.id && !e.leituras,
+  /** Pede à IA as leituras que faltam para a avaliação aberta e fica, em cada critério, com a nota que se repetiu. */
+  confirm(): Promise<Evaluation | null> {
+    const c = confirmable;
+    const e = state.current;
+    if (!c || !e || state.busy || e.id !== c.id || e.leituras) return Promise.resolve(null);
+    // Se a IA falhar no meio, "tentar de novo" continua das leituras prontas.
+    material = c.m;
+    return work(c.m.title, { preparar: DONE, medir: DONE, quadros: DONE, fala: DONE }, (alive) => judge(c.m, alive, { readings: CONFIRM_READINGS, done: [e] }));
+  },
   stop(): void {
     turn++;
     halt?.();

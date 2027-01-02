@@ -10,7 +10,7 @@ import { studio } from './coverStudio';
 import { updateTool } from './downloads';
 import { mediaKind } from './MediaPanel';
 import { parseScriptText, timeScript } from '../core/shortScript';
-import { type FilterStep, shortFilter, type StepState, useShortFilter } from './shortFilterStudio';
+import { CONFIRM_READINGS, type FilterStep, shortFilter, type StepState, useShortFilter } from './shortFilterStudio';
 import { useSession } from './store';
 import { Icon, showToast } from './ui';
 import './styles-dialog.css';
@@ -561,6 +561,14 @@ function Detail({ e, onDelete }: { e: Evaluation; onDelete: (x: EvaluationEntry)
           </p>
         )}
         {e.resumo && <p>{e.resumo}</p>}
+        {shortFilter.canConfirm(e) && (
+          <p className="sf-confirm">
+            <button className="btn small" title={`A IA lê o vídeo mais ${CONFIRM_READINGS - 1} vezes, sem medir de novo. Em cada critério fica a nota que se repetiu.`} onClick={() => void shortFilter.confirm()} data-testid="filter-confirm">
+              Conferir com mais {CONFIRM_READINGS - 1} leituras
+            </button>
+            <span className="hint">Uma leitura só. As notas da IA mudam um pouco de uma leitura para outra; conferir gasta cerca de {CONFIRM_READINGS} vezes mais.</span>
+          </p>
+        )}
       </div>
 
       {e.origem.tipo === 'roteiro' && (

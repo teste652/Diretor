@@ -6,7 +6,8 @@ Este arquivo registra mudanças para quem usa o Diretor e para continuar o traba
 
 - **Filtro de Vídeos Curtos, 3 leituras:** a IA pode ler o mesmo vídeo 3 vezes, com as mesmas medidas e o mesmo pedido. Em cada critério vale a nota que se repetiu, e o veredito continua sendo conta em cima dessas notas. No teste das versões 0.3.4 e 0.3.5, 16% das notas mudavam de uma rodada para a outra no mesmo vídeo, e 2 de 30 avaliações saíram com o veredito errado por causa disso.
   - A avaliação mostra, junto do veredito, **o que cada leitura deu**, e na nota em que elas discordaram, a nota de cada uma. Fica uma avaliação só guardada.
-  - Por enquanto, peça no chat da IA ("confere esse vídeo com 3 leituras"). Gasta e demora cerca de 3 vezes mais. Se a IA falhar no meio, tentar de novo continua das leituras já prontas.
+  - **Botão "Conferir com mais 2 leituras"**, junto do veredito, logo depois de avaliar: a IA lê mais duas vezes o que já foi medido, sem medir de novo, e a avaliação continua a mesma, agora com as 3 leituras. Ele aparece enquanto o Diretor está aberto na avaliação que acabou de fazer.
+  - Também dá para pedir no chat da IA ("confere esse vídeo com 3 leituras"). Gasta e demora cerca de 3 vezes mais. Se a IA falhar no meio, tentar de novo continua das leituras já prontas.
   - Para a IA: `leituras: 3` em `check_short_video` e `check_short_script`; a resposta traz `leituras` (o veredito de cada leitura e os critérios divididos).
 - **Filtro de Vídeos Curtos, critérios 0.3.5:** o Diretor passa a vir com a versão 0.3.5 do arquivo de critérios. A primeira prova é calculada pelo Diretor (a IA aponta as imagens candidatas e o tipo do hook) e a análise de roteiro escrito já funciona sem trocar arquivo.
 - **Estilo "Recorte de papel": ilustrar o que você fala** (Mídia › **Estilos** › **Recorte de papel**). Você grava falando, diz qual parte quer ver ilustrada e a IA põe a cena animada por cima, com a sua voz continuando.

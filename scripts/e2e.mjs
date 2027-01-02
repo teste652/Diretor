@@ -17191,7 +17191,7 @@ await app.close();
   await cliF.close();
   await voz(true);
 
-  // Excluir: pergunta antes; Cancelar não muda nada; vai para a Lixeira. A primeira da lista é a mais nova: a das 3 leituras.
+  // A primeira da lista é a mais nova: a das 3 leituras pedidas pelo Claude de fora.
   await T('export-top').click();
   await T('export-filter').click();
   await T('filter-source-projeto').waitFor({ timeout: 10_000 });
@@ -17207,6 +17207,30 @@ await app.close();
     /A IA leu 3 vezes\. Veredito de cada leitura: Ajustar, Refazer, Ajustar\. As leituras discordaram em H3: vale a nota que se repetiu\./.test(lidasTela ?? '') && /leituras: Passou, Faltou, Passou/.test(h3Tela ?? '') && divididasTela === 1,
     JSON.stringify({ lidasTela, h3Tela, divididasTela }),
   );
+  // O botão "Conferir com mais 2 leituras": numa avaliação de uma leitura só, feita pela tela, a IA lê mais duas vezes
+  // sem medir de novo (a IA de mentira discorda na do meio), e fica a mesma avaliação, agora com as 3 leituras.
+  await T('filter-new').click();
+  await T('filter-source-projeto').click();
+  await T('filter-public').fill('teste de leituras');
+  await T('filter-go').click();
+  await T('filter-confirm').waitFor({ timeout: 120_000 });
+  const umaLeitura = (await sf()).current;
+  const semLeituras = (await T('filter-readings').count()) === 0;
+  const antesC = { pedidos: pedidos().length, guardadas: (await sf()).entries.length };
+  await foto('6i-conferir');
+  await T('filter-confirm').click();
+  await T('filter-readings').waitFor({ timeout: 120_000 });
+  const conferida = (await sf()).current;
+  const conferidaTela = await T('filter-readings').textContent();
+  const depoisC = { pedidos: pedidos().length, guardadas: (await sf()).entries.length, botao: await T('filter-confirm').count() };
+  await foto('6j-conferida');
+  check(
+    'Filtro, botão "Conferir com mais 2 leituras": aparece na avaliação de uma leitura só, pede só as 2 leituras que faltam, sem medir de novo, e fica a mesma avaliação com as 3',
+    semLeituras && umaLeitura.leituras === undefined && conferida.id === umaLeitura.id && conferida.leituras?.total === 3 && conferida.veredito === 'ajustar' && depoisC.pedidos === antesC.pedidos + 2 && depoisC.guardadas === antesC.guardadas && depoisC.botao === 0 &&
+      /A IA leu 3 vezes\. Veredito de cada leitura: Ajustar, Refazer, Ajustar\. As leituras discordaram em H3: vale a nota que se repetiu\./.test(conferidaTela ?? ''),
+    JSON.stringify({ semLeituras, mesma: conferida.id === umaLeitura.id, leituras: conferida.leituras, antesC, depoisC, conferidaTela }),
+  );
+  // Excluir (a avaliação aberta, a que acabou de ser conferida): pergunta antes; Cancelar não muda nada; vai para a Lixeira.
   await T('filter-remove').click();
   await T('filter-delete').waitFor({ timeout: 5000 });
   const tituloF = await T('filter-delete').locator('.ph-confirm-title').textContent();
@@ -17216,7 +17240,7 @@ await app.close();
   await appF.evaluate(({ shell }) => (shell.trashItem = async (f) => void (globalThis.__lixeira = f)));
   await T('filter-delete-ok').click();
   const lixoF = await untilMs(() => appF.evaluate(() => globalThis.__lixeira), 5000).then(() => appF.evaluate(() => globalThis.__lixeira));
-  check('Filtro: excluir pergunta com o nome, Cancelar mantém, e a avaliação vai para a Lixeira', /meu reels/.test(tituloF ?? '') && ficaram === 11 && String(lixoF).endsWith(`${tres.id}.json`), JSON.stringify({ tituloF, ficaram, lixoF }));
+  check('Filtro: excluir pergunta com o nome, Cancelar mantém, e a avaliação vai para a Lixeira', (tituloF ?? '').includes(conferida.titulo) && ficaram === 12 && String(lixoF).endsWith(`${conferida.id}.json`), JSON.stringify({ tituloF, ficaram, lixoF }));
   await appF.evaluate(({ BrowserWindow }) => BrowserWindow.getAllWindows()[0].setContentSize(960, 700));
   await pageF.waitForTimeout(400);
   await foto('7-estreita');

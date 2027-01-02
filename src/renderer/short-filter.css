@@ -15,6 +15,8 @@
 .sf-ask-row { display: flex; gap: 8px; margin-top: 10px; }
 .sf-ask-row .btn + .btn { margin-left: 0; }
 .sf-verdict p.sf-why { margin-top: 4px; font-size: 12.5px; color: var(--muted); }
+.sf-verdict p.sf-confirm { display: flex; align-items: center; gap: 10px; margin-top: 10px; }
+.sf-verdict p.sf-confirm .hint { font-size: 12px; }
 .sf-notes .sf-weight { display: block; width: fit-content; margin-top: 4px; }
 .sf-spec-warnings { width: 100%; margin: 0; padding-left: 18px; color: var(--warn); line-height: 1.5; }
 .sf-changes { width: 100%; }
