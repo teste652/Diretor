@@ -1,7 +1,8 @@
 import { describe, expect, it } from 'vitest';
+import { VOLUME_MODES } from '../src/core/export';
 import { bestSettings, DEFAULT_EXPORT_SETTINGS, outputFormat } from '../src/core/exportSettings';
 import { createProject, PROJECT_FORMATS } from '../src/core/model';
-import { PHONE_FORMATS } from '../src/shared/phone';
+import { PHONE_FORMATS, PHONE_VOLUMES } from '../src/shared/phone';
 
 describe('formatos do projeto novo no celular', () => {
   it('são os do Novo projeto no computador, com os mesmos nomes e tamanhos', () => {
@@ -21,6 +22,10 @@ describe('o vídeo para baixar no celular', () => {
     const p = createProject('x', PROJECT_FORMATS[0]);
     const s = bestSettings(p, { ...DEFAULT_EXPORT_SETTINGS, quality: 'leve', draft: true });
     expect([s.quality, s.draft]).toEqual(['alta', false]);
+  });
+  it('o som tem as mesmas opções e os mesmos nomes do Exportar, com o Redes sociais primeiro', () => {
+    expect(PHONE_VOLUMES.map((v) => v.id).sort()).toEqual([...VOLUME_MODES].sort());
+    expect(PHONE_VOLUMES[0].id).toBe(DEFAULT_EXPORT_SETTINGS.volume);
   });
   it('um projeto em 4K sai em 4K', () => {
     const p = createProject('x', PROJECT_FORMATS[0]);

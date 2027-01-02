@@ -18589,7 +18589,14 @@ await app.close();
   await cel.waitForFunction(() => Math.abs(document.querySelector('video').currentTime - 1) < 0.05);
   await cel.getByTestId('phone-cover').click();
   const mesmoPonto = await cel.getByTestId('phone-cover-here').filter({ hasText: '0:01' }).waitFor({ timeout: 10_000 }).then(() => true, () => false);
-  await cel.getByTestId('phone-cover-here').click();
+  // O toque responde na hora: o botão trava e o quadro aparece no lugar da capa. Um segundo toque não pede outra.
+  const noToque = await cel.getByTestId('phone-cover-here').evaluate((b) => {
+    b.click();
+    const pic = document.querySelector('[data-testid=phone-cover-coming] img');
+    const r = { travou: b.disabled, texto: b.textContent, quadro: pic?.src.startsWith('data:image/jpeg') ?? false };
+    b.click();
+    return r;
+  });
   await cel.getByTestId('phone-cover-big').waitFor({ timeout: 60_000 });
   const capaCel = await pego('phone-cover-get');
   const arquivoCapa = join(out, 'celular-capa.jpg');
@@ -18597,9 +18604,11 @@ await app.close();
   const ladoCapa = await cel.getByTestId('phone-cover-big').evaluate(async (i) => (await i.decode(), [i.naturalWidth, i.naturalHeight]));
   await cel.screenshot({ path: join(out, 'celular-8-capa.png') });
   await cel.getByRole('button', { name: 'Fechar' }).click();
-  check('celular: a capa sai do instante escolhido, em 1080×1920, pronta para baixar', mesmoPonto && ladoCapa.join() === '1080,1920' && capaCel.nome === 'Primeiro - capa 0.01.jpg' && capaCel.tipo === 'image/jpeg', JSON.stringify({ mesmoPonto, ladoCapa, nome: capaCel.nome, tipo: capaCel.tipo, bytes: capaCel.bytes.length }));
+  check('celular: a capa responde no toque, sai do instante escolhido, em 1080×1920, e um toque repetido não faz outra', noToque.travou && noToque.texto === 'Fazendo a capa…' && noToque.quadro && (await cel.getByTestId('phone-cover-tile').count()) === 1 && mesmoPonto && ladoCapa.join() === '1080,1920' && capaCel.nome === 'Primeiro - capa 0.01.jpg' && capaCel.tipo === 'image/jpeg', JSON.stringify({ noToque, mesmoPonto, ladoCapa, nome: capaCel.nome, tipo: capaCel.tipo, bytes: capaCel.bytes.length }));
   await cel.getByTestId('phone-cover-ideas').click();
   await cel.getByTestId('phone-cover-wish').fill('com a frase bem grande');
+  await cel.getByTestId('phone-cover-more').click();
+  const quero = Number(await cel.getByTestId('phone-cover-count').innerText());
   await cel.getByTestId('phone-cover-ask').click();
   await cel.getByTestId('phone-cover-work').waitFor();
   await cel.getByTestId('phone-cover-work').waitFor({ state: 'detached', timeout: 60_000 });
@@ -18609,17 +18618,37 @@ await app.close();
   await cel.getByTestId('phone-cover-tile').last().scrollIntoViewIfNeeded();
   await cel.screenshot({ path: join(out, 'celular-9-sugestoes.png') });
   const comCapa = await estado();
-  check('celular: a IA sugere capas com o que a pessoa pediu, sem mexer no projeto', quantas >= 3 && /com a frase bem grande/.test(pediuIa?.text ?? '') && pediuIa.images === 1 && comCapa.nome === 'Primeiro' && comCapa.titulos.length === 0 && !comCapa.suja, JSON.stringify({ quantas, pedido: !!pediuIa, comCapa }));
+  check('celular: a IA sugere quantas capas a pessoa quis, com o que ela pediu, sem mexer no projeto', quero === 4 && quantas === 1 + quero && /exatamente 4 capas/.test(pediuIa?.text ?? '') && /com a frase bem grande/.test(pediuIa?.text ?? '') && pediuIa.images === 1 && comCapa.nome === 'Primeiro' && comCapa.titulos.length === 0 && !comCapa.suja, JSON.stringify({ quero, quantas, pedido: !!pediuIa, comCapa }));
+
+  // Ajustar: um detalhe de uma capa, em palavras. A de antes fica.
+  await cel.getByTestId('phone-cover-tile').first().click();
+  await cel.getByTestId('phone-cover-fix').click();
+  await cel.getByTestId('phone-cover-fix-text').fill('completa 1 milhão');
+  await cel.getByTestId('phone-cover-fix-go').click();
+  await cel.getByTestId('phone-cover-work').waitFor();
+  await cel.getByTestId('phone-cover-work').waitFor({ state: 'detached', timeout: 60_000 });
+  // A capa nova abre sozinha.
+  await cel.locator('.sheet').getByTestId('phone-cover-fix').waitFor();
+  await cel.locator('.sheet').getByRole('button', { name: 'Fechar' }).click();
+  const comAjuste = await cel.getByTestId('phone-cover-tile').count();
+  const pediuAjuste = readFileSync(iaCel, 'utf8').trim().split('\n').map((l) => JSON.parse(l)).filter((l) => l.capa).pop();
+  check('celular: Ajustar faz uma capa nova com o detalhe pedido e deixa a de antes', comAjuste === quantas + 1 && /^A pessoa já tem uma capa.*completa 1 milhão/.test(pediuAjuste?.text ?? ''), JSON.stringify({ quantas, comAjuste, pedido: pediuAjuste?.text.slice(0, 160) }));
 
   // O vídeo em alta qualidade, gerado quando a pessoa pede.
   await cel.getByRole('button', { name: 'Voltar' }).click();
   await pc.evaluate(() => window.__diretor.exportQueue.setPrefs({ quality: 'leve' }));
   await cel.getByTestId('phone-final').click();
-  const qual = await cel.getByTestId('phone-final-what').innerText();
+  await cel.getByTestId('phone-volume-original').click();
   await cel.screenshot({ path: join(out, 'celular-10-qualidade.png') });
+  // O celular do teste é uma janela do Electron: o que desce chega na sessão dela.
+  await aparelho.evaluate(({ session }) => {
+    globalThis.desceram = [];
+    session.fromPartition('persist:celular').on('will-download', (e, item) => (e.preventDefault(), globalThis.desceram.push(item.getFilename())));
+  });
   await cel.getByTestId('phone-final-go').click();
-  await cel.getByTestId('phone-final-ready').click({ timeout: 90_000 });
-  await cel.getByTestId('phone-final-get').waitFor();
+  await cel.getByTestId('phone-saved-video').waitFor({ timeout: 90_000 });
+  const nomeDesceu = await untilMs(() => aparelho.evaluate(() => globalThis.desceram.length), 10_000).then(() => aparelho.evaluate(() => globalThis.desceram.join()));
+  await cel.getByTestId('phone-saved-video').click();
   const alta = await pego('phone-final-get');
   const arquivoAlta = join(out, 'celular-alta.mp4');
   writeFileSync(arquivoAlta, Buffer.from(alta.bytes));
@@ -18627,7 +18656,50 @@ await app.close();
   await cel.screenshot({ path: join(out, 'celular-10-baixar.png') });
   await cel.locator('.sheet').getByRole('button', { name: 'Fechar' }).click();
   await pc.evaluate(() => window.__diretor.exportQueue.setPrefs({ quality: 'alta' }));
-  check('celular: o vídeo em alta qualidade sai do projeto e baixa com o nome dele', alta.nome === 'Primeiro.mp4' && /Melhor qualidade: 1080×1920/.test(qual) && /Video: h264.* 1080x1920/.test(ficha) && /Audio: aac/.test(ficha) && /Duration: 00:00:03/.test(ficha), JSON.stringify({ qual, nome: alta.nome, bytes: alta.bytes.length, ficha: /Video: .*/.exec(ficha)?.[0] }));
+  check('celular: um toque em Baixar gera o vídeo na melhor qualidade, com o som escolhido, e ele desce sozinho com o nome do projeto', alta.nome === 'Primeiro - Original.mp4' && nomeDesceu === alta.nome && /Video: h264.* 1080x1920/.test(ficha) && /Audio: aac/.test(ficha) && /Duration: 00:00:03/.test(ficha), JSON.stringify({ nomeDesceu, nome: alta.nome, bytes: alta.bytes.length, ficha: /Video: .*/.exec(ficha)?.[0] }));
+
+  // Baixados: os três pontinhos pausam, continuam, cancelam e excluem.
+  const irAoProjeto = async () => {
+    await cel.evaluate(() => void (location.hash = ''));
+    await primeiro().click();
+    await cel.getByTestId('phone-video').waitFor();
+  };
+  const naSaida = () => pc.evaluate(() => window.__diretor.exportQueue.items().map((i) => ({ state: i.state, frame: i.frame })));
+  await irAoProjeto();
+  await cel.getByTestId('phone-final').click();
+  await cel.getByTestId('phone-volume-confortavel').click();
+  await cel.getByTestId('phone-final-go').click();
+  await pc.waitForFunction(() => window.__diretor.exportQueue.items().some((i) => i.state === 'running' && i.frame > 2), null, { timeout: 60_000 });
+  await cel.getByTestId('phone-saved-job').getByTestId('phone-more-menu').click();
+  await cel.getByTestId('phone-job-pause').click();
+  await pc.waitForFunction(() => window.__diretor.phoneStudio.get().info.tasks.some((t) => t.job.paused), null, { timeout: 15_000 });
+  await pc.waitForTimeout(900);
+  const parada1 = await naSaida();
+  await pc.waitForTimeout(1200);
+  const parada2 = await naSaida();
+  await cel.getByTestId('phone-saved-job').filter({ hasText: 'Pausado' }).waitFor({ timeout: 10_000 });
+  await cel.screenshot({ path: join(out, 'celular-10-pausado.png') });
+  await cel.getByTestId('phone-saved-job').click();
+  await cel.getByTestId('phone-job-pause').click();
+  await pc.waitForFunction((f) => window.__diretor.exportQueue.items().some((i) => i.state === 'running' && i.frame > f), parada2[0]?.frame ?? 0, { timeout: 15_000 });
+  await cel.getByTestId('phone-saved-job').click();
+  await cel.getByTestId('phone-job-cancel').click();
+  const sumiu = await cel.getByTestId('phone-saved-job').waitFor({ state: 'detached', timeout: 2_000 }).then(() => true, () => false);
+  const parouTudo = await pc.waitForFunction(() => !window.__diretor.exportQueue.items().length && !window.__diretor.phoneStudio.get().info.tasks.length && !window.__diretor.phoneStudio.get().current, null, { timeout: 20_000 }).then(() => true, () => false);
+  check('celular: um vídeo sendo feito pausa no quadro em que está, continua dele e cancela sem deixar erro', parada1.length === 1 && JSON.stringify(parada1) === JSON.stringify(parada2) && sumiu && parouTudo && (await cel.getByTestId('phone-saved-bad').count()) === 0, JSON.stringify({ parada1, parada2, sumiu, parouTudo }));
+  await cel.getByTestId('phone-saved-video').click();
+  await cel.getByTestId('phone-saved-delete').click();
+  await cel.getByTestId('phone-saved-delete').click();
+  await cel.getByTestId('phone-saved-covers').click();
+  const capasAntes = await cel.getByTestId('phone-saved-cover').count();
+  await cel.getByTestId('phone-saved-cover').first().click();
+  await cel.getByTestId('phone-cover-delete').click();
+  await cel.getByTestId('phone-cover-delete').click();
+  const nuvemCapas = () => [...nuvem.bucket.files.keys()].filter((k) => /^cover\/.*-p\.jpg$/.test(k)).length;
+  const limpou = await untilMs(() => ![...nuvem.bucket.files.keys()].some((k) => k.startsWith('final/')) && nuvemCapas() === capasAntes - 1, 15_000);
+  await cel.screenshot({ path: join(out, 'celular-10-capas.png') });
+  check('celular: Excluir, com um segundo toque, tira o vídeo e a capa da lista e da nuvem', limpou && capasAntes >= 4 && (await cel.getByTestId('phone-saved-cover').count()) === capasAntes - 1, JSON.stringify({ capasAntes, nuvem: nuvemCapas() }));
+  await irAoProjeto();
 
   // Por áudio: as marcações vão para o Claude de fora, que edita sem ninguém aceitar e manda o vídeo novo para o celular.
   const marcarSo = async (at) => {
@@ -18695,9 +18767,8 @@ await app.close();
   await cel.getByTestId('phone-new-name').fill('Viagem');
   await cel.getByTestId('phone-new-general').fill('Um vídeo curto da viagem, aos poucos');
   await cel.getByTestId('phone-format-16x9').click();
-  const longo = await cel.getByTestId('phone-new-about').innerText();
   await cel.getByTestId('phone-format-9x16').click();
-  check('celular: o projeto novo tem os formatos do computador', /1920×1080/.test(longo) && /1080×1920/.test(await cel.getByTestId('phone-new-about').innerText()) && (await cel.locator('.formats b').allInnerTexts()).join() === '9:16,16:9,9:16 com 4:3,1:1,4:5', longo);
+  check('celular: o projeto novo tem os formatos do computador', (await cel.locator('.formats b').allInnerTexts()).join() === '9:16,16:9,9:16 com 4:3,1:1,4:5');
   const daGaleria = join(out, 'celular-galeria.mp4');
   copyFileSync(src, daGaleria);
   await cel.getByTestId('phone-new-input').setInputFiles([daGaleria, arquivoCapa]);
@@ -18767,6 +18838,51 @@ await app.close();
     'celular: cortar o começo e um pedaço, com um efeito pronto, sai sem a IA e volta como versão nova',
     pulou >= 1 && pulou < 2.5 && cortou && /Fita VHS/.test(dito) && Math.abs(novoTempo - 7) < 0.1 && noProjeto.nome === 'Viagem' && JSON.stringify(noProjeto.efeitos) === '[[0,7]]' && !noProjeto.suja && readFileSync(iaCel, 'utf8').length === iaAntes,
     JSON.stringify({ pulou, cortou, dito, novoTempo, noProjeto }),
+  );
+
+  // Música: um arquivo do celular entra no ponto escolhido, com barra e volume próprios. Só o som muda: a imagem é a mesma, sem gerar o vídeo de novo.
+  const musicaCel = join(out, 'celular-musica.mp3');
+  spawnSync(FFMPEG, ['-y', '-loglevel', 'error', '-f', 'lavfi', '-i', 'sine=frequency=440:duration=20', musicaCel]);
+  const imagemDe = () => {
+    const key = [...nuvem.bucket.files.keys()].filter((k) => k.startsWith(`video/${idViagem}/`) && k.endsWith('.mp4')).sort((a, b) => Number(/(\d+)\.mp4$/.exec(a)[1]) - Number(/(\d+)\.mp4$/.exec(b)[1])).pop();
+    const f = join(out, 'celular-leve.mp4');
+    writeFileSync(f, nuvem.bucket.files.get(key));
+    return { key, md5: spawnSync(FFMPEG, ['-loglevel', 'error', '-i', f, '-map', '0:v', '-c', 'copy', '-f', 'md5', '-'], { encoding: 'utf8' }).stdout.trim() };
+  };
+  const idViagem = await cel.evaluate(() => location.hash.split('/')[1]);
+  const somDoProjeto = () => pc.evaluate(() => {
+    const p = window.__diretor.session.project;
+    const t = p.tracks.find((x) => x.kind === 'audio');
+    return { musicas: p.clips.filter((c) => c.kind === 'audio' && c.trackId === t?.id).map((c) => ({ start: c.start, duration: c.duration, db: (t.gainDb ?? 0) + (c.props.volume?.value ?? 0), muda: !!c.muted })), video: p.tracks.filter((x) => x.kind === 'video').map((x) => x.gainDb) };
+  });
+  const nivel = (id, v) => cel.getByTestId(id).evaluate((e, v) => { e.value = v; e.dispatchEvent(new Event('input', { bubbles: true })); e.dispatchEvent(new Event('change', { bubbles: true })); }, v);
+  const imagemAntes = imagemDe();
+  await cel.getByTestId('phone-more').click();
+  await cel.getByTestId('phone-music').click();
+  await irPara(2);
+  await cel.getByTestId('phone-music-add').click();
+  await cel.getByTestId('phone-music-file').setInputFiles(musicaCel);
+  await cel.getByTestId('phone-music-level').waitFor();
+  await nivel('phone-music-level', 30);
+  await nivel('phone-video-level', 50);
+  await cel.screenshot({ path: join(out, 'celular-22-musica.png') });
+  await cel.getByTestId('phone-cut-go').click();
+  const pos = await naTela('Pus celular-musica');
+  const comMusica = await somDoProjeto();
+  await baixado();
+  const imagemDepois = imagemDe();
+  await cel.getByTestId('phone-more').click();
+  await cel.getByTestId('phone-song').click();
+  await nivel('phone-music-level', 100);
+  await cel.getByTestId('phone-cut-go').click();
+  const mudou = await naTela('ficou em 100%');
+  const maisAlta = await somDoProjeto();
+  await baixado();
+  const perto = (a, b) => Math.abs(a - b) < 0.11;
+  check(
+    'celular: a música entra no ponto escolhido, com o volume dela e o do vídeo, e só o som do vídeo é refeito',
+    pos && mudou && comMusica.musicas.length === 1 && comMusica.musicas[0].start === 2 && perto(comMusica.musicas[0].duration, 5) && perto(comMusica.musicas[0].db, 40 * Math.log10(0.3)) && perto(comMusica.video[0], 40 * Math.log10(0.5)) && maisAlta.musicas.length === 1 && perto(maisAlta.musicas[0].db, 0) && imagemAntes.key !== imagemDepois.key && !!imagemAntes.md5 && imagemAntes.md5 === imagemDepois.md5,
+    JSON.stringify({ pos, mudou, comMusica, maisAlta, imagemAntes, imagemDepois }),
   );
 
   // Só com um link, sem pedido: o vídeo baixa no notebook, e o projeto já chega com o vídeo leve, sem a IA.

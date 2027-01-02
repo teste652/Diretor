@@ -15,19 +15,20 @@ export interface PhoneMark {
  * edit: editar; video: gerar o vídeo leve de como o projeto está; restore: voltar para uma versão guardada;
  * cover: a capa de um instante; covers: as capas que a IA sugere; final: o vídeo em alta qualidade, para baixar;
  * talk: as marcações que o Claude de fora lê (a pessoa explica por áudio, no chat dele);
- * create: um projeto novo, com o que a pessoa mandou do celular; quick: cortes e um efeito pronto, sem a IA.
+ * create: um projeto novo, com o que a pessoa mandou do celular; quick: cortes e um efeito pronto, sem a IA;
+ * control: pausar, continuar ou cancelar um vídeo que está sendo gerado, ou excluir um vídeo ou uma capa da caixa.
  */
-export type PhoneRequestKind = 'edit' | 'video' | 'restore' | 'cover' | 'covers' | 'final' | 'talk' | 'create' | 'quick';
+export type PhoneRequestKind = 'edit' | 'video' | 'restore' | 'cover' | 'covers' | 'final' | 'talk' | 'create' | 'quick' | 'control';
 /** Os que não mexem no projeto: andam mesmo com o "Editar sozinho" desligado, e o celular continua marcando. */
 export const PHONE_SIDE: readonly PhoneRequestKind[] = ['cover', 'covers', 'final'];
 
 /** Os formatos de um projeto criado no celular: os mesmos do Novo projeto no computador (PROJECT_FORMATS; um teste confere). */
 export const PHONE_FORMATS = [
-  { id: '9x16', ratio: '9:16', label: 'Vídeo curto', hint: 'Em pé, 1080×1920: TikTok, Reels e Shorts.', width: 1080, height: 1920 },
-  { id: '16x9', ratio: '16:9', label: 'YouTube', hint: 'Vídeo longo, deitado, 1920×1080: YouTube, computador e TV.', width: 1920, height: 1080 },
-  { id: '4x3', ratio: '9:16 com 4:3', label: 'Curto em 4:3', hint: 'Sai em 1080×1920, com o quadro 4:3 em cima e o resto preto.', width: 1440, height: 1080 },
-  { id: '1x1', ratio: '1:1', label: 'Quadrado', hint: 'Quadrado, 1080×1080: feed do Instagram e do LinkedIn.', width: 1080, height: 1080 },
-  { id: '4x5', ratio: '4:5', label: 'Retrato', hint: 'Em pé, 1080×1350: feed, ocupa mais tela no celular.', width: 1080, height: 1350 },
+  { id: '9x16', ratio: '9:16', label: 'Vídeo curto', width: 1080, height: 1920 },
+  { id: '16x9', ratio: '16:9', label: 'YouTube', width: 1920, height: 1080 },
+  { id: '4x3', ratio: '9:16 com 4:3', label: 'Curto em 4:3', width: 1440, height: 1080 },
+  { id: '1x1', ratio: '1:1', label: 'Quadrado', width: 1080, height: 1080 },
+  { id: '4x5', ratio: '4:5', label: 'Retrato', width: 1080, height: 1350 },
 ] as const;
 /** Os efeitos prontos do celular: poucos, e todos com um toque. `zoom`: nos cortes; os outros são modelos da galeria do Diretor. */
 export const PHONE_EFFECTS = [
@@ -39,6 +40,38 @@ export const PHONE_EFFECTS = [
   { id: 'filme-super8', label: 'Super 8' },
   { id: 'filme-pb', label: 'Preto e branco' },
 ] as const;
+/** O som do vídeo para baixar: os mesmos da tela Exportar (VOLUME_CHOICES; um teste confere). O primeiro é o de sempre. */
+export const PHONE_VOLUMES = [
+  { id: 'redes', label: 'Redes sociais' },
+  { id: 'confortavel', label: 'Confortável' },
+  { id: 'original', label: 'Original' },
+] as const;
+export type PhoneVolume = (typeof PHONE_VOLUMES)[number]['id'];
+/** O volume no celular vai de 0 a isto: 100 é o som como veio (as contas em dB ficam em src/core/phoneSound.ts). */
+export const PHONE_MAX_LEVEL = 150;
+/** Músicas novas por vez. */
+export const PHONE_MAX_ADDS = 3;
+/** Uma música do projeto, para a barra dela no celular. */
+export interface PhoneMusic {
+  id: string;
+  name: string;
+  start: number;
+  duration: number;
+  level: number;
+  /** Que segundo dela toca no começo, e quanto ela dura inteira. Sem isto, ela está em pedaços: só o volume e tirar. */
+  from?: number;
+  total?: number;
+}
+/** O que a pessoa mudou no som. */
+export interface PhoneSoundEdit {
+  /** O volume do som do vídeo. */
+  video?: number;
+  set?: { id: string; level?: number; start?: number; from?: number; gone?: true }[];
+  /** Músicas novas: um arquivo do celular (em material/), uma dos Meus sons, ou um link. */
+  add?: { file?: string; mine?: string; link?: string; name?: string; start: number; from?: number; level: number }[];
+}
+export const PHONE_ACTS = ['pause', 'resume', 'cancel', 'delete'] as const;
+export type PhoneAct = (typeof PHONE_ACTS)[number];
 /** O "projeto" de um pedido que ainda vai criar o dele. */
 export const PHONE_NEW = 'novo';
 
@@ -62,6 +95,9 @@ export interface PhoneRequest {
   marks?: PhoneMark[];
   /** Pedido para o vídeo todo; covers: o que a pessoa quer na capa. */
   general?: string;
+  /** covers: quantas; ou a capa que a pessoa quer ajustar (o pedido dela vem em `general`). */
+  count?: number;
+  fix?: string;
   /** cover: o instante do vídeo, e se a legenda fica. */
   time?: number;
   captions?: boolean;
@@ -70,11 +106,18 @@ export interface PhoneRequest {
   /** quick: os trechos que saem do vídeo, e um efeito pronto (sem from e to: no vídeo todo). */
   cuts?: [number, number][];
   fx?: { id: string; from?: number; to?: number };
+  /** quick: a música e os volumes. */
+  sound?: PhoneSoundEdit;
   /** create: o nome, o tamanho e o material. */
   name?: string;
   format?: string;
   files?: PhoneFile[];
   link?: string;
+  /** final: como o som sai. */
+  volume?: PhoneVolume;
+  /** control: o que fazer com qual pedido, vídeo ou capa. */
+  target?: string;
+  act?: PhoneAct;
   /** edit que nasceu de um create: o material já está na linha do tempo, sem edição nenhuma. */
   fresh?: boolean;
 }
@@ -121,6 +164,10 @@ export interface PhoneJob {
   /** create: o nome do projeto que vai nascer. */
   name?: string;
   fresh?: boolean;
+  /** final: o som pedido, a versão do vídeo, e se a pessoa pausou. */
+  volume?: PhoneVolume;
+  of?: number;
+  paused?: boolean;
   /** O que a IA já fez nesta edição, e uma imagem de como está ficando (/api/cover/<projeto>/agora.jpg?v=<shot.v>, no instante `at`). */
   log?: string[];
   shot?: { v: number; at: number };
@@ -154,6 +201,8 @@ export interface PhoneCover {
   /** A frase da capa, e por que a IA escolheu. */
   text?: string;
   why?: string;
+  /** Como ela foi montada (fica no computador, para um ajuste partir daqui). */
+  look?: { hide: string[]; lines?: { text: string; color: string }[]; place?: 'cima' | 'meio' | 'baixo' };
 }
 
 /** O vídeo em alta qualidade na caixa: /api/final/<projeto>/<id>.mp4. */
@@ -162,6 +211,7 @@ export interface PhoneFinal {
   version: number;
   at: number;
   bytes: number;
+  volume?: PhoneVolume;
 }
 
 export interface PhoneProject {
@@ -178,10 +228,8 @@ export interface PhoneProject {
   /** O projeto mudou no computador depois do vídeo da versão de agora. */
   changed?: boolean;
   versions: PhoneVersion[];
-  /** Como sai o vídeo para baixar, na melhor qualidade. */
-  out?: { width: number; height: number; fps: number };
-  /** O projeto usa o Rastro ao andar, que o vídeo leve não mostra. */
-  trail?: boolean;
+  /** O volume do som do vídeo (sem ele, o vídeo não tem som) e as músicas. */
+  sound?: { video?: number; music?: PhoneMusic[] };
   /** O pedido em andamento ou na fila. */
   job?: PhoneJob;
   /** O último que terminou. */
@@ -189,7 +237,8 @@ export interface PhoneProject {
   /** Tem legenda (a capa sai sem ela, e a pessoa pode pôr de volta). */
   captions?: boolean;
   covers?: PhoneCover[];
-  final?: PhoneFinal;
+  /** Os vídeos em alta qualidade que estão na caixa, do mais novo para o mais antigo. */
+  finals?: PhoneFinal[];
   /** Capas e vídeo final na fila ou sendo feitos, e o último deles que não deu certo (ou veio com um recado). */
   side?: PhoneJob[];
   sideLast?: PhoneJob;
@@ -204,6 +253,8 @@ export interface PhoneState {
   alone: boolean;
   /** Os estilos guardados no Diretor. */
   styles: string[];
+  /** As músicas dos Meus sons. */
+  sounds?: { id: string; name: string; secs: number }[];
   projects: PhoneProject[];
   /** Projetos que ainda estão sendo criados, e o último que não deu certo. */
   creating?: PhoneJob[];
@@ -228,6 +279,8 @@ export const PHONE_MAX_NAME = 80;
 /** O material de um projeto novo: quantos arquivos, e quanto cabe na caixa até o computador buscar. */
 export const PHONE_MAX_FILES = 20;
 export const PHONE_MAX_MATERIAL = 1_500_000_000;
+/** Quantas capas a pessoa pode pedir à IA de uma vez. */
+export const PHONE_MAX_COVERS = 6;
 /** As partes em que o celular manda um arquivo (o R2 pede 5 MB no mínimo). */
 export const PHONE_PART = 8 << 20;
 export const PHONE_FILE = /^f\d{1,2}\.(?:mp4|mov|m4v|webm|mkv|3gp|jpg|jpeg|png|webp|mp3|m4a|aac|wav|ogg|opus)$/;
@@ -239,6 +292,28 @@ export const PHONE_ID = /^[A-Za-z0-9_-]{4,64}$/;
 
 const text = (v: unknown, max: number): string => (typeof v === 'string' ? v.replace(/\r\n?/g, '\n').trim().slice(0, max) : '');
 const version = (v: unknown): number | undefined => (Number.isInteger(v) && (v as number) >= 1 && (v as number) < 1e6 ? (v as number) : undefined);
+
+const seconds = (x: unknown): number => (typeof x === 'number' && x >= 0 && x < 86_400 ? Math.round(x * 1000) / 1000 : NaN);
+const level = (x: unknown): number => (typeof x === 'number' && x >= 0 && x <= PHONE_MAX_LEVEL ? Math.round(x) : NaN);
+const num = <K extends string>(key: K, n: number): Partial<Record<K, number>> => (Number.isNaN(n) ? {} : ({ [key]: n } as Record<K, number>));
+function cleanSound(raw: unknown): PhoneSoundEdit | undefined {
+  const s = raw as PhoneSoundEdit | null | undefined;
+  if (!s || typeof s !== 'object') return undefined;
+  const set = (Array.isArray(s.set) ? s.set.slice(0, 50) : []).flatMap((x): NonNullable<PhoneSoundEdit['set']> => {
+    if (typeof x?.id !== 'string' || !x.id || x.id.length > 80) return [];
+    const r = { id: x.id, ...num('level', level(x.level)), ...num('start', seconds(x.start)), ...num('from', seconds(x.from)), ...(x.gone === true ? { gone: true as const } : {}) };
+    return Object.keys(r).length > 1 ? [r] : [];
+  });
+  const add = (Array.isArray(s.add) ? s.add.slice(0, PHONE_MAX_ADDS) : []).flatMap((x): NonNullable<PhoneSoundEdit['add']> => {
+    const start = seconds(x?.start);
+    const link = text(x?.link, 2000);
+    const from = typeof x?.file === 'string' && PHONE_FILE.test(x.file) ? { file: x.file } : typeof x?.mine === 'string' && PHONE_ID.test(x.mine) ? { mine: x.mine } : /^https?:\/\/\S+$/i.test(link) ? { link } : null;
+    const name = text(x?.name, 120);
+    return from && !Number.isNaN(start) ? [{ ...from, start, level: num('level', level(x.level)).level ?? 50, ...num('from', seconds(x.from)), ...(name ? { name } : {}) }] : [];
+  });
+  const r = { ...num('video', level(s.video)), ...(set.length ? { set } : {}), ...(add.length ? { add } : {}) };
+  return Object.keys(r).length ? r : undefined;
+}
 
 /** Confere um pedido vindo do celular (na caixa e de novo no computador: ele vem da internet). null: não vale. */
 export function cleanPhoneRequest(raw: unknown, at: number): PhoneRequest | null {
@@ -255,17 +330,26 @@ export function cleanPhoneRequest(raw: unknown, at: number): PhoneRequest | null
   }
   if (r.kind === 'covers') {
     const wish = text(r.general, PHONE_MAX_TEXT);
-    return { ...base, kind: 'covers', ...(v ? { version: v } : {}), ...(wish ? { general: wish } : {}) };
+    const count = Number(r.count);
+    return { ...base, kind: 'covers', ...(v ? { version: v } : {}), ...(Number.isInteger(count) && count >= 1 && count <= PHONE_MAX_COVERS ? { count } : {}), ...(wish && typeof r.fix === 'string' && PHONE_ID.test(r.fix) ? { fix: r.fix } : {}), ...(wish ? { general: wish } : {}) };
   }
   if (r.kind === 'quick') {
-    const time = (x: unknown): number => (typeof x === 'number' && x >= 0 && x < 86_400 ? Math.round(x * 1000) / 1000 : NaN);
-    const cuts = (Array.isArray(r.cuts) ? r.cuts.slice(0, PHONE_MAX_CUTS) : []).map((c): [number, number] => [time(c?.[0]), time(c?.[1])]).filter(([a, b]) => b > a);
+    const cuts = (Array.isArray(r.cuts) ? r.cuts.slice(0, PHONE_MAX_CUTS) : []).map((c): [number, number] => [seconds(c?.[0]), seconds(c?.[1])]).filter(([a, b]) => b > a);
     const f = r.fx as PhoneRequest['fx'] | undefined;
-    const [from, to] = [time(f?.from), time(f?.to)];
+    const [from, to] = [seconds(f?.from), seconds(f?.to)];
     const fx = PHONE_EFFECTS.some((e) => e.id === f?.id) ? { id: f!.id, ...(to > from ? { from, to } : {}) } : undefined;
-    return v && (cuts.length || fx) ? { ...base, kind: 'quick', version: v, ...(cuts.length ? { cuts } : {}), ...(fx ? { fx } : {}) } : null;
+    const sound = cleanSound(r.sound);
+    const files = (sound?.add ?? []).flatMap((x): PhoneFile[] => (x.file ? [{ file: x.file, name: x.name ?? x.file }] : []));
+    return v && (cuts.length || fx || sound) ? { ...base, kind: 'quick', version: v, ...(sound ? { sound } : {}), ...(files.length ? { files } : {}), ...(cuts.length ? { cuts } : {}), ...(fx ? { fx } : {}) } : null;
   }
-  if (r.kind === 'final') return { ...base, kind: 'final', ...(v ? { version: v } : {}) };
+  if (r.kind === 'final') {
+    const volume = PHONE_VOLUMES.find((x) => x.id === r.volume)?.id;
+    return { ...base, kind: 'final', ...(v ? { version: v } : {}), ...(volume ? { volume } : {}) };
+  }
+  if (r.kind === 'control') {
+    const act = PHONE_ACTS.find((x) => x === r.act);
+    return act && typeof r.target === 'string' && PHONE_ID.test(r.target) ? { ...base, kind: 'control', act, target: r.target } : null;
+  }
   if (r.kind === 'create') {
     const name = text(r.name, PHONE_MAX_NAME).replace(/\s+/g, ' ');
     const general = text(r.general, PHONE_MAX_GENERAL);

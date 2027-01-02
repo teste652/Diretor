@@ -5,6 +5,7 @@ import { volumeMode } from '../core/export';
 import { bestSettings } from '../core/exportSettings';
 import { projectDuration, parseProject, type Project } from '../core/model';
 import { isHiccup, isLimit, lightVideo, phoneLabel, phoneMessage, phoneShown, phoneTagName, readAnswers } from '../core/phoneAsk';
+import { mySoundRef } from '../core/mySounds';
 import type { PhoneInfo, PhoneTask } from '../main/phone';
 import { PHONE_SIDE, type PhoneAnswer } from '../shared/phone';
 import { activity } from './activity';
@@ -18,8 +19,9 @@ import { exportQueue } from './exportQueue';
 import { flush, openSaved, projects, refresh, samePath } from './projects';
 import { quickOps } from '../core/phoneQuick';
 import { createFromPhone } from './phoneCreate';
-import { coverAt, coverIdeas, liveShot, type MadeCover } from './phoneCover';
+import { coverAt, coverFix, coverIdeas, liveShot, type MadeCover } from './phoneCover';
 import { playback, session } from './store';
+import { importSound, importSoundFile, importSoundLink } from './sounds';
 import { voice } from './voice';
 
 export interface PhoneView {
@@ -39,11 +41,11 @@ function set(patch: Partial<PhoneView>): void {
 }
 
 /** Parado há este tanto, o Diretor pode trocar de projeto (ou, no mesmo projeto, começar). */
-export const phoneTimes = { otherProject: 120_000, sameProject: 20_000, cover: 4_000, auto: 5 * 60_000, outside: 3 * 60_000, retryLimit: 20 * 60_000, retryHiccup: 60_000, shot: 6_000, giveUp: 60 * 60_000 };
+export const phoneTimes = { otherProject: 120_000, sameProject: 20_000, cover: 4_000, auto: 5 * 60_000, outside: 3 * 60_000, pause: 10 * 60_000, retryLimit: 20 * 60_000, retryHiccup: 60_000, shot: 6_000, giveUp: 60 * 60_000 };
 
-/** Parado no meio: pela pessoa, porque o projeto na tela mudou, ou porque o pedido saiu da fila. */
+/** Parado no meio: pela pessoa, porque o projeto na tela mudou, ou porque estava pausado e o computador precisou fazer outra coisa. */
 class Stopped extends Error {
-  constructor(readonly why: 'person' | 'switched') {
+  constructor(readonly why: 'person' | 'switched' | 'paused') {
     super(why);
   }
 }
@@ -94,9 +96,9 @@ const pathOf = (t: PhoneTask): string => projects.get().items.find((i) => i.id =
 async function tick(): Promise<void> {
   if (busy || !view.info?.connected) return;
   const now = Date.now();
-  const ready = view.info.tasks.filter((t) => (!t.job.retryAt || t.job.retryAt <= now) && (view.info!.alone || free(t)));
+  const ready = view.info.tasks.filter((t) => !t.job.paused && (!t.job.retryAt || t.job.retryAt <= now) && (view.info!.alone || free(t)));
   // A capa e o vídeo para baixar passam na frente de uma edição que ainda espera.
-  const task = (forced && view.info.tasks.find((t) => t.job.id === forced)) || ready.find((t) => PHONE_SIDE.includes(t.job.kind)) || ready[0];
+  const task = (forced && view.info.tasks.find((t) => t.job.id === forced && !t.job.paused)) || ready.find((t) => PHONE_SIDE.includes(t.job.kind)) || ready[0];
   if (!task) {
     if (view.waiting) set({ waiting: null });
     return advance();
@@ -231,7 +233,8 @@ async function run(t: PhoneTask): Promise<void> {
         // Os tempos valem para o vídeo que a pessoa viu: noutra versão, cortariam o lugar errado.
         if (start !== t.request.version) throw new Error('O projeto mudou no notebook depois do vídeo que você viu. Veja o vídeo novo e corte de novo.');
         await step({ step: 'editing' });
-        const { ops, note } = quickOps(session.project, t.request);
+        const added = await bringMusic(t, here);
+        const { ops, note } = quickOps(session.project, t.request, added);
         const r = session.dispatch(ops, `Do celular: ${phoneLabel(t.request)}`);
         if (!r.ok) throw new Error(r.message);
         said = { note };
@@ -246,7 +249,9 @@ async function run(t: PhoneTask): Promise<void> {
     if (!(await ok(api().phoneHasVideo(project, version)))) {
       await step({ step: 'rendering', percent: 0 });
       const copy = await stored(version);
-      await render(copy, await lightOutput(copy), (percent) => void step({ step: 'rendering', percent }), () => !!t.auto && !activity.idleFor(1500));
+      const { sound, cuts, fx } = t.request;
+      const quick = kind === 'quick' && !!sound && !cuts && !fx && !!base && (await onlySound(project, base, copy, stored));
+      if (!quick) await render(copy, await lightOutput(copy), (percent) => void step({ step: 'rendering', percent }), () => !!t.auto && !activity.idleFor(1500));
       await step({ step: 'sending' });
       await ok(api().phoneSend(project, version));
     }
@@ -268,22 +273,54 @@ async function run(t: PhoneTask): Promise<void> {
   }
 }
 
+/** As músicas novas do pedido na Mídia do projeto aberto, na ordem dele. */
+async function bringMusic(t: PhoneTask, here: () => void): Promise<{ id: string; name: string; duration: number }[]> {
+  const add = t.request.sound?.add ?? [];
+  const got = add.some((x) => x.file) ? await ok(api().phoneMaterial(t.job.id)) : { paths: [], missing: [] };
+  if (got.missing.length) throw new Error('A música não chegou inteira ao notebook. Mande de novo.');
+  let sent = 0;
+  const out: { id: string; name: string; duration: number }[] = [];
+  for (const x of add) {
+    here();
+    const r = x.mine ? await importSound(mySoundRef(x.mine)) : x.link ? await importSoundLink(x.link, here) : await importSoundFile(got.paths[sent++], x.name ?? 'Música');
+    if ('error' in r) throw new Error(`A música não entrou: ${r.error}`);
+    out.push({ id: r.mediaId, name: r.name, duration: r.duration });
+  }
+  here();
+  return out;
+}
+
+/** Só o som mudou: troca o som do vídeo leve da versão `from`, sem desenhar os quadros de novo. false: não deu, faz inteiro. */
+async function onlySound(project: string, from: number, now: Project, stored: (n: number) => Promise<Project>): Promise<boolean> {
+  try {
+    if (!(await ok(api().phoneHasVideo(project, from))) || Math.abs(projectDuration(await stored(from)) - projectDuration(now)) > 0.01) return false;
+    await render(now, { ...(await lightOutput(now)), content: 'audio', audioFormat: 'wav' }, () => undefined);
+    await ok(api().phoneSound(project, from));
+    return true;
+  } catch (e) {
+    if (e instanceof Stopped) throw e;
+    return false;
+  }
+}
+
 /** Capas e o vídeo em alta qualidade: saem de uma cópia do projeto, e o que está aberto no Diretor não muda. */
 async function runSide(t: PhoneTask): Promise<void> {
   const { id, project: where, kind } = t.job;
   const r = t.request;
   const step = (patch: Parameters<ReturnType<typeof api>['phoneStep']>[1]) => api().phoneStep(id, patch);
   const ctrl = new AbortController();
+  const now = () => view.info?.tasks.find((x) => x.job.id === id)?.job;
+  const paused = () => !!now()?.paused;
   // Parar na tela, ou o pedido tirado da fila: o que estiver andando para.
-  const watch = setInterval(() => (stopAsked || !view.info?.tasks.some((x) => x.job.id === id)) && ctrl.abort(), 300);
+  const watch = setInterval(() => (stopAsked || !now()) && ctrl.abort(), 300);
   try {
     await step({ step: 'rendering', percent: 0 });
     // A versão que a pessoa estava vendo; se a cópia dela já saiu, o projeto de agora.
     const old = r.version ? await ok(api().phoneVersion(where, r.version)) : null;
     const project = parseProject(old ?? (await ok(api().phoneVersion(where, 0))));
     if (kind === 'final') {
-      const output = await outputFor(project, bestSettings(project, { ...exportQueue.prefs(), preset: 'custom', content: 'both' }));
-      await render(project, output, (percent) => void step({ step: 'rendering', percent }));
+      const output = await outputFor(project, bestSettings(project, { ...exportQueue.prefs(), ...(r.volume ? { volume: r.volume } : {}), preset: 'custom', content: 'both' }));
+      await render(project, output, (percent) => void step({ step: 'rendering', percent }), () => ctrl.signal.aborted, paused);
       await step({ step: 'sending' });
       await ok(api().phoneFinal(id, old ? r.version! : 0));
       await step({ step: 'done' });
@@ -292,8 +329,9 @@ async function runSide(t: PhoneTask): Promise<void> {
     let made: MadeCover[];
     let note: string | undefined;
     if (kind === 'cover') made = [await coverAt(project, id, Math.min(r.time ?? 0, Math.max(0, projectDuration(project) - 1 / project.settings.fps)), !!r.captions)];
+    else if (r.fix) made = await coverFix(project, id, await ok(api().phoneCover(where, r.fix)), r.general ?? '', ctrl.signal, { part: () => void step({ step: 'rendering', percent: 100 }), asking: () => void step({ step: 'editing' }) });
     else
-      ({ made, note } = await coverIdeas(project, id, r.general ?? '', ctrl.signal, {
+      ({ made, note } = await coverIdeas(project, id, r.general ?? '', r.count ?? 3, ctrl.signal, {
         part: (n) => void step({ step: 'rendering', percent: Math.round(n * 100) }),
         asking: () => void step({ step: 'editing' }),
       }));
@@ -302,6 +340,8 @@ async function runSide(t: PhoneTask): Promise<void> {
     await ok(api().phoneCovers(where, made));
     await step({ step: 'done', ...(note ? { note } : {}) });
   } catch (e) {
+    // Pausado, e o computador precisou ser usado para outra coisa: o pedido volta para a fila e espera a pessoa continuar.
+    if (e instanceof Stopped ? e.why === 'paused' : e instanceof Error && e.message === 'pausado') return void (await step({ step: 'waiting' }));
     const stopped = ctrl.signal.aborted || e instanceof Stopped;
     await step({ step: 'failed', note: stopped ? 'O pedido foi parado no notebook.' : e instanceof Error ? e.message : String(e) });
   } finally {
@@ -401,11 +441,11 @@ async function lightOutput(p: Project): Promise<ExportOutput> {
 }
 
 /** O vídeo desta cópia do projeto, para o celular. */
-async function render(p: Project, output: ExportOutput, onPercent: (n: number) => void, quit?: () => boolean): Promise<void> {
+async function render(p: Project, output: ExportOutput, onPercent: (n: number) => void, quit?: () => boolean, paused?: () => boolean): Promise<void> {
   if (!p.clips.length || projectDuration(p) <= 0) throw new Error('O projeto está vazio: não há vídeo para gerar.');
   const it = exportQueue.add({
     label: `${p.name} · para o celular`,
-    outPath: await api().phoneTemp(),
+    outPath: await api().phoneTemp(output.content === 'audio'),
     project: p,
     output,
     estimate: { seconds: 0, bytes: 0 },
@@ -413,9 +453,15 @@ async function render(p: Project, output: ExportOutput, onPercent: (n: number) =
     quiet: true,
   });
   let told = 0;
+  let since = 0;
   try {
     for (;;) {
       await wait(300);
+      const hold = !!paused?.();
+      if (hold !== !!since) exportQueue.pause(it.id, hold);
+      since = hold ? since || Date.now() : 0;
+      // Um vídeo pausado não segura os outros: nem um pedido do celular, nem uma exportação daqui.
+      if (since && (Date.now() - since > phoneTimes.pause || exportQueue.items().some((x) => x.state === 'waiting') || view.info?.tasks.some((t) => t.job.id !== view.current?.job.id && !t.job.paused))) throw new Stopped('paused');
       const now = exportQueue.items().find((x) => x.id === it.id);
       if (!now || now.state === 'cancelled') throw new Stopped('person');
       if (now.state === 'failed') throw new Error(`O vídeo não saiu: ${now.result?.error ?? 'erro desconhecido'}`);

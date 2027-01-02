@@ -1,6 +1,6 @@
 // O Diretor no celular: ver os projetos, andar pelo vídeo leve na linha do tempo e marcar o que mudar. A edição é no notebook.
 // Feito para um celular simples: nenhuma biblioteca, e a tela só muda o pedaço que mudou (o vídeo tocando não é refeito).
-import { PHONE_CELL, phoneClock, PHONE_EFFECTS, PHONE_FILE, PHONE_FORMATS, PHONE_MAX_CUTS, PHONE_MAX_FILES, PHONE_MAX_GENERAL, PHONE_MAX_MARKS, PHONE_MAX_MATERIAL, PHONE_MAX_NAME, PHONE_MAX_TEXT, PHONE_NEW, PHONE_OFFLINE_MS, PHONE_PART, PHONE_SIDE, type PhoneCover, type PhoneJob, type PhoneMark, type PhoneProject, type PhoneRequest, phoneStripEvery, phoneTall, type PhoneView } from '../../shared/phone';
+import { PHONE_CELL, phoneClock, PHONE_EFFECTS, PHONE_FILE, PHONE_FORMATS, PHONE_MAX_ADDS, PHONE_MAX_COVERS, PHONE_MAX_CUTS, PHONE_MAX_FILES, PHONE_MAX_GENERAL, PHONE_MAX_LEVEL, PHONE_MAX_MARKS, PHONE_MAX_MATERIAL, PHONE_MAX_NAME, PHONE_MAX_TEXT, PHONE_NEW, PHONE_OFFLINE_MS, PHONE_PART, PHONE_SIDE, PHONE_VOLUMES, type PhoneAct, type PhoneCover, type PhoneFinal, type PhoneJob, type PhoneMark, type PhoneProject, type PhoneRequest, type PhoneSoundEdit, phoneStripEvery, phoneTall, type PhoneView, type PhoneVolume } from '../../shared/phone';
 
 // ---------- a tela, sem biblioteca ----------
 type Child = Node | string | null | undefined | false;
@@ -76,6 +76,7 @@ async function call(path: string, body?: unknown): Promise<Response> {
 
 async function refresh(): Promise<void> {
   clearTimeout(timer);
+  const since = ++reads;
   try {
     const r = await call('/api/state');
     offline = false;
@@ -84,44 +85,82 @@ async function refresh(): Promise<void> {
       view = (await r.json()) as PhoneView;
       fresh = true;
       write('estado', view);
+      // O que acabou de sair daqui: uma leitura que começou antes de ele chegar à caixa não o mostra.
+      for (const [id, x] of outgoing) {
+        if (x.there !== undefined && x.there < since) outgoing.delete(id);
+        else if (!view.inbox.some((y) => y.id === id)) view.inbox.push(x.item);
+      }
     }
   } catch {
     offline = true;
   }
   draw();
+  saveAlone();
   const busy = !!view?.projects.some((p) => p.job || p.side?.length) || !!view?.inbox.length || !!view?.creating;
   // Quem acompanha uma edição vê cada etapa logo.
-  const watching = !!open && !!view?.projects.find((p) => p.id === open!.id)?.job;
+  const watching = location.hash === '#baixados' ? busy : !!open && !!view?.projects.some((p) => p.id === open!.id && (p.job || p.side?.length));
   if (!document.hidden) timer = window.setTimeout(() => void refresh(), watching ? 4000 : busy ? 7000 : 20_000);
 }
 
 const pcOn = (): boolean => fresh && !offline && !!view && view.now - view.at < PHONE_OFFLINE_MS;
 
 const newId = (): string => `c${Date.now().toString(36)}${Math.random().toString(36).slice(2, 8)}`;
-/** Devolve o número do pedido (null: não foi). */
+/** Os pedidos a caminho da caixa. `there`: já chegaram, e a última leitura da caixa até ali foi esta. */
+const outgoing = new Map<string, { item: PhoneView['inbox'][number]; there?: number }>();
+let reads = 0;
+/**
+ * Devolve o número do pedido (null: não foi). A tela muda já no toque, sem esperar a internet: quem toca vê que valeu e
+ * não toca de novo. Se o pedido não sair, ela volta.
+ */
 async function send(r: Omit<PhoneRequest, 'at' | 'id'>, id = newId()): Promise<string | null> {
+  navigator.vibrate?.(12);
+  const item = { id, project: r.project, kind: r.kind, at: view?.now ?? 0 };
+  outgoing.set(id, { item });
+  view?.inbox.push(item);
+  draw();
+  const ok = await post(r, id);
+  if (ok) {
+    outgoing.set(id, { item, there: reads });
+    void refresh();
+  } else {
+    outgoing.delete(id);
+    if (view) view.inbox = view.inbox.filter((x) => x.id !== id);
+    draw();
+  }
+  return ok ? id : null;
+}
+async function post(r: Omit<PhoneRequest, 'at' | 'id'>, id: string): Promise<boolean> {
   for (let i = 0; i < 2; i++) {
     try {
       const res = await call('/api/requests', { ...r, id });
-      if (res.ok) {
-        // Aparece na hora, sem esperar a próxima consulta.
-        view?.inbox.push({ id, project: r.project, kind: r.kind, at: view.now });
-        void refresh();
-        return id;
-      }
+      if (res.ok) return true;
       if (res.status === 401) {
         login = true;
-        draw();
-        return null;
+        return false;
       }
       toast(res.status === 429 ? 'Há pedidos demais esperando. Espere o notebook terminar alguns.' : 'O pedido não foi aceito. Tente de novo.');
-      return null;
+      return false;
     } catch {
       /* tenta mais uma vez */
     }
   }
   toast(r.kind === 'edit' || r.kind === 'talk' ? 'Sem internet. O pedido ficou guardado no celular: toque de novo quando ela voltar.' : 'Sem internet. Toque de novo quando ela voltar.');
-  return null;
+  return false;
+}
+
+/** O que a pessoa mandou fazer com um vídeo ou uma capa, até o notebook responder: a tela já mostra como vai ficar. */
+const acts = new Map<string, { act: PhoneAct; by: string }>();
+const actOf = (id: string): PhoneAct | undefined => {
+  const a = acts.get(id);
+  if (!a || view?.inbox.some((x) => x.id === a.by)) return a?.act;
+  acts.delete(id);
+  return undefined;
+};
+async function control(project: string, target: string, act: PhoneAct): Promise<void> {
+  const by = newId();
+  acts.set(target, { act, by });
+  closeSheet();
+  await send({ project, kind: 'control', target, act }, by);
 }
 
 // ---------- as telas ----------
@@ -133,21 +172,31 @@ const route = (): { id: string; cover: boolean } | null => {
 /** O pedido que está na vez deste projeto: o do notebook, ou o que ainda está na caixa. */
 function jobOf(p: PhoneProject): PhoneJob | null {
   if (p.job) return p.job;
-  const w = view?.inbox.find((x) => x.project === p.id && x.kind !== 'talk' && !PHONE_SIDE.includes(x.kind));
+  const w = view?.inbox.find((x) => x.project === p.id && x.kind !== 'talk' && x.kind !== 'control' && !PHONE_SIDE.includes(x.kind));
   return w ? { id: w.id, project: p.id, kind: w.kind, at: w.at, step: 'waiting', marks: 0 } : null;
 }
 /** As capas e o vídeo em alta qualidade que ainda estão sendo feitos. */
 function sideOf(p: PhoneProject): PhoneJob[] {
   const on = p.side ?? [];
   const sent = (view?.inbox ?? []).filter((x) => x.project === p.id && PHONE_SIDE.includes(x.kind) && !on.some((j) => j.id === x.id));
-  return [...on, ...sent.map((x): PhoneJob => ({ id: x.id, project: p.id, kind: x.kind, at: x.at, step: 'waiting', marks: 0 }))];
+  return [...on, ...sent.map((x): PhoneJob => ({ id: x.id, project: p.id, kind: x.kind, at: x.at, step: 'waiting', marks: 0, ...wanted.get(x.id) }))].flatMap((j) => {
+    const act = actOf(j.id);
+    return act === 'cancel' ? [] : [act === 'pause' || act === 'resume' ? { ...j, paused: act === 'pause' } : j];
+  });
 }
+/** O som e a versão dos vídeos pedidos há pouco, até o notebook responder. */
+const wanted = new Map<string, { volume: PhoneVolume; of: number }>();
+const finalsOf = (p: PhoneProject): PhoneFinal[] => (p.finals ?? []).filter((f) => actOf(f.id) !== 'delete');
+const coversOf = (p: PhoneProject): PhoneCover[] => (p.covers ?? []).filter((c) => actOf(c.id) !== 'delete');
+/** De 0 a 100, do pedido até poder baixar: gerar é a maior parte, e mandar para a nuvem o fim. */
+const finalPart = (j: PhoneJob): number => Math.round(j.step === 'rendering' ? (j.percent ?? 0) * 0.8 : j.step === 'sending' ? 80 + (j.percent ?? 0) * 0.2 : 0);
 function sideText(j: PhoneJob): string {
-  const pct = j.percent ? ` · ${j.percent}%` : '';
+  if (j.paused) return 'Pausado';
   if (j.step === 'waiting') return pcOn() ? 'Na fila do notebook' : 'O notebook está desligado e faz quando voltar';
-  if (j.step === 'sending') return `Mandando para cá${pct}`;
+  if (j.step === 'sending') return 'Mandando para cá';
+  if (j.kind === 'final') return 'Gerando o vídeo';
   if (j.step === 'editing') return 'A IA está escolhendo as capas';
-  return j.kind === 'final' ? `Gerando em alta qualidade${pct}` : j.kind === 'covers' ? `Procurando os melhores quadros${pct}` : 'Fazendo a capa';
+  return j.kind === 'covers' ? 'Procurando os melhores quadros' : 'Fazendo a capa';
 }
 /** Deu errado, ou veio com um recado: aparece até a pessoa fechar. */
 function sideNote(p: PhoneProject, kinds: PhoneRequest['kind'][]): Node | null {
@@ -158,6 +207,25 @@ function sideNote(p: PhoneProject, kinds: PhoneRequest['kind'][]): Node | null {
     draw();
   };
   return h('div', { class: 'note row', 'data-testid': 'phone-side-note' }, h('span', { class: j.step === 'failed' ? 'bad' : '' }, j.note ?? 'Não deu certo.'), h('button', { class: 'btn small', type: 'button', onclick: close }, 'Entendi'));
+}
+
+/**
+ * Quanto falta, de 0 a 1, pelas etapas: as que têm medida de verdade andam por ela; a IA não diz quanto falta, e a barra
+ * espera no começo da etapa dela.
+ */
+function partOf(j: PhoneJob): number {
+  const p = (j.percent ?? 0) / 100;
+  if (j.kind === 'final') return finalPart(j) / 100;
+  if (j.step === 'waiting' || j.step === 'limit') return 0;
+  if (j.kind === 'covers') return j.step === 'editing' ? 0.5 : j.step === 'sending' ? 0.9 : 0.05 + 0.4 * p;
+  const from = j.kind === 'edit' ? 0.6 : j.kind === 'quick' ? 0.2 : 0.05;
+  return j.step === 'rendering' ? from + (0.9 - from) * p : j.step === 'sending' ? 0.92 : j.step === 'editing' ? 0.1 + Math.min(0.4, 0.1 * (j.log?.length ?? 0)) : 0.04;
+}
+/** A barrinha de uma espera. Andando, ela brilha: dá para ver que o notebook está trabalhando. */
+function bar(j: PhoneJob): HTMLElement {
+  const fill = h('i');
+  fill.style.width = `${Math.round(Math.max(0.02, partOf(j)) * 100)}%`;
+  return h('div', { class: `part${j.paused || j.step === 'waiting' || j.step === 'limit' ? ' still' : ''}`, role: 'progressbar', 'data-testid': 'phone-bar' }, fill);
 }
 
 function jobText(j: PhoneJob): string {
@@ -207,12 +275,12 @@ function listScreen(): void {
       'a',
       { class: 'card', href: `#p/${p.id}`, 'data-testid': 'phone-project' },
       p.thumb ? h('img', { src: `/api/thumb/${p.id}.jpg?v=${p.thumb}`, alt: '', loading: 'lazy' }) : h('span', { class: 'nothumb' }),
-      h('span', { class: 'info' }, h('b', {}, p.name), h('small', {}, `${phoneClock(p.duration)}`), line),
+      h('span', { class: 'info' }, h('b', {}, p.name), h('small', {}, `${phoneClock(p.duration)}`), line, j && bar(j)),
     );
   });
   const making = [...(view?.creating ?? []), ...(view?.inbox ?? []).filter((x) => x.kind === 'create' && !view?.creating?.some((j) => j.id === x.id)).map((x): PhoneJob => ({ ...x, step: 'waiting', marks: 0 }))];
   const failed = view?.createFailed && !seen(view.createFailed) ? view.createFailed : null;
-  const coming = making.map((j) => h('div', { class: 'card', 'data-testid': 'phone-creating' }, h('span', { class: 'nothumb' }), h('span', { class: 'info' }, h('b', {}, j.name ?? (sentNames.get(j.id) || 'Projeto novo')), h('span', { class: 's work' }, jobText(j)))));
+  const coming = making.map((j) => h('div', { class: 'card', 'data-testid': 'phone-creating' }, h('span', { class: 'nothumb' }), h('span', { class: 'info' }, h('b', {}, j.name ?? (sentNames.get(j.id) || 'Projeto novo')), h('span', { class: 's work' }, jobText(j)), bar(j))));
   if (failed) {
     const close = () => {
       write(`visto:${PHONE_NEW}`, failed.id);
@@ -222,6 +290,7 @@ function listScreen(): void {
   }
   root.replaceChildren(
     h('header', {}, h('h1', {}, 'Projetos'), status()),
+    areas(false),
     h('div', { class: 'bottom' }, h('a', { class: 'btn pri', href: '#novo', 'data-testid': 'phone-new' }, 'Novo projeto')),
     h('main', { class: 'list' }, ...coming, ...items, !items.length && h('p', { class: 'empty' }, fresh ? 'Nenhum projeto ainda. Eles aparecem aqui assim que o Diretor do notebook mandar.' : 'Carregando…')),
   );
@@ -229,8 +298,9 @@ function listScreen(): void {
 
 const seen = (j: PhoneJob): boolean => read(`visto:${j.project}`, '') === j.id;
 
+type Panel = 'cut' | 'music' | 'fx';
 /** A tela de um projeto aberta agora: o vídeo fica, só os pedaços de baixo são refeitos. */
-let open: { id: string; cover: boolean; src: string; play: Player | null; below: HTMLElement; tools: HTMLElement; side: HTMLElement; title: HTMLElement; cutting?: 'cut' | 'fx' } | null = null;
+let open: { id: string; cover: boolean; src: string; play: Player | null; below: HTMLElement; tools: HTMLElement; side: HTMLElement; title: HTMLElement; cutting?: Panel; song?: string } | null = null;
 /** O vídeo da tela e a linha do tempo dele. */
 interface Player {
   video: HTMLVideoElement;
@@ -256,7 +326,7 @@ function projectScreen(p: PhoneProject): void {
     const tools = h('nav', { class: 'tools' });
     const play = src ? player(src, p, 0.1) : null;
     const stage = play?.stage ?? h('div', { class: 'stage novideo' }, p.thumb ? h('img', { src: `/api/thumb/${p.id}.jpg?v=${p.thumb}`, alt: '' }) : null);
-    open = { id: p.id, cover: false, src, play, below, tools, side, title, cutting: open?.id === p.id ? open.cutting : undefined };
+    open = { id: p.id, cover: false, src, play, below, tools, side, title, ...(open?.id === p.id ? { cutting: open.cutting, song: open.song } : {}) };
     root.replaceChildren(h('header', {}, h('button', { class: 'back', type: 'button', 'aria-label': 'Voltar', onclick: () => (location.hash = '') }, '‹'), title, side), stage, ...(play ? [play.bar, tools] : [tools]), below);
   }
   open.title.textContent = p.name;
@@ -357,7 +427,7 @@ function player(src: string, p: PhoneProject, step: number): Player {
   const length = () => (Number.isFinite(video.duration) && video.duration > 0 ? video.duration : p.duration || 1);
   const strip = versionOf(p)?.strip;
   const cells = h('div', { class: `cells${strip ? '' : ' plain'}` });
-  const film = h('div', { class: 'film' }, cells, h('div', { class: 'cuts' }), h('div', { class: 'pins' }));
+  const film = h('div', { class: 'film' }, cells, h('div', { class: 'cuts' }), h('div', { class: 'pins' }), h('div', { class: 'songs' }));
   // A rolagem é a do próprio navegador: corre lisa com o dedo, mesmo num celular simples.
   const roll = h('div', { class: 'roll', 'data-testid': 'phone-roll' }, h('i'), film, h('i'));
   /** Pontos da tela por segundo de vídeo. */
@@ -481,6 +551,7 @@ function player(src: string, p: PhoneProject, step: number): Player {
     flush();
     tell();
   });
+  for (const e of ['play', 'pause', 'seeking', 'timeupdate']) video.addEventListener(e, () => hear(video));
   for (const e of ['play', 'pause', 'ended']) video.addEventListener(e, () => bar.classList.toggle('playing', !video.paused));
   video.addEventListener('play', () => requestAnimationFrame(run));
   // Da tela do vídeo para a da capa (e de volta), continua no mesmo ponto.
@@ -500,10 +571,27 @@ interface Quick {
   /** Onde começa o pedaço que ainda não tem fim. */
   from?: number;
   fx?: { id: string; from?: number; to?: number };
+  /** O volume do vídeo, o que mudou em cada música, e as novas. */
+  video?: number;
+  songs?: Record<string, { level?: number; start?: number; from?: number; gone?: true }>;
+  add?: NewSong[];
+}
+interface NewSong {
+  key: string;
+  name: string;
+  /** f1.mp3: um arquivo daqui, que só existe com a página aberta. */
+  file?: string;
+  mine?: string;
+  link?: string;
+  start: number;
+  from: number;
+  level: number;
+  total?: number;
 }
 const quickOf = (p: PhoneProject): Quick => {
   const q = read<Quick | null>(`corte:${p.id}`, null);
-  return q && q.version === p.version ? q : { version: p.version!, cuts: [] };
+  if (q?.version !== p.version) return { version: p.version!, cuts: [] };
+  return { ...q, add: q!.add?.filter((a) => !a.file || soundFiles.has(a.key)) } as Quick;
 };
 const fine = (t: number): string => `${phoneClock(t)},${Math.floor((t % 1) * 10)}`;
 const lengthOf = (p: PhoneProject): number => Math.max(p.duration, Number.isFinite(open?.play?.video.duration) ? open!.play!.video.duration : 0);
@@ -535,6 +623,10 @@ function drawCuts(p: PhoneProject, q: Quick | null): void {
 
 function quickPanel(p: PhoneProject, q: Quick): void {
   const el = open!.below;
+  // Só refaz quando algo muda: a consulta de cada poucos segundos não tira o controle de baixo do dedo.
+  const now = JSON.stringify([q, open!.cutting, open!.song, p.sound, view?.sounds, lengthOf(p)]);
+  if (el.dataset.now === now) return;
+  el.dataset.now = now;
   const save = (next: Quick) => {
     write(`corte:${p.id}`, next);
     draw();
@@ -556,21 +648,32 @@ function quickPanel(p: PhoneProject, q: Quick): void {
   const gone = q.cuts.reduce((t, [a, b]) => t + b - a, 0);
   const close = () => {
     write(`corte:${p.id}`, null);
-    open!.cutting = undefined;
+    for (const a of q.add ?? []) soundFiles.delete(a.key);
+    if (open) open.cutting = open.song = undefined;
     draw();
   };
+  const sound = soundEdit(q);
   const apply = async (e: Event) => {
     const b = e.currentTarget as HTMLButtonElement;
     b.disabled = true;
-    if (await send({ project: p.id, kind: 'quick', version: q.version, cuts: q.cuts, fx: q.fx })) return close();
+    open?.play?.video.pause();
+    const id = newId();
+    try {
+      for (const a of q.add ?? []) if (a.file) await sendFile(id, a.file, soundFiles.get(a.key)!.from, (n) => (b.textContent = `Mandando a música · ${Math.floor((n / soundFiles.get(a.key)!.from.size) * 100)}%`));
+      if (await send({ project: p.id, kind: 'quick', version: q.version, cuts: q.cuts, fx: q.fx, ...(sound ? { sound } : {}) }, id)) return close();
+    } catch {
+      toast('A música não subiu. Confira a internet e toque de novo.');
+    }
     b.disabled = false;
+    b.textContent = 'Aplicar';
   };
-  const tab = (to: 'cut' | 'fx', label: string) =>
+  const tab = (to: Panel, label: string) =>
     h('button', { class: `chip${open!.cutting === to ? ' on' : ''}`, type: 'button', 'data-testid': `phone-tab-${to}`, onclick: () => ((open!.cutting = to), draw()) }, label);
   const fx = PHONE_EFFECTS.find((e) => e.id === q.fx?.id);
-  const tabs = h('div', { class: 'chips' }, tab('cut', `Cortar${q.cuts.length ? ` · ${q.cuts.length}` : ''}`), tab('fx', `Efeitos${fx ? ' · 1' : ''}`));
-  const foot = h('div', { class: 'foot' }, btn(['Cancelar'], close, 'phone-cut-cancel'), q.cuts.length || q.fx ? btn(['Aplicar'], () => undefined, 'phone-cut-go', 'btn pri') : '');
-  if (open!.cutting === 'cut')
+  const tabs = h('div', { class: 'chips' }, tab('cut', `Cortar${q.cuts.length ? ` · ${q.cuts.length}` : ''}`), tab('music', `Música${sound ? ' · ✓' : ''}`), tab('fx', `Efeitos${fx ? ' · 1' : ''}`));
+  const foot = h('div', { class: 'foot' }, btn(['Cancelar'], close, 'phone-cut-cancel'), q.cuts.length || q.fx || sound ? btn(['Aplicar'], () => undefined, 'phone-cut-go', 'btn pri') : '');
+  if (open!.cutting === 'music') el.replaceChildren(...[tabs, ...musicTab(p, q, save, here), foot].filter((c): c is Node => !!c));
+  else if (open!.cutting === 'cut')
     el.replaceChildren(
       tabs,
       h('div', { class: 'foot-row' }, btn(['Tirar antes daqui'], here((at) => cut(0, at)), 'phone-cut-before'), btn(['Tirar depois daqui'], here((at) => cut(at, lengthOf(p))), 'phone-cut-after')),
@@ -578,7 +681,7 @@ function quickPanel(p: PhoneProject, q: Quick): void {
         ? btn(['Tirar um pedaço: começa aqui'], here((from) => save({ ...q, from })), 'phone-cut-from')
         : h('div', { class: 'foot-row' }, btn(['Desistir'], () => save({ ...q, from: undefined }), 'phone-cut-no', 'btn small'), btn([`De ${fine(q.from)} até aqui`], here((at) => cut(Math.min(q.from!, at), Math.max(q.from!, at))), 'phone-cut-to', 'btn pri wide')),
       ...q.cuts.map((c) => h('div', { class: 'file', 'data-testid': 'phone-cut-row' }, h('span', {}, `Sai de ${fine(c[0])} a ${fine(c[1])}`), h('button', { type: 'button', 'aria-label': 'Desfazer este corte', onclick: () => save({ ...q, cuts: q.cuts.filter((x) => x !== c) }) }, '×'))),
-      q.cuts.length ? h('p', { class: 'hint' }, `Ficam ${fine(lengthOf(p) - gone)}. Toque o vídeo para ver como fica.`) : '',
+      q.cuts.length ? h('p', { class: 'hint' }, `Ficam ${fine(lengthOf(p) - gone)}`) : '',
       foot,
     );
   else
@@ -596,6 +699,175 @@ function quickPanel(p: PhoneProject, q: Quick): void {
       foot,
     );
   el.querySelector('[data-testid=phone-cut-go]')?.addEventListener('click', (e) => void apply(e));
+}
+
+// ---------- a música ----------
+/** As músicas escolhidas neste celular, para tocar junto do vídeo antes de irem para o notebook. */
+const soundFiles = new Map<string, { from: File; el: HTMLAudioElement; at: number }>();
+/** Uma música como ela está na tela: a do projeto com o que a pessoa mudou, ou uma nova. */
+interface Song {
+  id: string;
+  name: string;
+  start: number;
+  duration: number;
+  level: number;
+  from?: number;
+  total?: number;
+  fresh: boolean;
+}
+function songsOf(p: PhoneProject, q: Quick | null): Song[] {
+  const end = lengthOf(p);
+  const old = (p.sound?.music ?? []).flatMap((m): Song[] => {
+    const c = q?.songs?.[m.id] ?? {};
+    if (c.gone) return [];
+    const start = c.start ?? m.start;
+    const from = c.from ?? m.from;
+    // A mesma conta do notebook (soundOps): a que ia até o fim continua indo.
+    const want = m.start + m.duration >= end - 0.1 ? end - start : Math.min(m.duration, end - start);
+    return [{ ...m, ...c, start, from, duration: m.total === undefined ? m.duration : Math.min(want, m.total - (from ?? 0)), fresh: false }];
+  });
+  const add = (q?.add ?? []).map((a): Song => ({ id: a.key, name: a.name, start: a.start, level: a.level, from: a.from, total: a.total, duration: Math.min(end - a.start, a.total ? a.total - a.from : end), fresh: true }));
+  return [...old, ...add].sort((a, b) => a.start - b.start);
+}
+function soundEdit(q: Quick): PhoneSoundEdit | undefined {
+  const set = Object.entries(q.songs ?? {}).map(([id, c]) => ({ id, ...c }));
+  const add = (q.add ?? []).map(({ key: _k, total: _t, ...a }) => a);
+  return q.video !== undefined || set.length || add.length ? { ...(q.video !== undefined ? { video: q.video } : {}), ...(set.length ? { set } : {}), ...(add.length ? { add } : {}) } : undefined;
+}
+
+/** Uma barra para cada música, embaixo do vídeo. As que tocam ao mesmo tempo ficam uma embaixo da outra. */
+function drawSongs(p: PhoneProject, q: Quick | null, on: boolean): void {
+  const el = open?.play?.bar.querySelector<HTMLElement>('.songs');
+  if (!el) return;
+  const songs = songsOf(p, q);
+  const now = JSON.stringify([songs, q && open!.song, on, lengthOf(p)]);
+  if (el.dataset.now === now) return;
+  el.dataset.now = now;
+  const total = lengthOf(p) || 1;
+  const rows: number[] = [];
+  el.replaceChildren(
+    ...songs.map((s) => {
+      let row = rows.findIndex((end) => end <= s.start + 0.05);
+      if (row < 0) row = rows.length;
+      rows[row] = s.start + s.duration;
+      const b = h('button', { class: `song${s.fresh ? ' fresh' : ''}${q && open!.song === s.id ? ' on' : ''}${s.level ? '' : ' off'}`, type: 'button', disabled: !on, 'aria-label': `Música ${s.name}`, 'data-testid': 'phone-song', onclick: () => pickSong(p, s.id) }, h('span', {}, `♪ ${s.name}`));
+      b.style.left = `${(s.start / total) * 100}%`;
+      b.style.width = `${(s.duration / total) * 100}%`;
+      b.style.top = `${row * 30}px`;
+      return b;
+    }),
+  );
+  el.style.height = `${rows.length * 30}px`;
+}
+function pickSong(p: PhoneProject, id: string | undefined): void {
+  if (p.changed) return toast('O projeto mudou no notebook. Toque em Atualizar antes.');
+  open!.cutting = 'music';
+  open!.song = id;
+  draw();
+}
+
+/** Um controle de arrastar: o número anda com o dedo, e só ao soltar a tela guarda. */
+function slider(label: string, value: number, max: number, text: (v: number) => string, set: (v: number) => void, testid: string, step = 1): HTMLElement {
+  const shown = h('b', {}, text(value));
+  const input = h('input', { type: 'range', min: '0', max: String(max), step: String(step), 'aria-label': label, 'data-testid': testid, oninput: () => (shown.textContent = text(Number(input.value))), onchange: () => set(Number(input.value)) });
+  input.value = String(value);
+  return h('label', { class: 'slide' }, h('span', {}, label), input, shown);
+}
+const percent = (v: number) => `${v}%`;
+
+function musicTab(p: PhoneProject, q: Quick, save: (q: Quick) => void, here: (then: (at: number) => void) => () => void): Child[] {
+  const songs = songsOf(p, q);
+  const s = songs.find((x) => x.id === open!.song);
+  const change = (c: { level?: number; start?: number; from?: number; gone?: true }) => {
+    if (!s) return;
+    if (!s.fresh) return save({ ...q, songs: { ...q.songs, [s.id]: { ...q.songs?.[s.id], ...c } } });
+    if (c.gone) soundFiles.delete(s.id);
+    save({ ...q, add: c.gone ? q.add!.filter((a) => a.key !== s.id) : q.add!.map((a) => (a.key === s.id ? { ...a, ...c } : a)) });
+  };
+  return [
+    h(
+      'div',
+      { class: 'chips' },
+      h('button', { class: 'chip', type: 'button', 'data-testid': 'phone-music-add', onclick: here((at) => addSheet(p, at)) }, '+ Pôr aqui'),
+      ...songs.map((x) => h('button', { class: `chip name${x === s ? ' on' : ''}`, type: 'button', onclick: () => pickSong(p, x === s ? undefined : x.id) }, `♪ ${x.name}`)),
+    ),
+    s && slider('Música', s.level, Math.max(100, s.level), percent, (level) => change({ level }), 'phone-music-level'),
+    p.sound?.video !== undefined && slider('Vídeo', q.video ?? p.sound.video, PHONE_MAX_LEVEL, percent, (video) => save({ ...q, video }), 'phone-video-level'),
+    s && s.from !== undefined && !!s.total && s.total > 3 && slider('Trecho', s.from, Math.floor(s.total - 1), phoneClock, (from) => change({ from }), 'phone-music-from', 0.5),
+    s && h('div', { class: 'foot-row' }, (s.fresh || s.from !== undefined) && h('button', { class: 'btn small', type: 'button', 'data-testid': 'phone-music-here', onclick: here((start) => change({ start: Math.min(start, Math.max(0, lengthOf(p) - 0.5)) })) }, 'Começa aqui'), h('button', { class: 'btn small bad', type: 'button', 'data-testid': 'phone-music-gone', onclick: () => change({ gone: true }) }, 'Tirar')),
+  ];
+}
+
+/** De onde vem a música: do celular, dos Meus sons do notebook ou de um link. */
+function addSheet(p: PhoneProject, at: number): void {
+  const q = quickOf(p);
+  if ((q.add?.length ?? 0) >= PHONE_MAX_ADDS) return toast(`São até ${PHONE_MAX_ADDS} músicas por vez.`);
+  const put = (a: Partial<NewSong> & { name: string }, key = newId()) => {
+    write(`corte:${p.id}`, { ...q, add: [...(q.add ?? []), { key, start: Math.min(at, Math.max(0, lengthOf(p) - 0.5)), from: 0, level: 50, ...a }] });
+    closeSheet();
+    pickSong(p, key);
+  };
+  const input = h('input', { type: 'file', accept: 'audio/*', hidden: true, 'data-testid': 'phone-music-file' });
+  input.addEventListener('change', () => {
+    const from = input.files?.[0];
+    if (!from) return;
+    const ext = /\.([a-z0-9]+)$/i.exec(from.name)?.[1].toLowerCase() ?? '';
+    const n = Math.max(0, ...(q.add ?? []).map((a) => Number(/\d+/.exec(a.file ?? '')?.[0] ?? 0))) + 1;
+    const file = [ext, TYPES[from.type]].map((e) => `f${n}.${e}`).find((x) => PHONE_FILE.test(x));
+    if (!file) return toast(`O Diretor não abre ${from.name}.`);
+    const key = newId();
+    const el = new Audio(URL.createObjectURL(from));
+    el.preload = 'auto';
+    el.addEventListener('loadedmetadata', () => {
+      const now = quickOf(p);
+      if (!Number.isFinite(el.duration) || !now.add?.some((a) => a.key === key)) return;
+      write(`corte:${p.id}`, { ...now, add: now.add.map((a) => (a.key === key ? { ...a, total: el.duration } : a)) });
+      draw();
+    });
+    soundFiles.set(key, { from, el, at: 0 });
+    put({ name: from.name.replace(/\.[a-z0-9]{2,5}$/i, ''), file }, key);
+  });
+  const link = h('input', { type: 'url', placeholder: 'Link da música', 'aria-label': 'Link da música', 'data-testid': 'phone-music-link' });
+  const byLink = () => {
+    const url = link.value.trim();
+    if (!/^https?:\/\/\S+$/i.test(url)) return toast('O link precisa começar com https://');
+    put({ name: 'Música do link', link: url });
+  };
+  const mine = view?.sounds ?? [];
+  openSheet(
+    h('b', {}, `Pôr música em ${phoneClock(at)}`),
+    h('button', { class: 'btn', type: 'button', 'data-testid': 'phone-music-phone', onclick: () => input.click() }, 'Do celular'),
+    input,
+    mine.length > 0 && h('small', {}, 'Meus sons'),
+    mine.length > 0 && h('div', { class: 'chips scroll' }, ...mine.map((m) => h('button', { class: 'chip name', type: 'button', 'data-testid': 'phone-music-mine', onclick: () => put({ name: m.name, mine: m.id, ...(m.secs ? { total: m.secs } : {}) }) }, m.name))),
+    h('div', { class: 'foot-row' }, link, h('button', { class: 'btn small', type: 'button', 'data-testid': 'phone-music-link-go', onclick: byLink }, 'Pôr')),
+    h('button', { class: 'btn', type: 'button', onclick: closeSheet }, 'Cancelar'),
+  );
+}
+
+/** As músicas novas daqui tocam junto com o vídeo, no volume escolhido, para a pessoa acertar antes de mandar. */
+function hear(video: HTMLVideoElement): void {
+  const p = open?.play?.video === video ? find(open.id) : undefined;
+  const q = p && open!.cutting ? quickOf(p) : null;
+  // Com música já misturada no vídeo, abaixar aqui abaixaria ela também: aí só dá para ouvir depois de aplicar.
+  const k = q?.video !== undefined && p?.sound?.video && !p.sound.music?.length ? Math.min(1, (q.video / p.sound.video) ** 2) : 1;
+  if (video.volume !== k) video.volume = k;
+  for (const [key, f] of soundFiles) {
+    const a = q?.add?.find((x) => x.key === key);
+    const want = a ? a.from + video.currentTime - a.start : -1;
+    if (!a || video.paused || video.seeking || want < a.from || want >= (f.el.duration || 0)) {
+      if (!f.el.paused) f.el.pause();
+      continue;
+    }
+    f.el.volume = Math.min(1, (a.level / 100) ** 2);
+    const off = Math.abs(f.el.currentTime - want);
+    // Acertar toda hora faria a música soluçar num celular simples.
+    if (f.el.paused || (off > 0.25 && performance.now() - f.at > 1500)) {
+      f.el.currentTime = want;
+      f.at = performance.now();
+      if (f.el.paused) void f.el.play().catch(() => undefined);
+    }
+  }
 }
 
 /** As marcações em cima da linha do tempo, cada uma no segundo dela. */
@@ -616,6 +888,7 @@ function drawPins(p: PhoneProject, marks: PhoneMark[]): void {
 const ICONS = {
   mark: '<path d="M12 21s7-6.2 7-11.5A7 7 0 0 0 5 9.5C5 14.8 12 21 12 21z"/><path d="M12 6.8v5.4M9.3 9.5h5.4"/>',
   cut: '<circle cx="6" cy="6.5" r="2.8"/><circle cx="6" cy="17.5" r="2.8"/><path d="M8.3 8.2 20 17M8.3 15.8 20 7"/>',
+  music: '<path d="M9 17.5V5.5l10-2v12"/><circle cx="6.5" cy="17.5" r="2.5"/><circle cx="16.5" cy="15.5" r="2.5"/>',
   fx: '<path d="M11 4l1.9 5.1L18 11l-5.1 1.9L11 18l-1.9-5.1L4 11l5.1-1.9z"/><path d="M18.5 15.5v5M16 18h5"/>',
   ask: '<path d="M5 4.5h14a1.5 1.5 0 0 1 1.5 1.5v9a1.5 1.5 0 0 1-1.5 1.5h-7L7.5 20v-3.5H5A1.5 1.5 0 0 1 3.5 15V6A1.5 1.5 0 0 1 5 4.5z"/><path d="M8 9h8M8 12.5h5"/>',
   cover: '<rect x="4" y="4" width="16" height="16" rx="2.5"/><circle cx="9" cy="9.5" r="1.6"/><path d="M4.5 17l5-4.5 3.5 3 2.5-2 4 3.5"/>',
@@ -640,17 +913,19 @@ function drawBelow(p: PhoneProject): void {
   const q = marking && open.cutting ? quickOf(p) : null;
   drawPins(p, marking && !q ? d.marks : []);
   drawCuts(p, q);
+  drawSongs(p, q, marking);
+  if (!q) delete el.dataset.now;
   const mark = tool('mark', 'Marcar', { class: 'pri', 'data-testid': 'phone-mark', onclick: () => markSheet(p.id, null) });
   const general = { 'data-testid': 'phone-general', onclick: () => generalSheet(p.id) };
-  const cut = (to: 'cut' | 'fx') => () => {
+  const cut = (to: Panel) => () => {
     if (p.changed) return toast('O projeto mudou no notebook. Toque em Atualizar antes de cortar.');
     open!.cutting = to;
     draw();
   };
   const save = open.play && !j ? outTools(p) : [];
   root.classList.toggle('cutting', !!q);
-  open.tools.replaceChildren(...(q ? [] : marking ? [mark, tool('cut', 'Cortar', { 'data-testid': 'phone-cut', onclick: cut('cut') }), tool('fx', 'Efeitos', { 'data-testid': 'phone-fx', onclick: cut('fx') }), tool('ask', 'Pedido', general), ...save] : save));
-  if (j) return el.replaceChildren(workPanel(j), ...(size(d) ? [h('p', { class: 'hint' }, 'O que você escreveu continua guardado no celular.')] : []));
+  open.tools.replaceChildren(...(q ? [] : marking ? [mark, tool('cut', 'Cortar', { 'data-testid': 'phone-cut', onclick: cut('cut') }), tool('music', 'Música', { 'data-testid': 'phone-music', onclick: cut('music') }), tool('fx', 'Efeitos', { 'data-testid': 'phone-fx', onclick: cut('fx') }), tool('ask', 'Pedido', general), ...save] : save));
+  if (j) return el.replaceChildren(workPanel(j));
   if (result) {
     const [box, foot] = resultPanel(p, result);
     return el.replaceChildren(...[box, sideNote(p, ['final']), foot].filter((c): c is Node => !!c));
@@ -659,7 +934,7 @@ function drawBelow(p: PhoneProject): void {
   const out: Child[] = [];
   if (!p.duration) out.push(h('div', { class: 'note' }, h('b', {}, 'Este projeto está vazio'), h('span', {}, 'Conte em “Pedido geral” o vídeo que você quer, e a IA monta.')));
   else if (!open.play)
-    out.push(h('div', { class: 'note' }, h('b', {}, 'Este projeto ainda não tem vídeo no celular'), h('span', {}, 'O notebook gera um leve, de como ele está agora.')), h('button', { class: 'btn pri', type: 'button', 'data-testid': 'phone-make-video', onclick: () => void send({ project: p.id, kind: 'video' }) }, 'Gerar o vídeo'));
+    out.push(h('div', { class: 'note' }, h('b', {}, 'Este projeto ainda não tem vídeo no celular')), h('button', { class: 'btn pri', type: 'button', 'data-testid': 'phone-make-video', onclick: () => void send({ project: p.id, kind: 'video' }) }, 'Gerar o vídeo'));
   else {
     if (p.changed)
       out.push(h('div', { class: 'note row' }, h('span', {}, 'O projeto mudou no notebook depois deste vídeo.'), h('button', { class: 'btn small', type: 'button', onclick: () => void send({ project: p.id, kind: 'video' }) }, 'Atualizar')));
@@ -672,7 +947,7 @@ function drawBelow(p: PhoneProject): void {
   const n = size(d);
   if (d.talked) {
     out.push(
-      h('p', { class: 'hint', 'data-testid': 'phone-talked' }, 'O Claude já recebeu as marcações. Cole no chat dele e explique cada número por áudio.'),
+      h('p', { class: 'hint', 'data-testid': 'phone-talked' }, 'Cole no chat do Claude e explique por áudio.'),
       h('div', { class: 'foot' }, h('button', { class: 'btn', type: 'button', 'data-testid': 'phone-clear', onclick: () => (write(`pedido:${p.id}`, null), draw()) }, 'Limpar'), h('button', { class: 'btn pri', type: 'button', onclick: () => void copy(talkText(p, d)).then(copied) }, 'Copiar de novo')),
     );
     return el.replaceChildren(...out.filter((c): c is Node => !!c));
@@ -736,47 +1011,169 @@ const download = (path: string, name: string): string => `${path}?baixar=${encod
 /** Capa e vídeo em alta qualidade, para postar. */
 function outTools(p: PhoneProject): HTMLElement[] {
   const j = sideOf(p).find((x) => x.kind === 'final');
-  const ready = p.final?.version === p.version ? p.final : null;
   return [
     tool('cover', 'Capa', { href: `#c/${p.id}`, 'data-testid': 'phone-cover' }),
     j
-      ? tool('save', j.percent ? `${j.percent}%` : 'Gerando', { class: 'work', 'data-testid': 'phone-final-work', onclick: () => finalSheet(p.id) })
-      : tool('save', 'Baixar', { class: ready ? 'ok' : '', 'data-testid': ready ? 'phone-final-ready' : 'phone-final', onclick: () => finalSheet(p.id) }),
+      ? tool('save', j.paused ? 'Pausado' : `${finalPart(j)}%`, { class: 'work', href: '#baixados', 'data-testid': 'phone-final-work' })
+      : tool('save', 'Baixar', { class: finalsOf(p).some((f) => f.version === p.version) ? 'ok' : '', 'data-testid': 'phone-final', onclick: () => finalSheet(p.id) }),
   ];
 }
 
-/** Baixar: qual vídeo é, em que qualidade, e o botão do momento (gerar, esperar ou baixar). */
+const volumeName = (v?: PhoneVolume): string => PHONE_VOLUMES.find((x) => x.id === v)?.label ?? '';
+/** Baixar: com que som, e um botão só. Sai sempre na melhor qualidade, sem dizer (o Bruno pediu a tela sem textos). O vídeo desce sozinho quando fica pronto. */
 function finalSheet(id: string): void {
   const p = find(id);
   if (!p?.version) return;
-  const j = sideOf(p).find((x) => x.kind === 'final');
-  const ready = p.final?.version === p.version ? p.final : null;
-  const latest = p.version === Math.max(...p.versions.map((v) => v.n));
+  let volume = read<PhoneVolume>('som', PHONE_VOLUMES[0].id);
+  const foot = h('div', { class: 'foot' });
+  const chips = h('div', { class: 'chips three' });
+  const show = () => {
+    chips.replaceChildren(
+      ...PHONE_VOLUMES.map((v) => h('button', { class: `chip${v.id === volume ? ' on' : ''}`, type: 'button', 'data-testid': `phone-volume-${v.id}`, onclick: () => ((volume = v.id), write('som', volume), show()) }, v.label)),
+    );
+    const ready = finalsOf(p).find((f) => f.version === p.version && (f.volume ?? PHONE_VOLUMES[0].id) === volume);
+    foot.replaceChildren(
+      h('button', { class: 'btn', type: 'button', onclick: closeSheet }, 'Cancelar'),
+      ready ? getFinal(p, ready, `Baixar · ${mb(ready.bytes)}`) : h('button', { class: 'btn pri wide', type: 'button', 'data-testid': 'phone-final-go', onclick: () => void askFinal(p, volume) }, 'Baixar'),
+    );
+  };
+  show();
   openSheet(
     h('b', {}, 'Baixar o vídeo para postar'),
-    h('span', { 'data-testid': 'phone-final-what' }, `Melhor qualidade${p.out ? `: ${p.out.width}×${p.out.height}, ${Math.round(p.out.fps)} quadros por segundo` : ''}.`),
-    h('small', {}, `É o mesmo vídeo que está na tela, ${latest ? 'com a última edição' : `na versão ${p.version}, a que você escolheu`}. Aqui você assiste a uma cópia leve, só para não travar. O que baixa é feito do original${p.trail ? ', com o rastro ao andar' : ''}.`),
-    p.changed && h('small', { class: 'bad' }, 'O projeto mudou no notebook depois deste vídeo. Para levar a mudança, feche e toque em Atualizar antes.'),
-    j && h('p', { class: 'working' }, sideText(j)),
-    h(
-      'div',
-      { class: 'foot' },
-      h('button', { class: 'btn', type: 'button', onclick: closeSheet }, 'Fechar'),
-      ready
-        ? h('a', { class: 'btn pri wide', href: download(`/api/final/${p.id}/${ready.id}.mp4`, `${p.name}.mp4`), download: `${p.name}.mp4`, 'data-testid': 'phone-final-get', onclick: () => setTimeout(closeSheet, 300) }, `Baixar · ${mb(ready.bytes)}`)
-        : !j && h('button', { class: 'btn pri wide', type: 'button', 'data-testid': 'phone-final-go', onclick: () => (closeSheet(), void askFinal(p)) }, 'Gerar no notebook'),
-    ),
+    chips,
+    p.changed && h('small', { class: 'bad', 'data-testid': 'phone-final-old' }, 'O projeto mudou no notebook. Para levar a mudança, toque em Atualizar antes.'),
+    foot,
   );
 }
 
-async function askFinal(p: PhoneProject): Promise<void> {
-  if (await send({ project: p.id, kind: 'final', version: p.version! })) toast('O notebook vai gerar o vídeo em alta qualidade. Quando o Baixar ficar verde, está pronto.');
+async function askFinal(p: PhoneProject, volume: PhoneVolume): Promise<void> {
+  const same = sideOf(p).find((j) => j.kind === 'final' && j.volume === volume && j.of === p.version);
+  location.hash = '#baixados';
+  gallery = 'videos';
+  if (same) return;
+  const id = newId();
+  wanted.set(id, { volume, of: p.version! });
+  write('sozinhos', [...read<string[]>('sozinhos', []), id].slice(-10));
+  await send({ project: p.id, kind: 'final', version: p.version!, volume }, id);
+}
+
+// ---------- os baixados ----------
+/** O que já desceu para este celular. */
+const savedIds = (): string[] => read('baixados', []);
+const markSaved = (id: string): void => write('baixados', [...savedIds().filter((x) => x !== id), id].slice(-200));
+const finalPath = (p: PhoneProject, f: PhoneFinal): [string, string] => {
+  const name = `${p.name}${f.volume && f.volume !== PHONE_VOLUMES[0].id ? ` - ${volumeName(f.volume)}` : ''}.mp4`;
+  return [download(`/api/final/${p.id}/${f.id}.mp4`, name), name];
+};
+function getFinal(p: PhoneProject, f: PhoneFinal, label: string): HTMLElement {
+  const [href, name] = finalPath(p, f);
+  return h('a', { class: 'btn pri wide', href, download: name, 'data-testid': 'phone-final-get', onclick: () => (markSaved(f.id), setTimeout(() => (closeSheet(), draw()), 300)) }, label);
+}
+/** O vídeo que a pessoa pediu daqui desce sozinho quando fica pronto, com o Diretor aberto no celular. */
+function saveAlone(): void {
+  const ids = read<string[]>('sozinhos', []);
+  if (!ids.length || !fresh || !view || document.hidden) return;
+  const waiting = new Set([...view.inbox.map((x) => x.id), ...view.projects.flatMap((p) => (p.side ?? []).map((j) => j.id))]);
+  const left = ids.filter((id) => waiting.has(id));
+  if (left.length === ids.length) return;
+  write('sozinhos', left);
+  for (const p of view.projects)
+    for (const f of finalsOf(p))
+      if (ids.includes(f.id) && !waiting.has(f.id)) {
+        const [href, name] = finalPath(p, f);
+        const a = h('a', { href, download: name });
+        document.body.append(a);
+        a.click();
+        a.remove();
+        markSaved(f.id);
+        toast(`Baixando ${p.name} para o celular.`);
+      }
   draw();
+}
+
+/** Excluir pede um segundo toque no mesmo botão. */
+function removeButton(p: PhoneProject, id: string, testid: string): HTMLElement {
+  const b = h('button', { class: 'btn bad', type: 'button', 'data-testid': testid }, 'Excluir');
+  b.addEventListener('click', () => {
+    if (b.classList.contains('sure')) return void control(p.id, id, 'delete');
+    b.classList.add('sure');
+    b.textContent = 'Excluir mesmo?';
+  });
+  return b;
+}
+
+let gallery: 'videos' | 'covers' = 'videos';
+/** Projetos ou Baixados, logo embaixo do título. */
+function areas(saved: boolean): HTMLElement {
+  const job = (view?.projects ?? []).flatMap(sideOf).find((j) => j.kind === 'final' && !j.paused);
+  return h('nav', { class: 'areas' }, h('a', { class: saved ? '' : 'on', href: '#' }, 'Projetos'), h('a', { class: saved ? 'on' : '', href: '#baixados', 'data-testid': 'phone-saved' }, `Baixados${job ? ` · ${finalPart(job)}%` : ''}`));
+}
+
+const more = (onclick: () => void): HTMLElement => h('button', { class: 'more', type: 'button', 'aria-label': 'Opções', 'data-testid': 'phone-more-menu', onclick: (e: Event) => (e.stopPropagation(), onclick()) }, '⋮');
+function savedScreen(): void {
+  const projects = view?.projects ?? [];
+  const had = savedIds();
+  const tab = (to: typeof gallery, label: string) => h('button', { class: `chip${gallery === to ? ' on' : ''}`, type: 'button', 'data-testid': `phone-saved-${to}`, onclick: () => ((gallery = to), draw()) }, label);
+  const thumb = (p: PhoneProject) => (p.thumb ? h('img', { src: `/api/thumb/${p.id}.jpg?v=${p.thumb}`, alt: '' }) : h('span', { class: 'nothumb' }));
+  const tiles: { at: number; el: HTMLElement }[] = [];
+  const add = (at: number, testid: string, onclick: () => void, ...children: Child[]) => tiles.push({ at, el: h('div', { class: 'tile', 'data-testid': testid, onclick }, ...children, more(onclick)) });
+  if (gallery === 'videos')
+    for (const p of projects) {
+      for (const j of sideOf(p).filter((x) => x.kind === 'final')) {
+        add(Number.MAX_SAFE_INTEGER - j.at, 'phone-saved-job', () => jobSheet(p, j), h('div', { class: 'pic wait' }, thumb(p), h('b', {}, `${finalPart(j)}%`)), bar(j), h('span', {}, p.name), h('small', {}, sideText(j)));
+      }
+      const bad = p.sideLast;
+      if (bad?.kind === 'final' && bad.step === 'failed' && read(`visto-lado:${p.id}`, '') !== bad.id) add(bad.endedAt ?? bad.at, 'phone-saved-bad', () => badSheet(p, bad), h('div', { class: 'pic wait' }, thumb(p)), h('span', {}, p.name), h('small', { class: 'bad' }, 'Não deu certo'));
+      for (const f of finalsOf(p)) add(f.at, 'phone-saved-video', () => finalMenu(p, f), h('div', { class: 'pic' }, thumb(p), had.includes(f.id) && h('em', {}, '✓')), h('span', {}, p.name), h('small', {}, [volumeName(f.volume), mb(f.bytes)].filter(Boolean).join(' · ')));
+    }
+  else for (const p of projects) for (const c of coversOf(p)) add(c.at, 'phone-saved-cover', () => coverSheet(p, c), h('div', { class: 'pic' }, h('img', { src: `/api/cover/${p.id}/${c.id}-p.jpg`, alt: '', loading: 'lazy' }), had.includes(c.id) && h('em', {}, '✓')), h('span', {}, p.name));
+  // Só refaz quando algo muda: as imagens não piscam a cada consulta.
+  const now = JSON.stringify([gallery, had, fresh, pcOn(), offline, projects.map((p) => [p.id, p.name, p.thumb, sideOf(p), finalsOf(p), coversOf(p), p.sideLast?.id, read(`visto-lado:${p.id}`, '')])]);
+  const old = root.querySelector<HTMLElement>('.saved');
+  if (old?.dataset.now === now) return;
+  const grid = h('main', { class: `saved${gallery === 'covers' ? ' caps' : ''}` }, ...tiles.sort((a, b) => b.at - a.at).map((t) => t.el));
+  grid.dataset.now = now;
+  if (!tiles.length) grid.append(h('p', { class: 'empty' }, gallery === 'videos' ? 'Nenhum vídeo ainda. Abra um projeto e toque em Baixar.' : 'Nenhuma capa ainda. Abra um projeto e toque em Capa.'));
+  const y = scrollY;
+  root.replaceChildren(h('header', {}, h('h1', {}, 'Baixados'), status()), areas(true), h('div', { class: 'chips kinds' }, tab('videos', 'Vídeos'), tab('covers', 'Capas')), grid);
+  scrollTo(0, y);
+}
+
+/** Os três pontinhos de um vídeo que ainda está sendo feito. */
+function jobSheet(p: PhoneProject, j: PhoneJob): void {
+  openSheet(
+    h('b', {}, p.name),
+    h('small', {}, [volumeName(j.volume), sideText(j)].filter(Boolean).join(' · ')),
+    h('button', { class: 'btn', type: 'button', 'data-testid': 'phone-job-pause', onclick: () => void control(p.id, j.id, j.paused ? 'resume' : 'pause') }, j.paused ? 'Continuar' : 'Pausar'),
+    h('button', { class: 'btn bad', type: 'button', 'data-testid': 'phone-job-cancel', onclick: () => void control(p.id, j.id, 'cancel') }, 'Cancelar o vídeo'),
+    h('button', { class: 'btn', type: 'button', onclick: closeSheet }, 'Fechar'),
+  );
+}
+function badSheet(p: PhoneProject, j: PhoneJob): void {
+  const ok = () => {
+    write(`visto-lado:${p.id}`, j.id);
+    closeSheet();
+    draw();
+  };
+  openSheet(h('b', {}, p.name), h('span', { class: 'bad' }, j.note ?? 'Não deu certo.'), h('button', { class: 'btn', type: 'button', onclick: ok }, 'Tirar da lista'));
+}
+/** Os três pontinhos de um vídeo pronto. */
+function finalMenu(p: PhoneProject, f: PhoneFinal): void {
+  const day = new Date(f.at).toLocaleString('pt-BR', { day: '2-digit', month: '2-digit', hour: '2-digit', minute: '2-digit' });
+  openSheet(
+    h('b', {}, p.name),
+    h('small', {}, [volumeName(f.volume), mb(f.bytes), day].filter(Boolean).join(' · ')),
+    h('div', { class: 'foot' }, getFinal(p, f, savedIds().includes(f.id) ? 'Baixar de novo' : 'Baixar')),
+    removeButton(p, f.id, 'phone-saved-delete'),
+    h('button', { class: 'btn', type: 'button', onclick: closeSheet }, 'Fechar'),
+  );
 }
 
 // ---------- a capa ----------
 /** A capa que a pessoa acabou de pedir: abre sozinha quando chega. */
 let awaited = '';
+/** A imagem do instante pedido, tirada do vídeo leve: aparece no lugar da capa até a de verdade chegar. */
+let awaitedPic = '';
 let withCaptions = false;
 
 function coverScreen(p: PhoneProject): void {
@@ -788,34 +1185,53 @@ function coverScreen(p: PhoneProject): void {
     const below = h('section', { class: 'below' });
     // Um quadro por toque: a capa é uma imagem só.
     const play = player(src, p, 1 / 30);
-    const here = h('button', { class: 'btn pri', type: 'button', 'data-mark-here': 'Capa daqui', 'data-testid': 'phone-cover-here', onclick: () => void askCover(p.id) }, `Capa daqui · ${phoneClock(play.now())}`);
+    const here = h('button', { class: 'btn pri', type: 'button', 'data-testid': 'phone-cover-here', onclick: () => void askCover(p.id) });
     open = { id: p.id, cover: true, src, play, below, tools: h('nav'), side: h('span'), title };
     root.replaceChildren(h('header', {}, h('button', { class: 'back', type: 'button', 'aria-label': 'Voltar', onclick: () => (location.hash = `#p/${p.id}`) }, '‹'), title), play.stage, play.bar, h('section', { class: 'below picker' }, here), below);
   }
   const jobs = sideOf(p).filter((j) => j.kind !== 'final');
-  const covers = p.covers ?? [];
+  const covers = coversOf(p);
+  // Uma capa por vez: o botão espera a que está sendo feita, e um toque repetido não pede outra.
+  const making = jobs.find((j) => j.kind === 'cover');
+  const here = root.querySelector<HTMLButtonElement>('[data-testid=phone-cover-here]')!;
+  here.disabled = !!making;
+  here.classList.toggle('making', !!making);
+  if (making) delete here.dataset.markHere;
+  else here.dataset.markHere = 'Capa daqui';
+  here.textContent = making ? 'Fazendo a capa…' : `Capa daqui · ${phoneClock(open.play!.now())}`;
   // Só refaz quando algo muda: as imagens não piscam a cada consulta.
   const now = JSON.stringify([jobs, covers, p.sideLast?.id, read(`visto-lado:${p.id}`, ''), p.captions, pcOn()]);
   if (open.below.dataset.now === now) return;
   open.below.dataset.now = now;
+  const ideas = phoneTall(p) && h('button', { class: 'btn', type: 'button', disabled: jobs.some((j) => j.kind === 'covers'), 'data-testid': 'phone-cover-ideas', onclick: () => ideasSheet(p.id) }, 'Pedir sugestões à IA');
   const keep = h('input', { type: 'checkbox', checked: withCaptions, onchange: () => (withCaptions = keep.checked), 'data-testid': 'phone-cover-captions' });
   open.below.replaceChildren(
     ...[
       p.captions && h('label', { class: 'check' }, keep, 'Deixar a legenda na capa'),
-      phoneTall(p) && h('button', { class: 'btn', type: 'button', disabled: jobs.some((j) => j.kind === 'covers'), 'data-testid': 'phone-cover-ideas', onclick: () => ideasSheet(p.id) }, 'Pedir sugestões à IA'),
-      ...jobs.map((j) => h('p', { class: 'working', 'data-testid': 'phone-cover-work' }, sideText(j))),
+      // Com uma capa sendo feita, o lugar dela vem logo embaixo do botão.
+      !making && ideas,
+      ...jobs.map((j) =>
+        h(
+          'div',
+          { class: 'note row', 'data-testid': 'phone-cover-work' },
+          h('div', { class: 'going' }, h('p', { class: 'working' }, sideText(j)), bar(j)),
+          j !== making && h('button', { class: 'btn small', type: 'button', 'data-testid': 'phone-cover-stop', onclick: () => void control(p.id, j.id, 'cancel') }, 'Cancelar'),
+        ),
+      ),
       sideNote(p, ['cover', 'covers']),
-      covers.length > 0
+      covers.length > 0 || making
         ? h(
             'div',
             { class: 'covers' },
+            making && coming(p, making),
             ...covers.map((c) => {
               const b = h('button', { type: 'button', 'data-testid': 'phone-cover-tile', 'aria-label': `Capa de ${phoneClock(c.time)}`, onclick: () => coverSheet(p, c) }, h('img', { src: `/api/cover/${p.id}/${c.id}-p.jpg`, alt: '', loading: 'lazy' }));
               b.style.aspectRatio = `${c.width} / ${c.height}`;
               return b;
             }),
           )
-        : !jobs.length && h('p', { class: 'hint' }, 'Arraste até a imagem de que gostou. A capa sai do vídeo original, em alta qualidade.'),
+        : null,
+      making && ideas,
     ].filter((c): c is HTMLElement => !!c),
   );
   const got = covers.find((c) => c.id === awaited);
@@ -825,30 +1241,77 @@ function coverScreen(p: PhoneProject): void {
   }
 }
 
+/** O lugar da capa que está sendo feita. */
+function coming(p: PhoneProject, j: PhoneJob): HTMLElement {
+  const tile = h('button', { type: 'button', class: 'coming', 'aria-label': 'Desistir desta capa', 'data-testid': 'phone-cover-coming', onclick: () => void control(p.id, j.id, 'cancel') }, awaited === j.id && awaitedPic && h('img', { src: awaitedPic, alt: '' }), h('b', {}, '×'));
+  tile.style.aspectRatio = phoneTall(p) ? '9 / 16' : `${p.width} / ${p.height}`;
+  return tile;
+}
+/** O quadro que está na tela agora, pequeno. */
+function picture(video: HTMLVideoElement): string {
+  const c = document.createElement('canvas');
+  c.width = 240;
+  c.height = Math.round((240 * video.videoHeight) / Math.max(1, video.videoWidth));
+  try {
+    c.getContext('2d')!.drawImage(video, 0, 0, c.width, c.height);
+    return c.toDataURL('image/jpeg', 0.8);
+  } catch {
+    return '';
+  }
+}
+
 async function askCover(id: string): Promise<void> {
   const p = find(id);
   if (!p?.version || !open?.play) return;
   if (!open.play.video.readyState) return toast('Espere o vídeo terminar de baixar.');
+  if (sideOf(p).some((j) => j.kind === 'cover')) return;
   open.play.video.pause();
-  awaited = (await send({ project: id, kind: 'cover', version: p.version, time: open.play.now(), ...(p.captions && withCaptions ? { captions: true } : {}) })) ?? '';
-  draw();
+  awaited = newId();
+  awaitedPic = picture(open.play.video);
+  await send({ project: id, kind: 'cover', version: p.version, time: open.play.now(), ...(p.captions && withCaptions ? { captions: true } : {}) }, awaited);
 }
 
 function ideasSheet(id: string): void {
   const p = find(id);
   if (!p?.version) return;
   const field = h('textarea', { rows: 3, maxLength: PHONE_MAX_TEXT, placeholder: 'Como você quer a capa? Pode deixar vazio.', 'data-testid': 'phone-cover-wish' });
+  let count = Math.min(PHONE_MAX_COVERS, Math.max(1, read('quantas', 3)));
+  const shown = h('b', { 'data-testid': 'phone-cover-count' }, String(count));
+  const by = (d: number) => () => {
+    count = Math.min(PHONE_MAX_COVERS, Math.max(1, count + d));
+    shown.textContent = String(count);
+    write('quantas', count);
+  };
   const go = async () => {
     closeSheet();
-    await send({ project: id, kind: 'covers', version: p.version!, general: field.value.trim() });
-    draw();
+    await send({ project: id, kind: 'covers', version: p.version!, general: field.value.trim(), count });
   };
   openSheet(
     h('b', {}, 'Sugestões da IA'),
-    h('small', {}, 'A IA olha o vídeo, escolhe os melhores quadros e escreve a frase da capa.'),
     field,
+    h('div', { class: 'count' }, h('span', {}, 'Quantas capas'), h('button', { type: 'button', 'aria-label': 'Menos uma', 'data-testid': 'phone-cover-fewer', onclick: by(-1) }, '−'), shown, h('button', { type: 'button', 'aria-label': 'Mais uma', 'data-testid': 'phone-cover-more', onclick: by(1) }, '+')),
     h('div', { class: 'foot' }, h('button', { class: 'btn', type: 'button', onclick: closeSheet }, 'Cancelar'), h('button', { class: 'btn pri', type: 'button', 'data-testid': 'phone-cover-ask', onclick: () => void go() }, 'Pedir')),
   );
+}
+
+/** A capa está quase: a pessoa diz o detalhe, e a ajustada entra ao lado desta. */
+function fixSheet(p: PhoneProject, c: PhoneCover): void {
+  const field = h('textarea', { rows: 3, maxLength: PHONE_MAX_TEXT, placeholder: 'O que mudar nesta capa?', 'data-testid': 'phone-cover-fix-text' });
+  const go = async () => {
+    const wish = field.value.trim();
+    if (!wish) return field.focus();
+    const id = newId();
+    awaited = `${id}-1`;
+    location.hash = `#c/${p.id}`;
+    closeSheet();
+    await send({ project: p.id, kind: 'covers', version: p.version!, general: wish, fix: c.id }, id);
+  };
+  openSheet(
+    h('b', {}, 'Ajustar a capa'),
+    field,
+    h('div', { class: 'foot' }, h('button', { class: 'btn', type: 'button', onclick: () => coverSheet(p, c) }, 'Cancelar'), h('button', { class: 'btn pri', type: 'button', 'data-testid': 'phone-cover-fix-go', onclick: () => void go() }, 'Pedir')),
+  );
+  field.focus();
 }
 
 function coverSheet(p: PhoneProject, c: PhoneCover): void {
@@ -858,7 +1321,14 @@ function coverSheet(p: PhoneProject, c: PhoneCover): void {
     h('img', { class: 'big-cover', src: path, alt: c.text ?? '', 'data-testid': 'phone-cover-big' }),
     c.why && h('span', {}, c.why),
     h('small', {}, `${phoneClock(c.time)} do vídeo · ${c.width}×${c.height}`),
-    h('div', { class: 'foot' }, h('button', { class: 'btn', type: 'button', onclick: closeSheet }, 'Fechar'), h('a', { class: 'btn pri', href: download(path, name), download: name, 'data-testid': 'phone-cover-get' }, 'Baixar capa')),
+    h(
+      'div',
+      { class: 'foot' },
+      removeButton(p, c.id, 'phone-cover-delete'),
+      h('button', { class: 'btn', type: 'button', 'data-testid': 'phone-cover-fix', onclick: () => fixSheet(p, c) }, 'Ajustar'),
+      location.hash === '#baixados' && h('a', { class: 'btn', href: `#c/${p.id}`, 'data-testid': 'phone-cover-change' }, 'Trocar'),
+    ),
+    h('div', { class: 'foot' }, h('button', { class: 'btn', type: 'button', onclick: closeSheet }, 'Fechar'), h('a', { class: 'btn pri', href: download(path, name), download: name, 'data-testid': 'phone-cover-get', onclick: () => (markSaved(c.id), setTimeout(draw, 300)) }, savedIds().includes(c.id) ? 'Baixar de novo' : 'Baixar capa')),
   );
 }
 
@@ -877,22 +1347,14 @@ async function submit(p: PhoneProject, b: HTMLButtonElement): Promise<void> {
 }
 
 function workPanel(j: PhoneJob): HTMLElement {
-  const steps: [PhoneJob['step'][], string][] = [
-    [['waiting', 'limit', 'opening'], 'Na fila'],
-    [['editing'], 'Editando'],
-    [['rendering', 'sending'], 'Vídeo'],
-  ];
-  const at = steps.findIndex(([s]) => s.includes(j.step));
-  const shown = j.kind === 'edit' || j.kind === 'quick' ? steps : [steps[0], steps[2]];
   return h(
     'div',
     { class: 'work-panel', 'data-testid': 'phone-work' },
     h('b', {}, j.kind === 'restore' ? 'Voltando de versão' : j.kind === 'video' ? 'Preparando o vídeo' : 'Pedido enviado'),
     h('span', {}, jobText(j)),
+    bar(j),
     j.shot && h('figure', {}, h('img', { src: `/api/cover/${j.project}/agora.jpg?v=${j.shot.v}`, alt: '', 'data-testid': 'phone-shot' }), h('figcaption', {}, `Como está ficando · ${phoneClock(j.shot.at)}`)),
     j.log && h('ul', { 'data-testid': 'phone-log' }, ...j.log.map((l) => h('li', {}, l))),
-    h('ol', {}, ...shown.map((s) => h('li', { class: steps.indexOf(s) < at ? 'done' : steps.indexOf(s) === at ? 'now' : '' }, s[1]))),
-    h('small', {}, 'Pode fechar o celular. O notebook continua sozinho.'),
   );
 }
 
@@ -910,7 +1372,6 @@ function resultPanel(p: PhoneProject, j: PhoneJob): Node[] {
       h('b', { class: bad ? 'bad' : '' }, bad ? 'O pedido não deu certo' : j.kind === 'edit' && j.version === j.from ? 'Nada mudou no vídeo' : `Versão ${j.version ?? p.version} pronta`),
       ...(j.answers ?? []).map((a) => h('div', { class: 'answer' }, a.n ? badge(a.n) : h('span', { class: 'n all' }, '★'), h('span', {}, !a.ok && h('b', { class: 'bad' }, 'Não deu: '), a.text))),
       j.note && h('p', {}, j.note),
-      prev !== null && h('small', {}, `A versão ${prev} continua guardada.`),
     ),
     h('div', { class: 'foot' }, prev !== null && h('button', { class: 'btn', type: 'button', 'data-testid': 'phone-back-version', onclick: () => void restore(p, prev) }, `Voltar para a ${prev}`), h('button', { class: 'btn pri', type: 'button', 'data-testid': 'phone-more', onclick: done }, bad ? 'Entendi' : 'Pedir mais')),
   ];
@@ -994,7 +1455,6 @@ function versionsSheet(id: string): void {
   const day = (t: number) => new Date(t).toLocaleString('pt-BR', { day: '2-digit', month: '2-digit', hour: '2-digit', minute: '2-digit' });
   openSheet(
     h('b', {}, 'Versões guardadas'),
-    h('small', {}, 'Cada pedido seu cria uma versão nova, e as de antes ficam aqui. Dá para voltar para qualquer uma.'),
     h(
       'div',
       { class: 'versions' },
@@ -1042,10 +1502,8 @@ function newScreen(): void {
     return h('div', { class: 'chips' }, ...all);
   };
   // Os mesmos formatos do Novo projeto no computador: o desenho, a proporção e o nome.
-  const about = h('small', { 'data-testid': 'phone-new-about' });
   const formats = h('div', { class: 'formats' });
   const drawFormats = () => {
-    about.textContent = PHONE_FORMATS.find((x) => x.id === f.format)?.hint ?? '';
     formats.replaceChildren(
       ...PHONE_FORMATS.map((x) => {
         const box = h('i', { class: x.id === '4x3' ? 'in43' : '' });
@@ -1095,7 +1553,6 @@ function newScreen(): void {
       { class: 'below new' },
       name,
       formats,
-      about,
       general,
       styles.length > 0 && h('small', {}, 'Estilo (se quiser)'),
       styles.length > 0 && one(styles, (s) => s, (s) => s, () => f.style, (v) => (f.style = f.style === v ? '' : v)),
@@ -1179,6 +1636,10 @@ function draw(): void {
     open = null;
     closeSheet();
     return loginScreen();
+  }
+  if (location.hash === '#baixados') {
+    open = null;
+    return savedScreen();
   }
   if (location.hash === '#novo') {
     open = null;

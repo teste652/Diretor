@@ -172,7 +172,10 @@ async function phoneApi(req: Request, env: Env, path: string, now: number): Prom
   if (!hash || !auth.phones.some((p) => p.hash === hash)) return fail(401, 'login');
 
   if (path === '/api/state' && req.method === 'GET') {
-    const [state, waiting] = await Promise.all([readJson<PhoneState>(b, STATE, { at: 0, alone: false, styles: [], projects: [] }), b.list({ prefix: INBOX, limit: PHONE_MAX_INBOX })]);
+    // Os pedidos antes do estado: o Diretor põe um pedido no estado e só depois tira ele daqui. Na outra ordem, um que
+    // mudasse de lugar no meio das duas leituras sumiria da tela por um instante.
+    const waiting = await b.list({ prefix: INBOX, limit: PHONE_MAX_INBOX });
+    const state = await readJson<PhoneState>(b, STATE, { at: 0, alone: false, styles: [], projects: [] });
     // O nome do arquivo já diz o bastante para a lista: inbox/<hora>.<projeto>.<tipo>.<id>.json
     const inbox = waiting.objects.flatMap((o) => {
       const [at, project, kind, id] = o.key.slice(INBOX.length).split('.');

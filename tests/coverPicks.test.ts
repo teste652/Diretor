@@ -1,6 +1,6 @@
 // As capas sugeridas de um vídeo curto: que instantes olhar, a nota de cada quadro, a escolha, o que é legenda e a resposta da IA.
 import { describe, expect, it } from 'vitest';
-import { choosePicks, cleanLines, coverScript, coverTimes, lookAt, parseDesigns, spokenIds, titlesAt, without } from '../src/core/coverPicks';
+import { choosePicks, cleanLines, countedAt, coverScript, coverTimes, fixPrompt, fixTimes, lookAt, parseDesigns, spokenIds, titlesAt, without } from '../src/core/coverPicks';
 import { createProject, type Project } from '../src/core/model';
 import { EditorSession } from '../src/core/session';
 
@@ -83,5 +83,27 @@ describe('a frase da IA', () => {
     expect(l.map((x) => x.text.length)).toEqual([28, 1, 1]);
     expect(l[1].color).toBe('#ffd23f');
     expect(cleanLines('x')).toEqual([]);
+  });
+});
+
+describe('contador e ajuste da capa', () => {
+  const p = project([
+    { op: 'addClip', clip: { kind: 'title', id: 'n', text: '{n}', start: 1, duration: 5, counter: { decimals: 0 } } } as never,
+    { op: 'setKeyframe', clipId: 'n', prop: 'count', t: 0, v: 0 },
+    { op: 'setKeyframe', clipId: 'n', prop: 'count', t: 3.3, v: 1_000_000 },
+    title('resto', 'FIM', 6, 4),
+  ]);
+  it('com o número ainda correndo, espera ele chegar', () => {
+    expect(countedAt(p, 4.1)).toBeCloseTo(4.35, 3);
+    expect([0.5, 4.5, 7].map((t) => countedAt(p, t))).toEqual([0.5, 4.5, 7]);
+    expect(coverTimes(p).filter((t) => t > 1.2 && t < 4.3)).toEqual([]);
+  });
+  it('o ajuste olha a capa de agora primeiro, depois os vizinhos', () => {
+    const t = fixTimes(p, 4.1);
+    expect(t.slice(0, 2)).toEqual([4.1, 4.35]);
+    expect(new Set(t).size).toBe(t.length);
+    expect(fixTimes(p, 9.9).every((x) => x >= 0 && x < 10)).toBe(true);
+    const ask = fixPrompt([{ t: 4.1, titles: [{ id: 'n', text: '999.989' }] }, { t: 4.35, titles: [] }], { lines: [{ text: 'GANHEI', color: '#ffffff' }], place: 'cima' }, 'completa 1 milhão');
+    expect(ask).toMatch(/completa 1 milhão[\s\S]*GANHEI[\s\S]*"cima"[\s\S]*999\.989/);
   });
 });

@@ -7,7 +7,7 @@ import { blendSpeed, DEFAULT_EXPORT_SETTINGS, FRAME_PLACES, type ExportSettings,
 import type { Project } from '../core/model';
 import { notePace, type PaceSample, remainingByPace } from '../core/exportWork';
 import type { ExportLook } from '../core/exportRange';
-import { cancelExport, type ExportOutput, type ExportProgress, type ExportResult, exporterBusy, exportProject, isExporting } from './exporter';
+import { cancelExport, type ExportOutput, type ExportProgress, type ExportResult, exporterBusy, exportProject, type ExportSignal, isExporting } from './exporter';
 import { renderCache } from './renderCache';
 import { showToast } from './ui';
 
@@ -105,7 +105,7 @@ const emit = () => {
   for (const fn of listeners) fn();
 };
 /** O item rodando: o sinal que o Cancelar dele liga. */
-let runningSignal: { id: number; signal: { cancelled: boolean } } | null = null;
+let runningSignal: { id: number; signal: ExportSignal } | null = null;
 
 export const exportQueue = {
   subscribe(fn: () => void): () => void {
@@ -153,9 +153,13 @@ export const exportQueue = {
       void cancelExport();
     }
   },
+  /** O que está rodando espera no quadro em que está, ou continua dele. */
+  pause(id: number, on: boolean): void {
+    if (runningSignal?.id === id) runningSignal.signal.paused = on;
+  },
   /** Tira da lista um item que já terminou (o arquivo fica onde está). */
-  remove(id: number): void {
-    items = items.filter((x) => x.id !== id || x.state === 'running' || x.state === 'waiting');
+  remove(id: number, stopped = false): void {
+    items = items.filter((x) => x.id !== id || (!stopped && (x.state === 'running' || x.state === 'waiting')));
     emit();
   },
   clearFinished(): void {
@@ -191,7 +195,7 @@ function pump(): void {
 }
 
 async function run(it: QueueItem): Promise<void> {
-  const signal = { cancelled: false };
+  const signal: ExportSignal = { cancelled: false };
   runningSignal = { id: it.id, signal };
   update(it.id, { state: 'running', phase: 'checking', frame: 0, total: 1 });
   let r: ExportResult;
@@ -229,7 +233,9 @@ async function run(it: QueueItem): Promise<void> {
     update(it.id, { state: 'done', phase: undefined, frame: total, total, result: r, outPath: r.outPath ?? it.outPath });
     if (!it.quiet) showToast(r.warning ? `Pronto: ${name}. ${r.warning}` : `Pronto: ${name}`, !!r.warning);
   } else if (r.cancelled || signal.cancelled) {
-    update(it.id, { state: 'cancelled', phase: undefined, result: r });
+    // O vídeo para o celular não aparece para a pessoa aqui: cancelado, sai da lista.
+    if (it.quiet) exportQueue.remove(it.id, true);
+    else update(it.id, { state: 'cancelled', phase: undefined, result: r });
   } else {
     update(it.id, { state: 'failed', phase: undefined, result: r });
     if (!it.quiet) showToast(`Falha ao exportar ${name}: ${r.error ?? 'erro desconhecido'}`, true);

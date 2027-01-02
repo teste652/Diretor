@@ -1,7 +1,8 @@
 // "Cortar e efeitos" do celular: o que a pessoa escolheu vira operações do projeto, sem a IA.
 import { PHONE_EFFECTS, type PhoneRequest } from '../shared/phone';
-import { newId, type Project, projectDuration } from './model';
+import { type MediaItem, newId, type Project, projectDuration } from './model';
 import { applyOps, type Op } from './operations';
+import { soundOps } from './phoneSound';
 import { normalizeRanges, planRemoveRanges, type TimeRange } from './ripple';
 import { CUT_ZOOM } from './sceneZoom';
 import { round } from './time';
@@ -11,10 +12,10 @@ import { cutZoomEverywhere } from './zoomCuts';
 const LEFT = 0.5;
 
 /**
- * As operações, na ordem, e o recado para o celular. Os tempos são os do vídeo que a pessoa viu (o projeto de agora).
+ * As operações, na ordem, e o recado para o celular. `added`: as músicas novas do pedido, já na Mídia do projeto. Os tempos são os do vídeo que a pessoa viu (o projeto de agora).
  * A Música não pula num corte, como no Diretor, mas acaba junto com o vídeo: o que sobrar no fim sai.
  */
-export function quickOps(p: Project, r: PhoneRequest): { ops: Op[]; note: string } {
+export function quickOps(p: Project, r: PhoneRequest, added: Pick<MediaItem, 'id' | 'name' | 'duration'>[] = []): { ops: Op[]; note: string } {
   const ops: Op[] = [];
   const notes: string[] = [];
   let now = p;
@@ -25,6 +26,11 @@ export function quickOps(p: Project, r: PhoneRequest): { ops: Op[]; note: string
     ops.push(...next);
   };
   const end = projectDuration(p);
+  if (r.sound) {
+    const s = soundOps(p, r.sound, added);
+    add(s.ops);
+    notes.push(s.note);
+  }
   const fx = r.fx && PHONE_EFFECTS.find((e) => e.id === r.fx!.id);
   if (fx && fx.id !== 'zoom') {
     const from = Math.min(r.fx!.from ?? 0, Math.max(0, end - LEFT));

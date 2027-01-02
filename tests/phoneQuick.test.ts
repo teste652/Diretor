@@ -2,6 +2,7 @@ import { describe, expect, it } from 'vitest';
 import { createProject, type Project, projectDuration } from '../src/core/model';
 import { applyOps, type Op } from '../src/core/operations';
 import { quickOps } from '../src/core/phoneQuick';
+import { levelOf, soundOf } from '../src/core/phoneSound';
 import { phoneLabel } from '../src/core/phoneAsk';
 import { cleanPhoneRequest, PHONE_EFFECTS, type PhoneRequest } from '../src/shared/phone';
 
@@ -61,5 +62,50 @@ describe('cortar e efeitos do celular', () => {
     expect(r).toEqual(ask({ version: 2, cuts: [[0, 1]], fx: { id: 'vhs-caseira' } }));
     expect(phoneLabel(r)).toBe('1 corte e Fita VHS');
     expect([cleanPhoneRequest({ ...raw, cuts: [], fx: { id: 'outro' } }, 1), cleanPhoneRequest({ ...raw, version: undefined }, 1)]).toEqual([null, null]);
+  });
+});
+
+describe('música e volumes pelo celular', () => {
+  const song = (p: Project) => soundOf(p)!.music!;
+  it('mostra a música e os volumes em números de 0 a 150', () => {
+    expect([0, -12, -80].map(levelOf)).toEqual([100, 50, 0]);
+    expect(soundOf(sample())).toMatchObject({ video: 100, music: [{ id: 'music', name: 'm', start: 0, duration: 10, from: 0, total: 60 }] });
+  });
+
+  it('muda o volume da música e do vídeo, e a tela mostra o que foi pedido', () => {
+    const { p, note } = run({ sound: { video: 60, set: [{ id: 'music', level: 25 }] } });
+    expect([soundOf(p)!.video, song(p)[0].level]).toEqual([60, 25]);
+    expect(note).toBe('O som do vídeo ficou em 60%. m ficou em 25%.');
+    const mute = run({ sound: { video: 0, set: [{ id: 'music', level: 0 }] } }).p;
+    expect([soundOf(mute)!.video, song(mute)[0].level]).toEqual([0, 0]);
+    const back = run({ sound: { video: 100, set: [{ id: 'music', level: 80 }] } }, mute).p;
+    expect([soundOf(back)!.video, song(back)[0].level]).toEqual([100, 80]);
+  });
+
+  it('a música nova começa no ponto, acaba com o vídeo e some aos poucos; outra sai', () => {
+    const p0 = applyOps(sample(), [{ op: 'addMedia', media: { id: 'n', path: '/n.mp3', name: 'nova.mp3', duration: 90, width: 0, height: 0, hasAudio: true } }] as Op[]).project;
+    const { ops } = quickOps(p0, ask({ sound: { set: [{ id: 'music', gone: true }], add: [{ link: 'https://x.test/a', start: 4, from: 12, level: 40 }] } }), [{ id: 'n', name: 'nova.mp3', duration: 90 }]);
+    const p = applyOps(p0, ops).project;
+    expect(song(p)).toEqual([expect.objectContaining({ name: 'nova', start: 4, duration: 6, level: 40, from: 12, total: 90 })]);
+    expect(p.clips.find((c) => c.kind === 'audio')).toMatchObject({ fadeOut: 1 });
+  });
+
+  it('muda a música de lugar e o trecho que toca, sem passar do vídeo', () => {
+    const { p } = run({ sound: { set: [{ id: 'music', start: 3, from: 20 }] } });
+    expect(song(p)[0]).toMatchObject({ start: 3, from: 20, duration: 7 });
+  });
+
+  it('os cortes do mesmo pedido valem depois do som', () => {
+    const { p } = run({ cuts: [[8, 10]], sound: { set: [{ id: 'music', level: 30 }] } });
+    expect(song(p)[0]).toMatchObject({ duration: 8, level: 30 });
+  });
+
+  it('o pedido de som conferido', () => {
+    const raw = { id: 'aaaa', project: 'bbbb', kind: 'quick', version: 1, sound: { video: 999, set: [{ id: 'm', level: 20 }, { id: 'x', level: -3 }, { level: 2 }], add: [{ link: 'file:///etc', start: 1 }, { file: '../a.mp3', start: 1 }, { file: 'f1.mp3', name: 'A', start: 2 }] } };
+    const r = cleanPhoneRequest(raw, 1)!;
+    expect(r.sound!.add).toEqual([{ file: 'f1.mp3', name: 'A', start: 2, level: 50 }]);
+    expect(r.files).toEqual([{ file: 'f1.mp3', name: 'A' }]);
+    expect([r.sound!.video, r.sound!.set]).toEqual([undefined, [{ id: 'm', level: 20 }]]);
+    expect(cleanPhoneRequest({ ...raw, sound: {} }, 1)).toBeNull();
   });
 });

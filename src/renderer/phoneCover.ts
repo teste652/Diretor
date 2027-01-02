@@ -1,22 +1,20 @@
 // As capas que o celular pede: a de um instante do vídeo e as que a IA sugere. Saem do vídeo original, no tamanho cheio, de uma
 // cópia do projeto: o que está aberto no Diretor não muda.
 import { sizeOf } from '../core/cover';
-import { AI_FRAMES, choosePicks, coverScript, parseDesigns, PHRASE_RULES, phrasePrompt, spokenIds, without } from '../core/coverPicks';
+import { AI_FRAMES, choosePicks, coverScript, fixPrompt, fixTimes, parseDesigns, PHRASE_RULES, phrasePrompt, spokenIds, without } from '../core/coverPicks';
 import type { Project } from '../core/model';
 import { type PhoneCover, phoneTall } from '../shared/phone';
 import { drawCover } from './coverDraw';
 import { type CoverTile, phrase, studio } from './coverStudio';
 import { fontsReady } from './fonts';
 import { renderStill } from './frameImage';
-import { lookAround, picksSheet } from './picksStudio';
+import { framesAt, lookAround, type PickFrame, picksSheet } from './picksStudio';
 
 export interface MadeCover {
   cover: PhoneCover;
   big: Uint8Array;
   small: Uint8Array;
 }
-/** Quantas capas sem frase acompanham as da IA. */
-const PLAIN = 3;
 
 async function jpg(c: OffscreenCanvas, quality: number): Promise<Uint8Array> {
   return new Uint8Array(await (await c.convertToBlob({ type: 'image/jpeg', quality })).arrayBuffer());
@@ -35,7 +33,7 @@ export async function makeCover(project: Project, id: string, t: CoverTile, why?
   g.imageSmoothingQuality = 'high';
   g.drawImage(c, 0, 0, s.width, s.height);
   const text = t.lines?.map((l) => l.text).join(' ');
-  return { cover: { id, at: Date.now(), time: t.at, width: w, height: h, ...(text ? { text } : {}), ...(why ? { why } : {}) }, big: await jpg(c, 0.95), small: await jpg(s, 0.8) };
+  return { cover: { id, at: Date.now(), time: t.at, width: w, height: h, ...(text ? { text } : {}), ...(why ? { why } : {}), look: { hide: t.hide, ...(t.lines ? { lines: t.lines, place: t.place } : {}) } }, big: await jpg(c, 0.95), small: await jpg(s, 0.8) };
 }
 
 /** O projeto neste instante, pequeno: a imagem de quem acompanha a edição no celular. */
@@ -53,30 +51,52 @@ export function coverAt(project: Project, id: string, at: number, captions: bool
   return makeCover(project, id, { at, hide: captions ? [] : spokenIds(project) });
 }
 
+/** Mostra os quadros à IA e espera a resposta dela. */
+async function ask(id: string, frames: readonly PickFrame[], text: string, signal: AbortSignal): Promise<{ text: string } | { error: string }> {
+  const sheet = await new Promise<Blob | null>((ok) => picksSheet(frames).toBlob(ok, 'image/jpeg', 0.88));
+  const me = `celular-${id}`;
+  const stop = () => void window.diretor!.coverStop(me);
+  signal.addEventListener('abort', stop);
+  const r = await studio
+    .ask('capa', { id: me, kind: studio.get().writer, instructions: PHRASE_RULES, text, jpeg: new Uint8Array(await sheet!.arrayBuffer()) })
+    .catch((e) => ({ error: e instanceof Error ? e.message : String(e) }))
+    .finally(() => signal.removeEventListener('abort', stop));
+  signal.throwIfAborted();
+  return 'cancelled' in r ? { error: 'parada no meio' } : r;
+}
+
+/** A capa de que a pessoa gostou, com o detalhe que ela pediu: outro quadro do mesmo momento, a frase, as cores ou o lugar. */
+export async function coverFix(project: Project, id: string, was: PhoneCover, wish: string, signal: AbortSignal, on: { part: (n: number) => void; asking: () => void }): Promise<MadeCover[]> {
+  const frames = await framesAt(project, fixTimes(project, was.time), signal);
+  if (!frames.length) throw new Error('Não consegui abrir o quadro desta capa.');
+  on.part(1);
+  on.asking();
+  await studio.check();
+  // As capas de antes desta versão só guardavam a frase, sem as cores.
+  const lines = was.look ? (was.look.lines ?? []) : was.text ? [{ text: was.text, color: '#ffffff' }] : [];
+  const r = await ask(id, frames, fixPrompt(frames, { lines, place: was.look?.place ?? 'baixo' }, wish), signal);
+  if ('error' in r) throw new Error(`A IA não respondeu: ${r.error.slice(0, 200)}`);
+  const [d] = parseDesigns(r.text, frames, 1, true);
+  if (!d) throw new Error(/"no"\s*:\s*"([^"]{3,200})/.exec(r.text)?.[1] ?? 'A IA não conseguiu fazer este ajuste. Tente dizer de outro jeito.');
+  const hide = was.look?.hide ?? spokenIds(project);
+  return [await makeCover(project, `${id}-1`, { at: frames[d.frame].t, hide: [...new Set([...hide, ...d.hide])], ...(d.lines.length ? { lines: d.lines, place: d.place } : {}) }, d.why)];
+}
+
 /**
- * As capas sugeridas: a IA olha os melhores quadros, escolhe três e escreve a frase; junto vão os quadros mais bonitos sem
- * frase. `note`: a IA não respondeu, e só estes foram.
+ * As `want` capas sugeridas: a IA olha os melhores quadros, escolhe e escreve a frase. Se ela fizer menos, os quadros mais
+ * bonitos sem frase completam. `note`: a IA não respondeu, e só estes foram.
  */
-export async function coverIdeas(project: Project, id: string, wish: string, signal: AbortSignal, on: { part: (n: number) => void; asking: () => void }): Promise<{ made: MadeCover[]; note?: string }> {
+export async function coverIdeas(project: Project, id: string, wish: string, want: number, signal: AbortSignal, on: { part: (n: number) => void; asking: () => void }): Promise<{ made: MadeCover[]; note?: string }> {
   const { seen, spoken, failed } = await lookAround(project, signal, on.part);
   const frames = choosePicks(seen, AI_FRAMES);
   if (!frames.length) throw new Error(failed || 'Não achei nenhum quadro que sirva de capa: o vídeo está vazio ou quase todo preto.');
   on.asking();
   await studio.check();
-  const kind = studio.get().writer;
-  const sheet = await new Promise<Blob | null>((ok) => picksSheet(frames).toBlob(ok, 'image/jpeg', 0.88));
-  const ask = `celular-${id}`;
-  const stop = () => void window.diretor!.coverStop(ask);
-  signal.addEventListener('abort', stop);
-  const r = await studio
-    .ask('capa', { id: ask, kind, instructions: PHRASE_RULES, text: phrasePrompt(frames, coverScript(project), project.cover?.title, wish), jpeg: new Uint8Array(await sheet!.arrayBuffer()) })
-    .catch((e) => ({ error: e instanceof Error ? e.message : String(e) }))
-    .finally(() => signal.removeEventListener('abort', stop));
-  signal.throwIfAborted();
-  const designs = 'text' in r ? parseDesigns(r.text, frames) : [];
+  const r = await ask(id, frames, phrasePrompt(frames, coverScript(project), project.cover?.title, wish, want), signal);
+  const designs = 'text' in r ? parseDesigns(r.text, frames, want) : [];
   const tiles: { t: CoverTile; why?: string }[] = [
     ...designs.map((d) => ({ t: { at: frames[d.frame].t, hide: [...spoken, ...d.hide], lines: d.lines, place: d.place }, why: d.why })),
-    ...frames.slice(0, designs.length ? PLAIN : PLAIN + 1).map((f) => ({ t: { at: f.t, hide: spoken } })),
+    ...frames.slice(0, want - designs.length).map((f) => ({ t: { at: f.t, hide: spoken } })),
   ];
   const made: MadeCover[] = [];
   for (const [i, { t, why }] of tiles.entries()) {
