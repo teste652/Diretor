@@ -4,6 +4,12 @@ Este arquivo registra mudanças para quem usa o Diretor e para continuar o traba
 
 ## Ainda não publicado
 
+- **Diretor no celular: assistir sem travar.** O vídeo leve baixa inteiro antes de tocar (mostra a porcentagem), e uma queda da internet continua de onde parou. Os últimos 5 ficam no celular: abrir de novo não baixa outra vez.
+- **Diretor no celular: acompanhar a edição.** Enquanto a IA edita, o celular mostra as últimas etapas e uma imagem de como o vídeo está ficando. O vídeo novo aparece sozinho quando fica pronto.
+- **Diretor no celular: Novo projeto**, no pé da tela: nome, formato (em pé, deitado ou quadrado), o que você quer no vídeo, estilo, vídeos, fotos e sons do celular (até 20 arquivos e 1,5 GB por vez) e um link.
+  - O notebook busca os arquivos (ficam em **Do celular**, na pasta dos projetos), monta os vídeos em sequência, as fotos depois deles e o som na Música, e a IA faz a primeira edição. Sem pedido, o projeto chega só com o material, pronto para você marcar.
+  - Os arquivos saem da nuvem assim que o notebook busca.
+- **Diretor no celular: o vídeo vai sozinho.** Com o Diretor parado há 5 minutos, ele gera o vídeo leve dos projetos mexidos na última semana (de até 5 minutos). Se você voltar a usar o computador, ele para.
 - **Filtro de Vídeos Curtos, roteiro escrito:** em **Avaliar um vídeo curto** há uma quarta origem, **Um roteiro escrito**. O vídeo passa pelo filtro antes de gravar: uma linha por frase, com as partes separadas por `|` (fala | o que aparece na tela | texto na tela | segundos).
   - Quais critérios o texto deixa avaliar vem do **arquivo de critérios** (chave `roteiro_escrito`, a partir da 0.3.3). Com os critérios embutidos (0.3.2) a tela avisa que faltam as regras.
   - **Sem a descrição do que aparece, o critério da imagem fica "não observado", nunca "faltou".** O que depende do vídeo pronto (som, ritmo, montagem) também fica sem nota, com o que faltou para avaliar.

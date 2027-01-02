@@ -15,6 +15,14 @@ describe('o pedido do celular para a IA', () => {
     expect(phoneLabel({ ...r, marks: undefined, general: undefined })).toBe('estilo Calmo');
   });
 
+  it('num projeto novo, conta se há material ou se é do zero', () => {
+    const fresh: PhoneRequest = { id: 'aaaa', at: 1, project: 'bbbb', kind: 'edit', general: 'um curto', fresh: true };
+    expect(phoneMessage({ ...fresh, files: [{ file: 'f1.mp4', name: 'a.mp4' }] }, 1)).toContain('já está na linha do tempo');
+    expect(phoneMessage(fresh, 1)).toContain('está vazio');
+    expect(phoneLabel(fresh)).toBe('Primeira edição');
+    expect(phoneMessage(r, 2)).not.toContain('O projeto é novo');
+  });
+
   it('lê uma resposta por marcação, e a última de cada número vale', () => {
     const t = ['Vou começar.', '1: Zoom de 1,0 para 1,2', '**2**: NÃO DEU: o texto faz parte do vídeo gravado', 'Conferi: 3 quadros.', '- 1. Zoom de 1,0 para 1,3', '7: nada a ver', '**Geral:** Cortei as pausas'].join('\n');
     expect(readAnswers(t, r)).toEqual([

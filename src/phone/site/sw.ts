@@ -13,7 +13,7 @@ sw.addEventListener('activate', (e) =>
   e.waitUntil(
     caches
       .keys()
-      .then((ks) => Promise.all(ks.filter((k) => k !== NAME).map((k) => caches.delete(k))))
+      .then((ks) => Promise.all(ks.filter((k) => k.startsWith('diretor-') && k !== NAME).map((k) => caches.delete(k))))
       .then(() => sw.clients.claim()),
   ),
 );

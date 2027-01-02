@@ -83,13 +83,32 @@ a.btn.pri { color: var(--ink); }
 .result p { margin: 0; color: var(--muted); white-space: pre-line; overflow-wrap: anywhere; }
 .answer { overflow-wrap: anywhere; }
 
+/* Logo acima dos botões do Android, ao alcance do polegar. */
+.bottom { position: fixed; left: 0; right: 0; bottom: 0; z-index: 2; display: flex; max-width: 560px; margin: 0 auto; padding: 10px 12px calc(14px + env(safe-area-inset-bottom)); background: linear-gradient(transparent, var(--bg) 24%); }
+.list { padding-bottom: 100px; }
+.stage .load { display: none; position: absolute; inset: auto 16px 16px; min-height: 44px; border: 0; border-radius: 12px; background: rgba(0, 0, 0, 0.72); font-size: 14.5px; }
+.stage.loading .load { display: block; }
+.stage.loading .play { display: none; }
+.work-panel figure { display: flex; flex-direction: column; align-items: center; gap: 6px; margin: 6px 0; }
+/* Sem vídeo ainda, a imagem da edição é o que há para ver. */
+.stage.novideo:empty, .stage.novideo:has(+ .below figure) { display: none; }
+.work-panel img { max-width: 100%; height: 40vh; object-fit: contain; border-radius: 10px; background: #000; }
+.work-panel figcaption { color: var(--muted); font-size: 13.5px; }
+.work-panel ul { display: flex; flex-direction: column; gap: 5px; margin: 0; padding: 0; list-style: none; color: var(--muted); font-size: 14.5px; }
+.work-panel ul li { padding: 0; border: 0; color: inherit; font-size: inherit; overflow-wrap: anywhere; }
+.work-panel ul li:last-child { color: var(--text); }
+.files { display: flex; flex-direction: column; }
+.file { display: flex; align-items: center; gap: 10px; min-height: 44px; }
+.file span { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.file button { width: 44px; height: 44px; margin-right: -10px; border: 0; background: none; color: var(--muted); font-size: 22px; }
+
 .login { display: flex; flex-direction: column; align-items: center; gap: 14px; padding: 22vh 28px 0; text-align: center; }
 .login p { margin: 0; color: var(--muted); }
 
 .sheet-back { position: fixed; inset: 0; z-index: 5; display: flex; align-items: flex-end; justify-content: center; background: rgba(0, 0, 0, 0.6); }
 .sheet { display: flex; flex-direction: column; gap: 12px; width: 100%; max-width: 560px; max-height: 92%; overflow: auto; padding: 18px 14px 16px; border-radius: 18px 18px 0 0; background: var(--panel); }
-textarea { width: 100%; padding: 12px; border: 1px solid var(--line); border-radius: 12px; background: var(--bg); resize: none; outline: none; }
-textarea:focus { border-color: var(--accent); }
+textarea, input[type='text'], input[type='url'] { min-height: 50px; font: inherit; color: inherit; width: 100%; padding: 12px; border: 1px solid var(--line); border-radius: 12px; background: var(--bg); resize: none; outline: none; }
+textarea:focus, input:focus { border-color: var(--accent); }
 .sheet .btn { min-height: 48px; }
 .sheet > .btn { flex: none; }
 .chips { display: flex; flex-wrap: wrap; gap: 8px; }

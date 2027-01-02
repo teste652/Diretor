@@ -3,15 +3,17 @@
 // (src/renderer/phoneStudio.ts). Só conexões de saída: ninguém entra neste computador.
 import { app, type BrowserWindow, ipcMain, net, powerMonitor, powerSaveBlocker, safeStorage } from 'electron';
 import { randomBytes } from 'node:crypto';
-import { existsSync, mkdirSync, readdirSync, readFileSync, rmSync, statSync } from 'node:fs';
+import { createWriteStream, existsSync, mkdirSync, readdirSync, readFileSync, renameSync, rmSync, statSync } from 'node:fs';
 import { open, readFile } from 'node:fs/promises';
-import { join } from 'node:path';
+import { extname, join } from 'node:path';
+import { Readable } from 'node:stream';
+import { pipeline } from 'node:stream/promises';
 import { spokenIds } from '../core/coverPicks';
-import { cleanPhoneRequest, PHONE_ID, PHONE_POLL_MS, PHONE_SIDE, type PhoneAnswer, type PhoneCover, type PhoneJob, type PhoneMark, type PhoneProject, type PhoneRequest, type PhoneState, type PhoneStep } from '../shared/phone';
+import { cleanPhoneRequest, PHONE_ID, PHONE_NEW, PHONE_POLL_MS, PHONE_SIDE, type PhoneAnswer, type PhoneCover, type PhoneJob, type PhoneMark, type PhoneProject, type PhoneRequest, type PhoneState, type PhoneStep } from '../shared/phone';
 import { CloudError, type Fetch, PhoneCloud, sha256Hex } from './phoneCloud';
 import { coverKeys, finalKey, PhoneFiles } from './phoneFiles';
 import { PhoneVersions, projectHash } from './phoneVersions';
-import { listProjects, writeAtomic } from './projects';
+import { listProjects, projectsDir, writeAtomic } from './projects';
 import type { Project } from '../core/model';
 import type { ProjectCard } from '../core/projectList';
 
@@ -34,6 +36,8 @@ export interface PhoneTask {
   /** Para a tela do Diretor. */
   projectName: string;
   path: string;
+  /** Ninguém pediu: o Diretor, parado, adianta o vídeo de um projeto mexido há pouco. */
+  auto?: boolean;
 }
 
 /** As marcações que a pessoa fez no celular para explicar ao Claude de fora, por áudio (a tool get_phone_marks). */
@@ -55,6 +59,8 @@ export interface PhoneInfo {
   phones: { at: number; name: string }[];
   tasks: PhoneTask[];
   talks: PhoneTalk[];
+  /** Projetos mexidos há pouco cujo vídeo no celular falta ou está velho: o primeiro é o próximo a adiantar. */
+  stale: string[];
   /** A última conversa com a caixa não deu certo. */
   offline: boolean;
   /** Abre com o Windows (ligado junto do "Editar sozinho"). */
@@ -70,6 +76,8 @@ const MAX_CLOUD_BYTES = 8_000_000_000;
 const MAX_FINAL_BYTES = 2_000_000_000;
 const PART_BYTES = 24 << 20;
 const EDITING_MS = 60_000;
+/** Os vídeos que vão sozinhos: só de projetos mexidos nesta semana, curtos (um longo prenderia o computador), e com folga na caixa. */
+const AUTO = { days: 7, projects: 8, seconds: 300, cloud: 6_000_000_000, tries: 2 };
 /** O Rastro ao andar ligado em alguma camada. */
 const TRAIL = /"motionBlur":\s*(?:[1-9]|0\.)/;
 const ENDED: PhoneStep[] = ['done', 'failed'];
@@ -123,18 +131,27 @@ export function registerPhone(deps: { window: () => BrowserWindow | null; workin
   /** A última capa ou vídeo em alta que não deu certo, por projeto. */
   let sideLast: Record<string, PhoneJob> = {};
   let talks: PhoneTalk[] = [];
+  /** O último projeto pedido no celular que não deu para criar. */
+  let createFailed: PhoneJob | null = null;
+  let stale: string[] = [];
+  /** Quantas vezes cada conteúdo já foi adiantado: o que falha ou é sempre interrompido não fica em laço. */
+  const autoTried = new Map<string, number>();
   const files = new PhoneFiles(() => read(filesFile()), (all) => write(filesFile(), all));
   let offline = false;
   let phones: PhoneInfo['phones'] = [];
-  const saveQueue = () => write(queueFile(), { tasks, known, last, sideLast, talks });
+  const saveQueue = () => write(queueFile(), { tasks, known, last, sideLast, talks, createFailed });
 
   // ---------- a caixa ----------
   /** Desligando: nada mais é mandado para a caixa, só o pedido que a esvazia. */
   let leaving = false;
   const EVERYTHING = '/pc/everything';
+  /** Os arquivos grandes a caminho da caixa: desligar cancela, para nenhum chegar depois da limpeza. */
+  let sending = new AbortController();
   const box = async (path: string, init: { method?: string; body?: string | Uint8Array<ArrayBuffer>; url?: string; key?: string } = {}): Promise<Response> => {
     if ((!config || (leaving && path !== EVERYTHING)) && !init.url) throw new Error('desligado');
-    const r = await fetcher(`${init.url ?? config!.url}${path}`, { method: init.method ?? 'GET', headers: { authorization: `Bearer ${init.key ?? unseal(config!.key)}` }, body: init.body, signal: AbortSignal.timeout(init.body instanceof Uint8Array ? 15 * 60_000 : 30_000) });
+    const big = init.body instanceof Uint8Array && init.body.length > 1_000_000;
+    const time = AbortSignal.timeout(init.body instanceof Uint8Array ? 15 * 60_000 : 30_000);
+    const r = await fetcher(`${init.url ?? config!.url}${path}`, { method: init.method ?? 'GET', headers: { authorization: `Bearer ${init.key ?? unseal(config!.key)}` }, body: init.body, signal: big ? AbortSignal.any([time, sending.signal]) : time });
     if (!r.ok) throw new Error(`a caixa respondeu ${r.status}`);
     return r;
   };
@@ -240,7 +257,23 @@ export function registerPhone(deps: { window: () => BrowserWindow | null; workin
         ...(talk ? { talk: { id: talk.id, marks: talk.marks.length } } : {}),
       };
     }),
+    ...(tasks.some((t) => t.job.kind === 'create') ? { creating: tasks.filter((t) => t.job.kind === 'create').map((t) => t.job) } : {}),
+    ...(createFailed ? { createFailed } : {}),
   });
+  /** Os projetos cujo vídeo vale a pena adiantar, do mexido por último para o mais antigo. */
+  const autoKey = (id: string, hash: string) => `${id}:${hash}`;
+  const findStale = (list: ProjectCard[]): string[] => {
+    if (versions.total() + files.total() > AUTO.cloud) return [];
+    return list
+      .slice(0, AUTO.projects)
+      .filter((c) => {
+        if (!(c.duration > 0) || c.duration > AUTO.seconds || Date.now() - c.updatedAt > AUTO.days * 86_400_000 || tasks.some((t) => t.job.project === c.id)) return false;
+        const hash = fileOf(c)?.hash;
+        const now = versions.current(c.id);
+        return !!hash && (now?.hash !== hash || !now.video) && (autoTried.get(autoKey(c.id, hash)) ?? 0) < AUTO.tries;
+      })
+      .map((c) => c.id);
+  };
 
   /** As miniaturas que já estão na caixa (id → quando foi feita). */
   let sentThumbs: Record<string, number> = {};
@@ -283,6 +316,11 @@ export function registerPhone(deps: { window: () => BrowserWindow | null; workin
             versions.forget(id);
             write(thumbsFile(), sentThumbs);
           }
+          const due = findStale(list);
+          if (due.join() !== stale.join()) {
+            stale = due;
+            tell();
+          }
           const body = JSON.stringify(stateNow(list));
           if (force || body !== lastSent || Date.now() - lastPush >= STATE_EVERY) {
             await box('/pc/state', { method: 'PUT', body });
@@ -308,6 +346,7 @@ export function registerPhone(deps: { window: () => BrowserWindow | null; workin
     phones,
     tasks,
     talks,
+    stale,
     offline,
     opensWithSystem: !!config?.alone && process.platform === 'win32' && app.isPackaged,
   });
@@ -341,7 +380,12 @@ export function registerPhone(deps: { window: () => BrowserWindow | null; workin
     delete t.job.percent;
     delete t.job.retryAt;
     tasks = tasks.filter((x) => x !== t);
-    if (!PHONE_SIDE.includes(t.job.kind)) last[t.job.project] = t.job;
+    if (t.job.kind === 'create') {
+      if (step === 'failed') createFailed = t.job;
+      void box(`/pc/material/${t.job.id}`, { method: 'DELETE' }).catch(() => undefined);
+    } else if (t.auto) {
+      // Ninguém pediu: terminou ou não deu, o celular não precisa de um aviso.
+    } else if (!PHONE_SIDE.includes(t.job.kind)) last[t.job.project] = t.job;
     else if (step === 'failed' || t.job.note) sideLast[t.job.project] = t.job;
     else delete sideLast[t.job.project];
     saveQueue();
@@ -360,7 +404,11 @@ export function registerPhone(deps: { window: () => BrowserWindow | null; workin
           const card = cards().find((c) => c.id === r.project);
           known = [...known, r.id].slice(-DONE_IDS);
           const double = (r.kind === 'video' || r.kind === 'final') && tasks.some((t) => t.request.kind === r.kind && t.job.project === r.project && t.job.step === 'waiting');
-          if (card && r.kind === 'talk') {
+          if (r.kind === 'create') {
+            createFailed = null;
+            tasks.push({ request: r, job: { id: r.id, project: PHONE_NEW, kind: 'create', at: r.at, step: 'waiting', marks: 0, name: r.name }, projectName: r.name!, path: '' });
+            got = true;
+          } else if (card && r.kind === 'talk') {
             // Fica guardado para o Claude de fora ler: não é trabalho para a fila.
             talks = [{ id: r.id, at: r.at, project: r.project, projectName: card.name, ...(r.version ? { version: r.version } : {}), marks: r.marks ?? [], ...(r.general ? { general: r.general } : {}) }, ...talks.filter((t) => t.project !== r.project)];
             got = true;
@@ -425,12 +473,13 @@ export function registerPhone(deps: { window: () => BrowserWindow | null; workin
   /** Chamado com o app pronto: retoma a fila e atualiza o programa da caixa se ele mudou. */
   const start = () => {
     config = read<Config>(configFile());
-    const q = read<{ tasks: PhoneTask[]; known: string[]; last: Record<string, PhoneJob>; sideLast?: Record<string, PhoneJob>; talks?: PhoneTalk[] }>(queueFile());
+    const q = read<{ tasks: PhoneTask[]; known: string[]; last: Record<string, PhoneJob>; sideLast?: Record<string, PhoneJob>; talks?: PhoneTalk[]; createFailed?: PhoneJob | null }>(queueFile());
     tasks = (q?.tasks ?? []).map((t) => ({ ...t, job: { ...t.job, step: t.job.step === 'limit' ? 'limit' : 'waiting' } }));
     known = q?.known ?? [];
     last = q?.last ?? {};
     sideLast = q?.sideLast ?? {};
     talks = q?.talks ?? [];
+    createFailed = q?.createFailed ?? null;
     sentThumbs = read<Record<string, number>>(thumbsFile()) ?? {};
     powerMonitor.on('on-ac', keepAwake);
     powerMonitor.on('on-battery', keepAwake);
@@ -520,6 +569,7 @@ export function registerPhone(deps: { window: () => BrowserWindow | null; workin
     // Para de mandar antes de apagar. Um estado que ainda estivesse a caminho chegaria depois da limpeza e ficaria na
     // nuvem: a caixa não sairia vazia, e a Cloudflare não apaga um depósito com arquivo dentro.
     leaving = true;
+    sending.abort();
     halt();
     if (soon) clearTimeout(soon.timer);
     soon = null;
@@ -534,6 +584,7 @@ export function registerPhone(deps: { window: () => BrowserWindow | null; workin
       last = {};
       sideLast = {};
       talks = [];
+      createFailed = null;
       files.clear();
       sentThumbs = {};
       versions.noVideos(cards().map((c) => c.id));
@@ -541,6 +592,7 @@ export function registerPhone(deps: { window: () => BrowserWindow | null; workin
       halt();
     } finally {
       leaving = false;
+      sending = new AbortController();
     }
     tell();
     return { ok: true };
@@ -556,12 +608,14 @@ export function registerPhone(deps: { window: () => BrowserWindow | null; workin
   });
 
   // ---------- o que a interface faz com um pedido ----------
-  handle('phone:step', (id: string, patch: { step?: PhoneStep; percent?: number; from?: number; version?: number; retryAt?: number; answers?: PhoneAnswer[]; note?: string }) => {
+  handle('phone:step', (id: string, patch: { step?: PhoneStep; percent?: number; from?: number; version?: number; retryAt?: number; answers?: PhoneAnswer[]; note?: string; log?: string[] }) => {
     const t = taskOf(id);
     const working = patch.step && patch.step !== 'waiting' && patch.step !== 'limit' && !ENDED.includes(patch.step);
     if (patch.step) deps.working(!!working);
     if (patch.step === 'done' || patch.step === 'failed') {
       t.job = { ...t.job, ...patch };
+      delete t.job.log;
+      delete t.job.shot;
       end(t, patch.step, patch.note);
       changed(0);
     } else {
@@ -577,6 +631,74 @@ export function registerPhone(deps: { window: () => BrowserWindow | null; workin
   handle('phone:cancel', (id: string) => {
     const t = tasks.find((x) => x.request.id === id);
     if (t) end(t, 'failed', 'Você tirou este pedido da fila no notebook.');
+    changed(0);
+    return { ok: true };
+  });
+  /** Como a edição está agora, para quem acompanha no celular. */
+  handle('phone:shot', async (taskId: string, jpg: Uint8Array<ArrayBuffer>, at: number) => {
+    const t = taskOf(taskId);
+    await box(`/pc/cover/${t.job.project}/agora.jpg`, { method: 'PUT', body: jpg });
+    t.job = { ...t.job, shot: { v: Date.now(), at } };
+    changed(0);
+    return { ok: true };
+  });
+  /** O Diretor está parado: adianta o vídeo deste projeto. */
+  handle('phone:auto', (project: string) => {
+    const card = cardOf(project);
+    const hash = fileOf(card)?.hash ?? '';
+    autoTried.set(autoKey(project, hash), (autoTried.get(autoKey(project, hash)) ?? 0) + 1);
+    stale = stale.filter((x) => x !== project);
+    const id = `a${randomBytes(8).toString('hex')}`;
+    const at = Date.now();
+    tasks.push({ request: { id, at, project, kind: 'video' }, job: { id, project, kind: 'video', at, step: 'waiting', marks: 0 }, projectName: card.name, path: card.path, auto: true });
+    saveQueue();
+    changed(0);
+    return { ok: true };
+  });
+  /** O material de um projeto novo, da caixa para uma pasta ao lado dos projetos. Um arquivo que não veio não segura os outros. */
+  handle('phone:material', async (taskId: string) => {
+    const t = taskOf(taskId);
+    const wanted = t.request.files ?? [];
+    const safe = (s: string) => s.replace(/[\\/:*?"<>|\u0000-\u001f]+/g, ' ').replace(/^[\s.]+|[\s.]+$/g, '').slice(0, 80);
+    const to = join(projectsDir(), 'Do celular', `${safe(t.projectName) || 'Projeto'} ${t.job.id.slice(-4)}`);
+    const got: string[] = [];
+    const missing: string[] = [];
+    for (const [i, f] of wanted.entries()) {
+      const ext = extname(f.file);
+      const base = safe(f.name.replace(/\.[a-z0-9]{2,5}$/i, '')) || 'arquivo';
+      const path = join(to, `${i + 1} ${base}${ext}`);
+      mkdirSync(to, { recursive: true });
+      for (let n = 0; !existsSync(path); n++) {
+        if (!tasks.includes(t)) throw new Error('O pedido foi tirado da fila.');
+        try {
+          const r = await fetcher(`${config!.url}/pc/material/${t.job.id}/${f.file}`, { headers: { authorization: `Bearer ${unseal(config!.key)}` }, signal: AbortSignal.timeout(30 * 60_000) });
+          if (r.status === 404) break;
+          if (!r.ok || !r.body) throw new Error(`a caixa respondeu ${r.status}`);
+          await pipeline(Readable.fromWeb(r.body as never), createWriteStream(`${path}.parte`));
+          renameSync(`${path}.parte`, path);
+        } catch (e) {
+          rmSync(`${path}.parte`, { force: true });
+          if (n >= 3) throw new Error(`Não consegui buscar os arquivos que o celular mandou (${errorOf(e)}).`);
+          await new Promise((ok) => setTimeout(ok, 5000 * 2 ** n));
+        }
+      }
+      if (existsSync(path)) got.push(path);
+      else missing.push(f.name);
+      t.job = { ...t.job, percent: Math.round(((i + 1) / wanted.length) * 100) };
+      changed(2000);
+    }
+    return { paths: got, missing };
+  });
+  /** O projeto nasceu: o pedido de criar vira a primeira edição dele (edit), só o vídeo leve (video), ou acaba aqui (null). */
+  handle('phone:created', (taskId: string, project: string, next: 'edit' | 'video' | null, note: string) => {
+    const t = taskOf(taskId);
+    const card = cardOf(project);
+    const at = Date.now();
+    end(t, 'done');
+    const job: PhoneJob = { id: `n${randomBytes(8).toString('hex')}`, project, kind: next ?? 'video', at, step: 'waiting', marks: 0, fresh: true, ...(note ? { note } : {}) };
+    if (next) tasks.push({ request: { ...t.request, id: job.id, at, project, kind: next, fresh: true }, job, projectName: card.name, path: card.path });
+    else if (note) last[project] = { ...job, step: 'failed', endedAt: at };
+    saveQueue();
     changed(0);
     return { ok: true };
   });

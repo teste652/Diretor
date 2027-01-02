@@ -7,7 +7,15 @@ export const phoneTagName = (n: number): string => `Celular ${n}`;
 /** `version`: a versão de agora do projeto (a pessoa pode ter marcado olhando uma mais antiga). */
 export function phoneMessage(r: PhoneRequest, version: number | null): string {
   const marks = r.marks ?? [];
+  const sent = (r.files?.length ?? 0) + (r.link ? 1 : 0);
   const out = ['[Pedido feito pelo celular. A pessoa está longe do computador: ninguém vai responder nem aprovar nada.]'];
+  if (r.fresh)
+    out.push(
+      '',
+      sent
+        ? 'O projeto é novo, criado no celular. O material que a pessoa mandou já está na linha do tempo, sem edição nenhuma: os vídeos em sequência, depois as fotos (3 s cada) e o som na Música. Olhe o material antes de editar. Ele é a matéria-prima: corte, reordene e ajuste o tamanho das fotos conforme o pedido.'
+        : 'O projeto é novo, criado no celular, e está vazio: a pessoa não mandou vídeo nem foto. Monte o vídeo do zero com os recursos do Diretor.',
+    );
   if (marks.length) {
     out.push('', 'Marcações no vídeo (cada uma tem uma etiqueta na linha do tempo com o nome entre aspas; se você cortar antes dela, ela anda junto):');
     for (const m of marks) out.push(`${m.n}. Em ${phoneClock(m.at)} (${m.at.toFixed(2)} s), "${phoneTagName(m.n)}": ${m.text}`);
@@ -41,6 +49,7 @@ export function phoneShown(r: PhoneRequest): string {
 
 /** "2 marcações e pedido geral": o nome da versão que sai deste pedido. */
 export function phoneLabel(r: PhoneRequest): string {
+  if (r.fresh) return 'Primeira edição';
   const n = r.marks?.length ?? 0;
   const all = r.general ? 'pedido geral' : r.style ? `estilo ${r.style}` : '';
   return [n ? (n === 1 ? '1 marcação' : `${n} marcações`) : '', all].filter(Boolean).join(' e ') || 'Pedido do celular';

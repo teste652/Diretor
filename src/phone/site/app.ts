@@ -1,6 +1,6 @@
 // O Diretor no celular: ver os projetos, assistir ao vídeo leve e marcar o que mudar. Sem linha do tempo e sem edição.
 // Feito para um celular simples: nenhuma biblioteca, e a tela só muda o pedaço que mudou (o vídeo tocando não é refeito).
-import { phoneClock, PHONE_MAX_GENERAL, PHONE_MAX_MARKS, PHONE_MAX_TEXT, PHONE_OFFLINE_MS, PHONE_SIDE, type PhoneCover, type PhoneJob, type PhoneMark, type PhoneProject, type PhoneRequest, phoneTall, type PhoneView } from '../../shared/phone';
+import { phoneClock, PHONE_FILE, PHONE_FORMATS, PHONE_MAX_FILES, PHONE_MAX_GENERAL, PHONE_MAX_MARKS, PHONE_MAX_MATERIAL, PHONE_MAX_NAME, PHONE_MAX_TEXT, PHONE_NEW, PHONE_OFFLINE_MS, PHONE_PART, PHONE_SIDE, type PhoneCover, type PhoneJob, type PhoneMark, type PhoneProject, type PhoneRequest, phoneTall, type PhoneView } from '../../shared/phone';
 
 // ---------- a tela, sem biblioteca ----------
 type Child = Node | string | null | undefined | false;
@@ -89,15 +89,17 @@ async function refresh(): Promise<void> {
     offline = true;
   }
   draw();
-  const busy = !!view?.projects.some((p) => p.job || p.side?.length) || !!view?.inbox.length;
-  if (!document.hidden) timer = window.setTimeout(() => void refresh(), busy ? 7000 : 20_000);
+  const busy = !!view?.projects.some((p) => p.job || p.side?.length) || !!view?.inbox.length || !!view?.creating;
+  // Quem acompanha uma edição vê cada etapa logo.
+  const watching = !!open && !!view?.projects.find((p) => p.id === open!.id)?.job;
+  if (!document.hidden) timer = window.setTimeout(() => void refresh(), watching ? 4000 : busy ? 7000 : 20_000);
 }
 
 const pcOn = (): boolean => fresh && !offline && !!view && view.now - view.at < PHONE_OFFLINE_MS;
 
+const newId = (): string => `c${Date.now().toString(36)}${Math.random().toString(36).slice(2, 8)}`;
 /** Devolve o número do pedido (null: não foi). */
-async function send(r: Omit<PhoneRequest, 'at' | 'id'>): Promise<string | null> {
-  const id = `c${Date.now().toString(36)}${Math.random().toString(36).slice(2, 8)}`;
+async function send(r: Omit<PhoneRequest, 'at' | 'id'>, id = newId()): Promise<string | null> {
   for (let i = 0; i < 2; i++) {
     try {
       const res = await call('/api/requests', { ...r, id });
@@ -159,8 +161,10 @@ function sideNote(p: PhoneProject, kinds: PhoneRequest['kind'][]): Node | null {
 }
 
 function jobText(j: PhoneJob): string {
-  if (j.step === 'waiting') return !pcOn() ? 'Enviado. O notebook está desligado e faz quando voltar' : view?.alone || j.kind === 'video' ? 'Na fila do notebook' : 'Esperando: ligue “Editar sozinho” no Diretor';
+  if (j.step === 'waiting') return !pcOn() ? 'Enviado. O notebook está desligado e faz quando voltar' : view?.alone || j.kind === 'video' || j.kind === 'create' ? 'Na fila do notebook' : 'Esperando: ligue “Editar sozinho” no Diretor';
   if (j.step === 'limit') return 'O uso do Claude acabou. O notebook tenta de novo sozinho';
+  const pct = j.percent ? ` · ${j.percent}%` : '';
+  if (j.kind === 'create') return j.step === 'rendering' ? `Baixando o link${pct}` : `Criando o projeto${pct}`;
   if (j.step === 'opening') return 'Abrindo o projeto';
   if (j.step === 'editing') return 'A IA está editando';
   if (j.step === 'rendering') return `Gerando o vídeo${j.percent ? ` · ${j.percent}%` : ''}`;
@@ -194,7 +198,9 @@ function listScreen(): void {
         ? h('span', { class: 's warn' }, d === 1 ? '1 pedido não enviado' : `${d} pedidos não enviados`)
         : p.last?.step === 'failed' && !seen(p.last)
           ? h('span', { class: 's bad' }, 'O último pedido não deu certo')
-          : p.version
+          : !p.duration
+            ? h('span', { class: 's' }, 'Projeto vazio')
+            : p.version && !needVideo(p)
             ? h('span', { class: 's ok' }, p.changed ? 'Mudou no notebook' : 'Pronto para ver')
             : h('span', { class: 's' }, 'Ainda sem vídeo aqui');
     return h(
@@ -204,9 +210,20 @@ function listScreen(): void {
       h('span', { class: 'info' }, h('b', {}, p.name), h('small', {}, `${phoneClock(p.duration)}${p.version ? ` · versão ${p.version}` : ''}`), line),
     );
   });
+  const making = [...(view?.creating ?? []), ...(view?.inbox ?? []).filter((x) => x.kind === 'create' && !view?.creating?.some((j) => j.id === x.id)).map((x): PhoneJob => ({ ...x, step: 'waiting', marks: 0 }))];
+  const failed = view?.createFailed && !seen(view.createFailed) ? view.createFailed : null;
+  const coming = making.map((j) => h('div', { class: 'card', 'data-testid': 'phone-creating' }, h('span', { class: 'nothumb' }), h('span', { class: 'info' }, h('b', {}, j.name ?? (sentNames.get(j.id) || 'Projeto novo')), h('span', { class: 's work' }, jobText(j)))));
+  if (failed) {
+    const close = () => {
+      write(`visto:${PHONE_NEW}`, failed.id);
+      draw();
+    };
+    coming.push(h('div', { class: 'card' }, h('span', { class: 'info' }, h('b', {}, `${failed.name ?? 'O projeto'} não foi criado`), h('span', { class: 's bad' }, failed.note ?? 'Tente de novo.'), h('button', { class: 'btn small', type: 'button', onclick: close }, 'Entendi'))));
+  }
   root.replaceChildren(
     h('header', {}, h('h1', {}, 'Projetos'), status()),
-    h('main', { class: 'list' }, ...items, !items.length && h('p', { class: 'empty' }, fresh ? 'Nenhum projeto ainda. Eles aparecem aqui assim que o Diretor do notebook mandar.' : 'Carregando…')),
+    h('div', { class: 'bottom' }, h('a', { class: 'btn pri', href: '#novo', 'data-testid': 'phone-new' }, 'Novo projeto')),
+    h('main', { class: 'list' }, ...coming, ...items, !items.length && h('p', { class: 'empty' }, fresh ? 'Nenhum projeto ainda. Eles aparecem aqui assim que o Diretor do notebook mandar.' : 'Carregando…')),
   );
 }
 
@@ -240,14 +257,95 @@ function projectScreen(p: PhoneProject): void {
   drawBelow(p);
 }
 
+/** O vídeo que está no celular agora, pronto para tocar, ou chegando. */
+let held: { src: string; url?: string; stop: AbortController; done: Promise<string>; on: (part: number) => void } | null = null;
+const KEPT = 'videos';
+const KEEP_VIDEOS = 5;
+
+/**
+ * O vídeo inteiro no celular antes de tocar: nada trava no meio por causa da internet, e abrir de novo não baixa outra vez.
+ * Uma queda no meio continua de onde parou.
+ */
+function whole(src: string, on: (part: number) => void): Promise<string> {
+  if (held?.src === src) {
+    held.on = on;
+    return held.done;
+  }
+  held?.stop.abort();
+  const old = held?.url;
+  if (old) setTimeout(() => URL.revokeObjectURL(old), 1000);
+  const stop = new AbortController();
+  const me = { src, stop, on } as NonNullable<typeof held>;
+  held = me;
+  me.done = (async () => {
+    const kept = await caches?.open(KEPT).catch(() => null);
+    const hit = await kept?.match(src);
+    let blob = hit && (await hit.blob());
+    if (!blob) {
+      const parts: BlobPart[] = [];
+      let got = 0;
+      let total = 0;
+      for (let fails = 0; !total || got < total; ) {
+        try {
+          const r = await fetch(src, { signal: stop.signal, ...(got ? { headers: { range: `bytes=${got}-` } } : {}) });
+          if (!r.ok || !r.body) throw new Error(String(r.status));
+          total ||= Number(r.headers.get('content-length'));
+          const reader = r.body.getReader();
+          for (;;) {
+            const { done, value } = await reader.read();
+            if (done) break;
+            parts.push(value);
+            got += value.length;
+            fails = 0;
+            me.on(total ? got / total : 0);
+          }
+          if (!total) break;
+        } catch (e) {
+          if (stop.signal.aborted || ++fails > 4) throw e;
+          await new Promise((ok) => setTimeout(ok, 1500 * fails));
+        }
+      }
+      blob = new Blob(parts, { type: 'video/mp4' });
+      try {
+        await kept?.put(src, new Response(blob));
+        for (const k of (await kept?.keys())?.slice(0, -KEEP_VIDEOS) ?? []) await kept!.delete(k);
+      } catch {
+        /* celular sem espaço: vale até fechar */
+      }
+    }
+    return (me.url = URL.createObjectURL(blob));
+  })();
+  me.done.catch(() => held === me && (held = null));
+  return me.done;
+}
+
 /** Onde o vídeo estava, para a outra tela do mesmo projeto. */
 let place: { id: string; src: string; at: number } | null = null;
 
 function player(src: string, p: PhoneProject): { video: HTMLVideoElement; bar: HTMLElement; stage: HTMLElement } {
-  const video = h('video', { src, playsInline: true, preload: 'metadata', poster: p.thumb ? `/api/thumb/${p.id}.jpg?v=${p.thumb}` : '', 'data-testid': 'phone-video' });
+  const video = h('video', { playsInline: true, preload: 'auto', poster: p.thumb ? `/api/thumb/${p.id}.jpg?v=${p.thumb}` : '', 'data-testid': 'phone-video' });
   const play = h('button', { class: 'play', type: 'button', 'aria-label': 'Tocar ou pausar' });
-  const toggle = () => void (video.paused ? video.play().catch(() => toast('O vídeo não abriu. Confira a internet.')) : video.pause());
-  const stage = h('div', { class: 'stage' }, video, play);
+  const load = h('button', { class: 'load', type: 'button' });
+  const toggle = () => void (!video.src ? undefined : video.paused ? video.play().catch(() => toast('O vídeo não abriu. Confira a internet.')) : video.pause());
+  const stage = h('div', { class: 'stage loading' }, video, play, load);
+  const bring = () => {
+    load.disabled = true;
+    load.textContent = 'Baixando o vídeo';
+    whole(src, (part) => (load.textContent = `Baixando o vídeo · ${Math.round(part * 100)}%`)).then(
+      (url) => {
+        if (!root.contains(video) && open?.video !== video) return;
+        video.src = url;
+        stage.classList.remove('loading');
+      },
+      () => {
+        load.disabled = false;
+        load.textContent = 'O vídeo não baixou. Toque para tentar de novo.';
+      },
+    );
+  };
+  load.addEventListener('click', bring);
+  // Depois que esta tela está montada: o que já está no celular chega na hora.
+  queueMicrotask(bring);
   stage.addEventListener('click', toggle);
   const fill = h('i', { class: 'fill' });
   const knob = h('i', { class: 'knob' });
@@ -328,7 +426,8 @@ function drawBelow(p: PhoneProject): void {
     return el.replaceChildren(...[box, outRow(p), sideNote(p, ['final']), foot].filter((c): c is Node => !!c));
   }
   const out: Child[] = [];
-  if (!open.video)
+  if (!p.duration) out.push(h('div', { class: 'note' }, h('b', {}, 'Este projeto está vazio'), h('span', {}, 'Conte em “Pedido geral” o vídeo que você quer, e a IA monta.')));
+  else if (!open.video)
     out.push(h('div', { class: 'note' }, h('b', {}, 'Este projeto ainda não tem vídeo no celular'), h('span', {}, 'O notebook gera um leve, de como ele está agora.')), h('button', { class: 'btn pri', type: 'button', 'data-testid': 'phone-make-video', onclick: () => void send({ project: p.id, kind: 'video' }) }, 'Gerar o vídeo'));
   else {
     if (p.changed)
@@ -489,6 +588,7 @@ function coverScreen(p: PhoneProject): void {
 async function askCover(id: string): Promise<void> {
   const p = find(id);
   if (!p?.version || !open?.video) return;
+  if (!open.video.readyState) return toast('Espere o vídeo terminar de baixar.');
   open.video.pause();
   awaited = (await send({ project: id, kind: 'cover', version: p.version, time: open.video.currentTime, ...(p.captions && withCaptions ? { captions: true } : {}) })) ?? '';
   draw();
@@ -549,6 +649,8 @@ function workPanel(j: PhoneJob): HTMLElement {
     { class: 'work-panel', 'data-testid': 'phone-work' },
     h('b', {}, j.kind === 'restore' ? 'Voltando de versão' : j.kind === 'video' ? 'Preparando o vídeo' : 'Pedido enviado'),
     h('span', {}, jobText(j)),
+    j.shot && h('figure', {}, h('img', { src: `/api/cover/${j.project}/agora.jpg?v=${j.shot.v}`, alt: '', 'data-testid': 'phone-shot' }), h('figcaption', {}, `Como está ficando · ${phoneClock(j.shot.at)}`)),
+    j.log && h('ul', { 'data-testid': 'phone-log' }, ...j.log.map((l) => h('li', {}, l))),
     h('ol', {}, ...shown.map((s) => h('li', { class: steps.indexOf(s) < at ? 'done' : steps.indexOf(s) === at ? 'now' : '' }, s[1]))),
     h('small', {}, 'Pode fechar o celular. O notebook continua sozinho.'),
   );
@@ -560,7 +662,7 @@ function resultPanel(p: PhoneProject, j: PhoneJob): Node[] {
     draw();
   };
   const bad = j.step === 'failed';
-  const prev = j.kind === 'edit' && !bad && !!j.from && j.from !== p.version && p.versions.some((v) => v.n === j.from) ? j.from : null;
+  const prev = j.kind === 'edit' && !j.fresh && !bad && !!j.from && j.from !== p.version && p.versions.some((v) => v.n === j.from) ? j.from : null;
   return [
     h(
       'div',
@@ -596,6 +698,7 @@ const find = (id: string): PhoneProject | undefined => view?.projects.find((p) =
 function markSheet(id: string, edit: PhoneMark | null): void {
   const p = find(id);
   if (!p || !open?.video) return;
+  if (!open.video.readyState) return toast('Espere o vídeo terminar de baixar.');
   open.video.pause();
   const d = draftOf(p);
   if (!edit && d.marks.length >= PHONE_MAX_MARKS) return toast(`São até ${PHONE_MAX_MARKS} marcações por pedido.`);
@@ -662,12 +765,163 @@ function versionsSheet(id: string): void {
   );
 }
 
+// ---------- um projeto novo ----------
+interface NewForm {
+  name: string;
+  format: string;
+  general: string;
+  style: string;
+  link: string;
+}
+const blank = (): NewForm => ({ name: '', format: PHONE_FORMATS[0].id, general: '', style: '', link: '' });
+/** Os arquivos escolhidos só existem com a página aberta; `sent`: os que já subiram, para uma nova tentativa não repetir. */
+let picked: { id: string; files: { file: string; from: File }[]; sent: Set<string>; next: number } = { id: newId(), files: [], sent: new Set(), next: 1 };
+let uploading = false;
+/** O nome dos que acabaram de sair daqui, até o notebook responder. */
+const sentNames = new Map<string, string>();
+const TYPES: Record<string, string> = { 'video/mp4': 'mp4', 'video/quicktime': 'mov', 'video/webm': 'webm', 'video/3gpp': '3gp', 'video/x-matroska': 'mkv', 'image/jpeg': 'jpg', 'image/png': 'png', 'image/webp': 'webp', 'audio/mpeg': 'mp3', 'audio/mp4': 'm4a', 'audio/aac': 'aac', 'audio/ogg': 'ogg', 'audio/wav': 'wav', 'audio/x-wav': 'wav' };
+
+function newScreen(): void {
+  if (root.querySelector('.new')) return;
+  const f = { ...blank(), ...read<Partial<NewForm>>('novo', {}) };
+  const keep = () => write('novo', f);
+  const name = h('input', { type: 'text', value: f.name, maxLength: PHONE_MAX_NAME, placeholder: 'Nome do projeto', 'aria-label': 'Nome do projeto', 'data-testid': 'phone-new-name', oninput: () => ((f.name = name.value), keep()) });
+  const general = h('textarea', { rows: 4, maxLength: PHONE_MAX_GENERAL, value: f.general, placeholder: 'Conte o vídeo que você quer. Pode deixar vazio e pedir depois.', 'aria-label': 'O que você quer', 'data-testid': 'phone-new-general', oninput: () => ((f.general = general.value), keep()) });
+  const link = h('input', { type: 'url', value: f.link, placeholder: 'Link de um vídeo (se quiser)', 'aria-label': 'Link de um vídeo', 'data-testid': 'phone-new-link', oninput: () => ((f.link = link.value), keep()) });
+  const one = <T,>(items: readonly T[], label: (t: T) => string, value: (t: T) => string, now: () => string, pick: (v: string) => void) => {
+    const all = items.map((i) => {
+      const b = h('button', { class: `chip${value(i) === now() ? ' on' : ''}`, type: 'button' }, label(i));
+      b.addEventListener('click', () => {
+        pick(value(i));
+        keep();
+        items.forEach((x, n) => all[n].classList.toggle('on', value(x) === now()));
+      });
+      return b;
+    });
+    return h('div', { class: 'chips' }, ...all);
+  };
+  const styles = view?.styles ?? [];
+  const list = h('div', { class: 'files' });
+  const total = () => picked.files.reduce((t, x) => t + x.from.size, 0);
+  const drawFiles = () =>
+    list.replaceChildren(
+      ...picked.files.map((x) =>
+        h('div', { class: 'file', 'data-testid': 'phone-new-file' }, h('span', {}, x.from.name), h('small', {}, mb(x.from.size)), h('button', { type: 'button', 'aria-label': `Tirar ${x.from.name}`, onclick: () => !uploading && ((picked.files = picked.files.filter((y) => y !== x)), drawFiles()) }, '×')),
+      ),
+    );
+  const input = h('input', { type: 'file', multiple: true, accept: 'video/*,image/*,audio/*', hidden: true, 'data-testid': 'phone-new-input' });
+  input.addEventListener('change', () => {
+    for (const from of input.files ?? []) {
+      const ext = /\.([a-z0-9]+)$/i.exec(from.name)?.[1].toLowerCase() ?? '';
+      const file = [ext, TYPES[from.type]].map((e) => `f${picked.next}.${e}`).find((n) => PHONE_FILE.test(n));
+      if (!file) toast(`O Diretor não abre ${from.name}.`);
+      else if (picked.files.length >= PHONE_MAX_FILES) toast(`São até ${PHONE_MAX_FILES} arquivos por projeto.`);
+      else if (total() + from.size > PHONE_MAX_MATERIAL) toast('Os arquivos somam mais de 1,5 GB. Mande menos, ou passe os grandes pelo notebook.');
+      else {
+        picked.files.push({ file, from });
+        picked.next++;
+      }
+    }
+    input.value = '';
+    drawFiles();
+  });
+  const go = h('button', { class: 'btn pri', type: 'button', 'data-testid': 'phone-new-go' }, 'Criar projeto');
+  const say = h('p', { class: 'working', hidden: true, 'data-testid': 'phone-new-progress' });
+  go.addEventListener('click', () => void create(f, go, say));
+  drawFiles();
+  root.replaceChildren(
+    h('header', {}, h('button', { class: 'back', type: 'button', 'aria-label': 'Voltar', onclick: () => (location.hash = '') }, '‹'), h('h1', {}, 'Novo projeto')),
+    h(
+      'main',
+      { class: 'below new' },
+      name,
+      one(PHONE_FORMATS, (x) => x.label, (x) => x.id, () => f.format, (v) => (f.format = v)),
+      general,
+      styles.length > 0 && h('small', {}, 'Estilo (se quiser)'),
+      styles.length > 0 && one(styles, (s) => s, (s) => s, () => f.style, (v) => (f.style = f.style === v ? '' : v)),
+      h('button', { class: 'btn', type: 'button', onclick: () => !uploading && input.click() }, 'Vídeos e fotos do celular'),
+      input,
+      list,
+      link,
+      say,
+      h('div', { class: 'foot' }, go),
+    ),
+  );
+}
+
+async function create(f: NewForm, go: HTMLButtonElement, say: HTMLElement): Promise<void> {
+  if (!f.name.trim()) return toast('Dê um nome ao projeto.');
+  if (f.link.trim() && !/^https?:\/\/\S+$/i.test(f.link.trim())) return toast('O link precisa começar com https://');
+  go.disabled = uploading = true;
+  say.hidden = false;
+  // A tela apagada pararia o envio.
+  const awake = await navigator.wakeLock?.request('screen').catch(() => null);
+  const mine = picked;
+  const total = mine.files.reduce((t, x) => t + x.from.size, 0);
+  let before = 0;
+  try {
+    for (const x of mine.files) {
+      if (!mine.sent.has(x.file)) await sendFile(mine.id, x.file, x.from, (n) => (say.textContent = `Mandando para o notebook · ${Math.floor(((before + n) / total) * 100)}%. Deixe esta tela aberta.`));
+      mine.sent.add(x.file);
+      before += x.from.size;
+    }
+    const files = mine.files.map((x) => ({ file: x.file, name: x.from.name }));
+    const id = await send({ project: PHONE_NEW, kind: 'create', name: f.name.trim(), format: f.format, general: f.general.trim(), style: f.style, link: f.link.trim(), files }, mine.id);
+    if (!id) return;
+    sentNames.set(id, f.name.trim());
+    write('novo', null);
+    picked = { id: newId(), files: [], sent: new Set(), next: 1 };
+    if (location.hash === '#novo') location.hash = '';
+    else draw();
+  } catch (e) {
+    toast(e instanceof Error && e.message === 'full' ? 'Ainda há arquivos esperando o notebook buscar. Tente de novo quando ele estiver ligado.' : 'O envio parou. Confira a internet e toque em Criar projeto: ele continua de onde parou.');
+  } finally {
+    void awake?.release();
+    go.disabled = uploading = false;
+    say.hidden = true;
+  }
+}
+
+/** Um arquivo para a caixa, em partes: uma falha repete só a parte. */
+async function sendFile(id: string, name: string, from: File, on: (bytes: number) => void): Promise<void> {
+  const at = `/api/material/${id}/${name}`;
+  const call = async (path: string, o: { method: string; body?: BodyInit; type?: string }): Promise<Response> => {
+    for (let n = 0; ; n++) {
+      let status = 0;
+      try {
+        const r = await fetch(path, { method: o.method, headers: { 'content-type': o.type ?? 'application/json' }, body: o.body });
+        if (r.ok) return r;
+        status = r.status;
+      } catch {
+        /* sem internet: tenta de novo */
+      }
+      if (status === 413) throw new Error('full');
+      if (n >= 5 || (status && status < 500)) throw new Error('parou');
+      await new Promise((ok) => setTimeout(ok, 1500 * 2 ** n));
+    }
+  };
+  const { id: up } = (await (await call(`${at}?bytes=${from.size}`, { method: 'POST' })).json()) as { id: string };
+  const where = `${at}?envio=${encodeURIComponent(up)}`;
+  const parts: unknown[] = [];
+  on(0);
+  for (let pos = 0; pos < from.size; pos += PHONE_PART) {
+    const r = await call(`${where}&parte=${parts.length + 1}`, { method: 'PUT', body: from.slice(pos, pos + PHONE_PART), type: 'application/octet-stream' });
+    parts.push(await r.json());
+    on(Math.min(from.size, pos + PHONE_PART));
+  }
+  await call(where, { method: 'POST', body: JSON.stringify({ parts }) });
+}
+
 // ---------- tudo junto ----------
 function draw(): void {
   if (login) {
     open = null;
     closeSheet();
     return loginScreen();
+  }
+  if (location.hash === '#novo') {
+    open = null;
+    return newScreen();
   }
   const r = route();
   const p = r ? find(r.id) : undefined;

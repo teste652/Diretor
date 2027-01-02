@@ -18201,7 +18201,7 @@ await app.close();
   const dados = join(out, 'celular-perfil');
   const pasta = join(out, 'celular-projetos');
   const iaCel = join(out, 'celular-ia.jsonl');
-  const envC = { ...appEnv, DIRETOR_BRIDGE_FILE: join(out, 'celular-ponte.json'), DIRETOR_USER_DATA: dados, DIRETOR_PROJECTS_DIR: pasta, DIRETOR_IA_LOG: iaCel, DIRETOR_CELULAR_API: nuvem.apiUrl, DIRETOR_CELULAR_CAIXA: nuvem.boxUrl, DIRETOR_CELULAR_MS: '500' };
+  const envC = { ...appEnv, DIRETOR_BRIDGE_FILE: join(out, 'celular-ponte.json'), DIRETOR_USER_DATA: dados, DIRETOR_PROJECTS_DIR: pasta, DIRETOR_IA_LOG: iaCel, DIRETOR_CELULAR_API: nuvem.apiUrl, DIRETOR_CELULAR_CAIXA: nuvem.boxUrl, DIRETOR_CELULAR_MS: '500', DIRETOR_YTDLP: resolve('scripts', 'ytdlp-simulado.mjs'), DIRETOR_TESTE_ARQUIVO: src, DIRETOR_TESTE_VIDEO: 'http://127.0.0.1:9/v.mp4' };
   const token = 'token-de-teste-com-tamanho-certo';
   nuvem.state.token = token;
   const abrir = async () => {
@@ -18274,7 +18274,10 @@ await app.close();
   check('celular: o QR code liga o celular, que mostra os projetos', entrou && nomes.includes('Primeiro') && nomes.includes('Segundo') && regioes.every((r) => r === 'no-drag'), JSON.stringify({ entrou, nomes, regioes: [...new Set(regioes)] }));
 
   const naTela = (texto, ms = 90_000) => cel.getByTestId('phone-result').filter({ hasText: texto }).waitFor({ timeout: ms }).then(() => true, () => false);
+  // O vídeo chega inteiro no celular antes de tocar.
+  const baixado = () => cel.waitForFunction(() => document.querySelector('video')?.readyState >= 1, null, { timeout: 20_000 });
   const marcar = async (at, text) => {
+    await baixado();
     await cel.evaluate((t) => void (document.querySelector('video').currentTime = t), at);
     await cel.waitForFunction((t) => Math.abs(document.querySelector('video').currentTime - t) < 0.05, at);
     await cel.getByTestId('phone-mark').click();
@@ -18293,7 +18296,8 @@ await app.close();
   await cel.getByTestId('phone-more').click();
   await cel.getByTestId('phone-video').waitFor();
   const leve = await cel.waitForFunction(() => document.querySelector('video').videoWidth && { w: document.querySelector('video').videoWidth, h: document.querySelector('video').videoHeight, d: document.querySelector('video').duration }, null, { timeout: 15_000 }).then((h) => h.jsonValue());
-  check('celular: o vídeo leve é gerado sem abrir o projeto e toca no celular', gerou && antes.nome === 'Segundo' && leve.w === 360 && leve.h === 640 && Math.abs(leve.d - 3) < 0.2, JSON.stringify({ gerou, antes, leve }));
+  const inteiro = await cel.evaluate(async () => ({ blob: document.querySelector('video').src.startsWith('blob:'), guardados: (await (await caches.open('videos')).keys()).length }));
+  check('celular: o vídeo leve é gerado sem abrir o projeto, baixa inteiro e toca no celular', inteiro.blob && inteiro.guardados === 1 && gerou && antes.nome === 'Segundo' && leve.w === 360 && leve.h === 640 && Math.abs(leve.d - 3) < 0.2, JSON.stringify({ gerou, antes, leve, inteiro }));
 
   // Duas marcações e um pedido geral: a IA abre o projeto, edita e manda a versão nova, sem ninguém aceitar nada.
   await marcar(2, 'impossível de fazer');
@@ -18394,6 +18398,7 @@ await app.close();
     });
   await cel.getByTestId('phone-more').click();
   await cel.getByTestId('phone-video').waitFor();
+  await baixado();
   await cel.evaluate(() => void (document.querySelector('video').currentTime = 1));
   await cel.waitForFunction(() => Math.abs(document.querySelector('video').currentTime - 1) < 0.05);
   await cel.getByTestId('phone-cover').click();
@@ -18433,6 +18438,7 @@ await app.close();
 
   // Por áudio: as marcações vão para o Claude de fora, que edita sem ninguém aceitar e manda o vídeo novo para o celular.
   const marcarSo = async (at) => {
+    await baixado();
     await cel.evaluate((t) => void (document.querySelector('video').currentTime = t), at);
     await cel.waitForFunction((t) => Math.abs(document.querySelector('video').currentTime - t) < 0.05, at);
     await cel.getByTestId('phone-mark').click();
@@ -18472,6 +18478,65 @@ await app.close();
     /Primeiro/.test(aviso.phoneMarks ?? '') && JSON.stringify(lidas.projects?.[0]?.marks) === JSON.stringify([{ n: 1, time: 1, clock: '0:01' }, { n: 2, time: 2, clock: '0:02', text: 'aqui também' }]) && abriu.state === 'opened' && mandou.state === 'queued' && recado && JSON.stringify(falado.titulos) === '[["FALADO",1]]' && !falado.suja && guardadas === 0 && sobrou === 0 && vazio.projects.length === 0,
     JSON.stringify({ aviso: aviso.phoneMarks, lidas, abriu: abriu.state, prop: propC.status ?? propC, mandou, recado, falado, guardadas, sobrou }),
   );
+
+  await pc.evaluate(() => void (window.__diretor.phoneTimes.outside = 0));
+  // Um projeto novo feito no celular: vídeo e foto da galeria, o pedido, e a edição acompanhada de lá.
+  await cel.getByRole('button', { name: 'Voltar' }).click();
+  await cel.getByTestId('phone-new').waitFor();
+  const botao = await cel.getByTestId('phone-new').evaluate((b) => Math.round(innerHeight - b.getBoundingClientRect().bottom));
+  await cel.screenshot({ path: join(out, 'celular-14-lista.png') });
+  await cel.getByTestId('phone-new').click();
+  await cel.getByTestId('phone-new-name').fill('Viagem');
+  await cel.getByTestId('phone-new-general').fill('Um vídeo curto da viagem, aos poucos');
+  const daGaleria = join(out, 'celular-galeria.mp4');
+  copyFileSync(src, daGaleria);
+  await cel.getByTestId('phone-new-input').setInputFiles([daGaleria, arquivoCapa]);
+  await cel.getByTestId('phone-new-file').nth(1).waitFor();
+  await cel.screenshot({ path: join(out, 'celular-15-novo.png') });
+  await cel.getByTestId('phone-new-go').click();
+  await cel.getByTestId('phone-creating').filter({ hasText: 'Viagem' }).waitFor({ timeout: 30_000 });
+  await cel.screenshot({ path: join(out, 'celular-16-criando.png') });
+  await cel.getByTestId('phone-project').filter({ hasText: 'Viagem' }).click({ timeout: 60_000 });
+  const aoVivo = await cel.getByTestId('phone-log').waitFor({ timeout: 60_000 }).then(() => true, () => false);
+  const imagem = await cel.waitForFunction(() => document.querySelector('[data-testid=phone-shot]')?.naturalWidth, null, { timeout: 30_000 }).then((h) => h.jsonValue(), () => 0);
+  const etapas = aoVivo ? await cel.getByTestId('phone-log').innerText() : '';
+  await cel.screenshot({ path: join(out, 'celular-17-ao-vivo.png') });
+  const nasceu = await naTela(/Versão \d pronta/);
+  await cel.screenshot({ path: join(out, 'celular-18-nasceu.png') });
+  const viagem = await pc.evaluate(() => {
+    const p = window.__diretor.session.project;
+    return { nome: p.name, tela: `${p.settings.width}x${p.settings.height}`, clipes: p.clips.filter((c) => c.kind === 'video' || c.kind === 'image').map((c) => [c.kind, Math.round(c.start), Math.round(c.duration)]), midia: p.media.map((m) => m.path) };
+  });
+  const pedidoNovo = readFileSync(iaCel, 'utf8').trim().split('\n').map((l) => JSON.parse(l)).filter((l) => l.pedidoCelular).pop()?.pedidoCelular ?? '';
+  const material = [...nuvem.bucket.files.keys()].filter((k) => k.startsWith('material/'));
+  check(
+    'celular: um projeto novo nasce com o vídeo e a foto da galeria, e a edição é acompanhada de lá',
+    botao >= 8 && botao < 40 && aoVivo && imagem > 0 && /✓/.test(etapas) && nasceu && viagem.nome === 'Viagem' && viagem.tela === '1080x1920' && viagem.clipes.length === 2 && viagem.clipes[0][0] === 'video' && viagem.clipes[1][0] === 'image' && viagem.clipes[1][1] === viagem.clipes[0][2] && viagem.clipes[1][2] === 3 && viagem.midia.every((m) => m.startsWith(join(pasta, 'Do celular')) && existsSync(m)) && /O projeto é novo/.test(pedidoNovo) && !material.length,
+    JSON.stringify({ botao, aoVivo, imagem, etapas, nasceu, viagem, novo: /O projeto é novo/.test(pedidoNovo), material }),
+  );
+
+  // Só com um link, sem pedido: o vídeo baixa no notebook, e o projeto já chega com o vídeo leve, sem a IA.
+  const pedidosIa = readFileSync(iaCel, 'utf8').trim().split('\n').length;
+  await cel.getByRole('button', { name: 'Voltar' }).click();
+  await cel.getByTestId('phone-new').click();
+  await cel.getByTestId('phone-new-name').fill('viagem');
+  await cel.getByTestId('phone-new-link').fill('https://videos.test/curto');
+  await cel.getByTestId('phone-new-go').click();
+  await cel.getByTestId('phone-project').filter({ hasText: 'viagem 2' }).click({ timeout: 60_000 });
+  const doLink = await naTela('Versão 1 pronta');
+  const baixou = await baixado().then(() => true, () => false);
+  const aberto = await pc.evaluate(() => window.__diretor.session.project.name);
+  check('celular: um projeto novo só com um link chega pronto para ver, sem a IA e sem trocar o projeto aberto', doLink && baixou && aberto === 'Viagem' && readFileSync(iaCel, 'utf8').trim().split('\n').length === pedidosIa, JSON.stringify({ doLink, baixou, aberto }));
+
+  // Com o Diretor parado, o vídeo de um projeto mexido há pouco vai sozinho para o celular.
+  await pc.evaluate(async () => {
+    await window.__diretor.showProjects();
+    window.__diretor.phoneTimes.auto = 0;
+  });
+  const idSegundo = await pc.evaluate(() => window.__diretor.projects.get().items.find((i) => i.name === 'Segundo').id);
+  const sozinhoFoi = await untilMs(() => nuvem.bucket.files.has(`video/${idSegundo}/1.mp4`), 60_000);
+  await pc.evaluate(() => void (window.__diretor.phoneTimes.auto = 3_600_000));
+  check('celular: com o Diretor parado, o vídeo de um projeto recente vai sozinho', sozinhoFoi, JSON.stringify([...nuvem.bucket.files.keys()].filter((k) => k.startsWith('video/'))));
 
   // Desligar: a nuvem fica vazia, e o celular não entra mais. Mesmo com um estado ainda a caminho na hora de desligar
   // (a nuvem demora a gravar): o Diretor espera esse envio acabar antes de apagar, senão ele ficaria lá.

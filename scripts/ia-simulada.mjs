@@ -306,10 +306,16 @@ if (/^\[Pedido feito pelo celular/.test(text)) {
   // Um roteiro, como a IA às vezes manda mesmo sem precisar: não pode segurar a edição.
   const board = await tool('propose_storyboard', { title: 'Plano', scenes: [{ start: 0, end: 2, title: 'Um', what: 'Título' }] });
   const ok = marcas.filter((m) => !/impossível/.test(m.text));
+  if (/aos poucos/.test(text)) ok.push({ n: 1, at: 0 });
   const steps = ok.map((m) => ({ label: `Marca ${m.n}`, ops: [{ op: 'addClip', clip: { kind: 'title', text: `PEDIDO ${m.n}`, start: m.at, duration: 1 } }] }));
   if (steps.length) await conferir(steps.flatMap((s) => s.ops));
   const p = steps.length ? await tool('propose_edit', { requestId: randomUUID(), baseRevision: ctx.revision, title: 'Pedido do celular', summary: '', steps }) : {};
   if (process.env.DIRETOR_IA_LOG) appendFileSync(process.env.DIRETOR_IA_LOG, JSON.stringify({ celular: p, roteiro: board.status, etiquetas: ctx.etiquetas }) + '\n');
+  // "aos poucos": dá tempo de acompanhar a edição pelo celular.
+  if (/aos poucos/.test(text)) {
+    if (process.env.DIRETOR_IA_LOG) appendFileSync(process.env.DIRETOR_IA_LOG, JSON.stringify({ pedidoCelular: text }) + '\n');
+    await new Promise((r) => setTimeout(r, 15_000));
+  }
   say(['Pronto.', ...marcas.map((m) => (/impossível/.test(m.text) ? `${m.n}: NÃO DEU: isso faz parte do vídeo gravado` : `**${m.n}**: Pus o título PEDIDO ${m.n}`)), ...(/^Pedido para o vídeo todo/m.test(text) ? ['Geral: Deixei como está'] : [])].join('\n'));
   finish(true);
 } else if (exporting) {

@@ -453,8 +453,12 @@ const api = {
   phoneForget: (): Promise<{ ok: true } | { error: string }> => ipcRenderer.invoke('phone:forget'),
   phoneOff: (): Promise<{ ok: true } | { error: string }> => ipcRenderer.invoke('phone:off'),
   phoneAlone: (on: boolean): Promise<PhoneInfo> => ipcRenderer.invoke('phone:alone', on),
+  phoneShot: (task: string, jpg: Uint8Array, at: number): Promise<{ ok: true } | { error: string }> => ipcRenderer.invoke('phone:shot', task, jpg, at),
+  phoneAuto: (project: string): Promise<{ ok: true } | { error: string }> => ipcRenderer.invoke('phone:auto', project),
+  phoneMaterial: (task: string): Promise<{ paths: string[]; missing: string[] } | { error: string }> => ipcRenderer.invoke('phone:material', task),
+  phoneCreated: (task: string, project: string, next: 'edit' | 'video' | null, note: string): Promise<{ ok: true } | { error: string }> => ipcRenderer.invoke('phone:created', task, project, next, note),
   phoneCancel: (id: string): Promise<{ ok: true }> => ipcRenderer.invoke('phone:cancel', id),
-  phoneStep: (id: string, patch: Partial<Pick<PhoneJob, 'step' | 'percent' | 'from' | 'version' | 'retryAt' | 'answers' | 'note'>>): Promise<{ ok: true } | { error: string }> => ipcRenderer.invoke('phone:step', id, patch),
+  phoneStep: (id: string, patch: Partial<Pick<PhoneJob, 'step' | 'percent' | 'from' | 'version' | 'retryAt' | 'answers' | 'note' | 'log'>>): Promise<{ ok: true } | { error: string }> => ipcRenderer.invoke('phone:step', id, patch),
   /** Guarda o projeto como a versão de agora (igual à de agora: devolve o mesmo número; `refresh: false` não mexe na cópia dela). */
   phoneKeep: (project: string, json: unknown, label: string, refresh = true): Promise<{ n: number; isNew: boolean } | { error: string }> => ipcRenderer.invoke('phone:keep', project, json, label, refresh),
   /** Uma versão guardada (0: o projeto como está no arquivo). */

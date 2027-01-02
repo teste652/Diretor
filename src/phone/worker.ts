@@ -3,7 +3,7 @@
 //
 // Duas portas: /api (o celular, com um cookie ganho ao ler o QR code) e /pc (o Diretor, com uma chave que só ele tem).
 // Nenhuma chave fica guardada aqui: só o resumo SHA-256 de cada uma.
-import { cleanPhoneRequest, PHONE_ID, PHONE_MAX_INBOX, type PhoneRequest, type PhoneState, type PhoneView } from '../shared/phone';
+import { cleanPhoneRequest, PHONE_FILE, PHONE_ID, PHONE_MAX_INBOX, PHONE_MAX_MATERIAL, type PhoneRequest, type PhoneState, type PhoneView } from '../shared/phone';
 
 /** O pedaço do R2 que a caixa usa (os testes têm um de mentira). */
 export interface Bucket {
@@ -38,6 +38,9 @@ interface Auth {
 const AUTH = 'auth.json';
 const STATE = 'state.json';
 const INBOX = 'inbox/';
+/** O que o celular manda para um projeto novo, até o Diretor buscar. */
+const MATERIAL = 'material/';
+const MATERIAL_DAYS = 7 * 24 * 3600_000;
 const COOKIE = 'diretor';
 const YEAR = 365 * 24 * 3600;
 const MAX_JSON = 2_000_000;
@@ -49,7 +52,7 @@ const SAFE: Record<string, string> = {
   'x-frame-options': 'DENY',
   'x-robots-tag': 'noindex, nofollow',
 };
-const CSP = "default-src 'none'; script-src 'self'; style-src 'self'; img-src 'self' data:; media-src 'self'; connect-src 'self'; manifest-src 'self'; worker-src 'self'; base-uri 'none'; form-action 'none'; frame-ancestors 'none'";
+const CSP = "default-src 'none'; script-src 'self'; style-src 'self'; img-src 'self' data:; media-src 'self' blob:; connect-src 'self'; manifest-src 'self'; worker-src 'self'; base-uri 'none'; form-action 'none'; frame-ancestors 'none'";
 
 const json = (body: unknown, status = 200, extra: Record<string, string> = {}): Response =>
   new Response(JSON.stringify(body), { status, headers: { ...SAFE, 'content-type': 'application/json; charset=utf-8', 'cache-control': 'no-store', ...extra } });
@@ -129,6 +132,29 @@ function phoneName(ua: string): string {
   return /iPhone/.test(ua) ? 'iPhone' : /iPad/.test(ua) ? 'iPad' : 'Navegador';
 }
 
+/** As partes de um arquivo grande: POST abre, PUT manda cada uma, POST com a lista junta tudo, DELETE desiste. */
+async function inParts(req: Request, b: Bucket, key: string): Promise<Response> {
+  const q = new URL(req.url).searchParams;
+  const upload = q.get('envio');
+  if (!upload) return json({ id: (await b.createMultipartUpload(key)).uploadId });
+  const up = b.resumeMultipartUpload(key, upload);
+  if (req.method === 'PUT' && req.body) return json(await up.uploadPart(Number(q.get('parte')), req.body));
+  if (req.method === 'POST') {
+    const parts = ((await bodyOf(req, 200_000)) as { parts?: { partNumber: number; etag: string }[] } | undefined)?.parts;
+    if (!Array.isArray(parts)) return fail(400, 'invalid');
+    await up.complete(parts);
+    return json({ ok: true });
+  }
+  if (req.method === 'DELETE') {
+    await up.abort();
+    return json({ ok: true });
+  }
+  return fail(400, 'invalid');
+}
+
+/** O número do pedido começa com a hora em que nasceu no celular (c<base 36>). */
+const bornAt = (id: string): number => parseInt(id.slice(1, 9), 36) || 0;
+
 // ---------- o celular ----------
 async function phoneApi(req: Request, env: Env, path: string, now: number): Promise<Response> {
   const b = env.BUCKET;
@@ -166,6 +192,22 @@ async function phoneApi(req: Request, env: Env, path: string, now: number): Prom
     await b.put(`${INBOX}${now}.${r.project}.${r.kind}.${r.id}.json`, JSON.stringify(r));
     return json({ ok: true });
   }
+  const material = /^\/api\/material\/([\w-]+)\/([\w.]+)$/.exec(path);
+  if (material && PHONE_ID.test(material[1]) && PHONE_FILE.test(material[2]) && req.method !== 'GET') {
+    // Outro site não consegue mandar este tipo.
+    if (!/^application\/(json|octet-stream)/.test(req.headers.get('content-type') ?? '')) return fail(415, 'type');
+    if (!new URL(req.url).searchParams.get('envio')) {
+      if (req.method !== 'POST') return fail(400, 'invalid');
+      // Lugar contado: o grátis da Cloudflare vai até 10 GB, e os vídeos do Diretor já usam até 8.
+      const bytes = Number(new URL(req.url).searchParams.get('bytes'));
+      const all = await everything(b, MATERIAL);
+      const old = all.filter((o) => now - bornAt(o.key.slice(MATERIAL.length)) > MATERIAL_DAYS).map((o) => o.key);
+      if (old.length) await b.delete(old.slice(0, 1000));
+      const used = all.reduce((t, o) => t + (old.includes(o.key) ? 0 : o.size), 0);
+      if (!(bytes > 0) || used + bytes > PHONE_MAX_MATERIAL) return fail(413, 'full');
+    }
+    return inParts(req, b, `${MATERIAL}${material[1]}/${material[2]}`);
+  }
   const video = /^\/api\/video\/([\w-]+)\/(\d+)\.mp4$/.exec(path);
   if (video && PHONE_ID.test(video[1]) && req.method === 'GET') return sendFile(req, b, `video/${video[1]}/${video[2]}.mp4`, 'video/mp4');
   const cover = /^\/api\/cover\/([\w-]+)\/([\w-]+)\.jpg$/.exec(path);
@@ -202,24 +244,14 @@ async function pcApi(req: Request, env: Env, path: string, now: number): Promise
     return json({ ok: true });
   }
   const file = /^\/pc\/(video\/[\w-]+\/\d+\.mp4|thumb\/[\w-]+\.jpg|cover\/[\w-]+\/[\w-]+\.jpg|final\/[\w-]+\/[\w-]+\.mp4)$/.exec(path);
-  // O vídeo final, em partes: POST abre, PUT manda cada uma, POST com a lista junta tudo, DELETE desiste.
-  const q = new URL(req.url).searchParams;
-  const upload = q.get('envio');
-  if (file && m === 'POST' && !upload) return json({ id: (await b.createMultipartUpload(file[1])).uploadId });
-  if (file && upload) {
-    const up = b.resumeMultipartUpload(file[1], upload);
-    if (m === 'PUT' && req.body) return json(await up.uploadPart(Number(q.get('parte')), req.body));
-    if (m === 'POST') {
-      const parts = ((await bodyOf(req, 200_000)) as { parts?: { partNumber: number; etag: string }[] } | undefined)?.parts;
-      if (!Array.isArray(parts)) return fail(400, 'invalid');
-      await up.complete(parts);
-      return json({ ok: true });
-    }
-    if (m === 'DELETE') {
-      await up.abort();
-      return json({ ok: true });
-    }
-    return fail(400, 'invalid');
+  if (file && (m === 'POST' || new URL(req.url).searchParams.get('envio'))) return inParts(req, b, file[1]);
+  // O material de um projeto novo: o Diretor busca e apaga.
+  const material = /^\/pc\/material\/([\w-]+)(?:\/([\w.]+))?$/.exec(path);
+  if (material && material[2] && m === 'GET') return sendFile(req, b, `${MATERIAL}${material[1]}/${material[2]}`, 'application/octet-stream');
+  if (material && !material[2] && m === 'DELETE') {
+    const keys = (await everything(b, `${MATERIAL}${material[1]}/`)).map((o) => o.key);
+    if (keys.length) await b.delete(keys);
+    return json({ ok: true });
   }
   if (file && m === 'PUT') {
     if (!req.body) return fail(400, 'invalid');

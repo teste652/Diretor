@@ -21,13 +21,15 @@ const openUrl = (url: string) => void window.diretor?.openUrl(url);
 
 const doing = (j: PhoneJob): string => {
   if (j.step === 'limit') return 'O uso do Claude acabou. Tenta de novo sozinho';
-  if (j.step === 'opening') return 'Abrindo o projeto';
+  if (j.step === 'opening') return j.kind === 'create' ? 'Buscando o que o celular mandou' : 'Abrindo o projeto';
+  if (j.kind === 'create' && j.step === 'rendering') return `Baixando o link${j.percent ? `: ${j.percent}%` : ''}`;
   if (j.step === 'editing') return j.kind === 'covers' ? 'A IA está escolhendo as capas' : 'A IA está editando';
   if (j.step === 'rendering') return `${j.kind === 'covers' ? 'Olhando o vídeo' : j.kind === 'cover' ? 'Fazendo a capa' : j.kind === 'final' ? 'Gerando o vídeo em alta qualidade' : 'Gerando o vídeo leve'}${j.percent ? `: ${j.percent}%` : ''}`;
   if (j.step === 'sending') return 'Mandando para o celular';
   return 'Na fila';
 };
 const wanted = ({ request: r }: PhoneTask): string => {
+  if (r.kind === 'create') return 'Criar o projeto';
   if (r.kind === 'video') return 'Gerar o vídeo';
   if (r.kind === 'restore') return `Voltar para a versão ${r.version}`;
   if (r.kind === 'cover') return `Capa do instante ${phoneClock(r.time ?? 0)}`;
@@ -329,7 +331,7 @@ export function PhonePill() {
   return (
     <div className="phone-pill" role="status" data-testid="phone-pill">
       <span>
-        <b>Pedido do celular em “{(live ?? next)!.projectName}”</b>
+        <b>{(live ?? next)!.auto ? 'Adiantando para o celular' : 'Pedido do celular em'} “{(live ?? next)!.projectName}”</b>
         <small>{live ? (stopping ? 'Parando' : doing(live.job)) : waiting}</small>
       </span>
       {live ? (
