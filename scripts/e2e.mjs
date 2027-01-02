@@ -18603,9 +18603,24 @@ await app.close();
   // Duas marcações e um pedido geral: a IA abre o projeto, edita e manda a versão nova, sem ninguém aceitar nada.
   await marcar(2, 'impossível de fazer');
   await marcar(1, 'põe um título aqui');
+  // O voltar do celular fecha só o que está aberto; da linha do tempo, vai para Projetos.
+  await cel.evaluate(() => (window.paraTras = () => new Promise((r) => (history.back(), setTimeout(() => r([location.hash.slice(0, 3), !!document.querySelector('.sheet'), !!document.querySelector('.cutting')].join()), 400)))));
+  const voltas = [];
   await cel.getByTestId('phone-general').click();
   await cel.getByTestId('phone-general-text').fill('Deixa mais rápido');
+  voltas.push(await cel.evaluate(() => window.paraTras()));
+  for (const b of ['phone-music', 'phone-cut', 'phone-final', 'phone-cover']) {
+    await cel.getByTestId(b).click();
+    await cel.waitForTimeout(200);
+    voltas.push(await cel.evaluate(() => window.paraTras()));
+  }
+  await cel.getByTestId('phone-general').click();
+  const escrito = await cel.getByTestId('phone-general-text').inputValue();
   await cel.getByTestId('phone-general-save').click();
+  await cel.waitForTimeout(400);
+  const lista = await cel.evaluate(() => window.paraTras());
+  check('celular: o voltar fecha só o que está aberto, guarda o texto do pedido, e da linha do tempo vai para Projetos', voltas.every((v) => v === '#p/,false,false') && escrito === 'Deixa mais rápido' && lista === ',false,false', JSON.stringify({ voltas, escrito, lista }));
+  await cel.getByTestId('phone-project').filter({ hasText: 'Primeiro' }).click();
   await cel.screenshot({ path: join(out, 'celular-4-marcas.png') });
   await cel.getByTestId('phone-send').click();
   await pc.getByTestId('phone-pill').waitFor({ timeout: 20_000 });

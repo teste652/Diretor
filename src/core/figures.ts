@@ -26,7 +26,7 @@ export interface FigureDef {
   label: string;
   kind: 'personagens' | 'cenario';
   /** O movimento que a tela já liga quando ela entra. */
-  move?: 'falar' | 'ouvir' | 'pastar' | 'abaixar' | 'vento' | 'passear';
+  move?: 'voar' | 'falar' | 'ouvir' | 'pastar' | 'abaixar' | 'vento' | 'passear';
 }
 export const FIGURES: FigureDef[] = [
   { id: 'homem', label: 'Homem de túnica', kind: 'personagens', move: 'falar' },
@@ -41,6 +41,7 @@ export const FIGURES: FigureDef[] = [
   { id: 'pedra', label: 'Pedra', kind: 'cenario' },
   { id: 'vaca', label: 'Vaca', kind: 'personagens', move: 'pastar' },
   { id: 'boi', label: 'Boi', kind: 'personagens', move: 'pastar' },
+  { id: 'pomba', label: 'Pomba', kind: 'personagens', move: 'voar' },
   { id: 'casa', label: 'Casa', kind: 'cenario' },
   { id: 'sala', label: 'Dentro de casa', kind: 'cenario' },
   { id: 'mesa', label: 'Mesa', kind: 'cenario' },
@@ -52,7 +53,7 @@ export const FIGURES: FigureDef[] = [
 ];
 /** Uma pessoa montada de pedaços ("pessoa-longo-barba") também é uma figura. */
 export const figureDef = (id: unknown): FigureDef | undefined => FIGURES.find((f) => f.id === id) ?? (lookOf(id) && !lookErrors(String(id)).length ? { id: String(id), label: lookName(lookOf(id)!), kind: 'personagens', move: 'ouvir' } : undefined);
-export const TINT_LABEL: Record<string, string> = { pele: 'Pele e focinho', cabelo: 'Cabelo e barba', roupa: 'Túnica', manto: 'Manto', couro: 'Cinto e sandália', la: 'Lã', madeira: 'Cajado', ouro: 'Coroa', metal: 'Capacete', tronco: 'Tronco', copa: 'Copa', folhas: 'Folhas', nuvem: 'Nuvem', pedra: 'Pedra', ceu: 'Céu', campo: 'Campo', sombra: 'Sombra', olhos: 'Olhos', detalhe: 'Faixas e franja', objeto: 'O que leva na mão', papiro: 'Rolo', gemas: 'Pedras', pelo: 'Pelo', mancha: 'Manchas', focinho: 'Focinho', chifre: 'Chifres', casco: 'Cascos', parede: 'Parede', chao: 'Chão', barro: 'Barro', pao: 'Pão', chama: 'Chama' };
+export const TINT_LABEL: Record<string, string> = { pele: 'Pele e focinho', cabelo: 'Cabelo e barba', roupa: 'Túnica', manto: 'Manto', couro: 'Cinto e sandália', la: 'Lã', madeira: 'Cajado', ouro: 'Coroa', metal: 'Capacete', tronco: 'Tronco', copa: 'Copa', folhas: 'Folhas', nuvem: 'Nuvem', pedra: 'Pedra', ceu: 'Céu', campo: 'Campo', sombra: 'Sombra', olhos: 'Olhos', detalhe: 'Faixas e franja', objeto: 'O que leva na mão', papiro: 'Rolo', gemas: 'Pedras', pelo: 'Pelo', pena: 'Penas', bico: 'Bico', mancha: 'Manchas', focinho: 'Focinho', chifre: 'Chifres', casco: 'Cascos', parede: 'Parede', chao: 'Chão', barro: 'Barro', pao: 'Pão', chama: 'Chama' };
 
 const SKY = ['#bde4f7', '#cdebf9'];
 const SHADE = '#0a5f12';
@@ -152,7 +153,7 @@ export function figureFoot(art: FigureArt): [number, number] {
 }
 export const artBox = (art: FigureArt): [number, number, number, number] => polyBox(art.parts.flatMap((q) => q.planes.map((pl) => ({ pts: points(pl[2]).map(([x, y]): [number, number] => [x, y]), closed: true }))));
 /** Onde a figura entra sem lugar pedido: a pessoa com folga em cima, a nuvem no alto, o resto no chão. */
-const homeOf = (id: string): [number, number] => (isBackdrop(id) ? [0, 0] : id === 'nuvem' ? [0, -0.36] : id === 'arvore' ? [0.27, 0.34] : [0, 0.44]);
+const homeOf = (id: string): [number, number] => (isBackdrop(id) ? [0, 0] : id === 'nuvem' ? [0, -0.36] : id === 'pomba' ? [0, -0.2] : id === 'arvore' ? [0.27, 0.34] : [0, 0.44]);
 
 /** Até o fim do vídeo, se ele acaba logo; senão, uma cena de 8 s. */
 const figureDuration = (p: Project, at: number): number => {
@@ -185,7 +186,7 @@ export function figureOps(p: Project, spec: AddFigureSpec): Op[] {
   const ops: Op[] = [...place.lift];
   const add = (clip: Omit<NewClipSpec, 'kind'>) => ops.push({ op: 'addClip', clip: { kind: 'shape', start: at, duration, ...clip } as NewClipSpec });
   add({ id, name: freshName(p, s.name?.trim() || def.label), group: { x: px(x0), y: px(y0), together: true, figure: { id: s.figure, ...(s.flip ? { flip: true } : {}), ...(Object.keys(colors).length ? { colors } : {}) } }, ...(s.inside ? { parentId: s.inside } : {}), ...(level ? { level } : {}) });
-  const plane = (pid: string, parentId: string, [name, tint, pts, color, color2, angle, soft]: Plane, opacity = 1, bends?: FigurePart['with'], rim?: RimSpec) => {
+  const plane = (pid: string, parentId: string, [name, tint, pts, color, color2, angle, soft]: Plane, opacity = 1, bends?: FigurePart['with'], rim?: RimSpec, shut?: boolean) => {
     const { d, box } = planePath(pts, !!s.flip);
     const paint = (c: string) => (colors[tint] && base[tint] ? retint(c, base[tint], colors[tint]) : c);
     const shape = { type: 'path' as const, radius: 0, d, width: size(box[2] * k), height: size(box[3] * k), ...(rim ? { color: CLEAR, rim: scaleRim({ ...rim, color: dusk(paint(color), [name, tint, pts, color]) }, k) } : { color: paint(color) }), ...(soft ? { blur: px(soft * k) } : {}), ...(color2 && !rim ? { color2: paint(color2), angle: s.flip ? flipAngle(angle ?? 90) : (angle ?? 90) } : {}), ...(bends ? { follow: bends.map(([role, x, y, reach, amount]) => ({ role, at: [X(x), Y(y)] as [number, number], reach: px(reach * k), ...(amount !== undefined ? { amount } : {}) })) } : {}) };
@@ -195,6 +196,7 @@ export function figureOps(p: Project, spec: AddFigureSpec): Op[] {
     const cy = Y(box[1] + box[3] / 2);
     if (cx) ops.push({ op: 'setProperty', clipId: pid, prop: 'x', value: cx });
     if (cy) ops.push({ op: 'setProperty', clipId: pid, prop: 'y', value: cy });
+    if (shut) ops.push({ op: 'setProperty', clipId: pid, prop: 'stretchY', value: 0 });
     if (opacity < 1) ops.push({ op: 'setProperty', clipId: pid, prop: 'opacity', value: opacity });
   };
   if (art.ground) plane(`${id}_sombra`, id, ['Sombra no chão', 'sombra', shadowPts(art.ground), colors.sombra ?? SHADE], 0.8);
@@ -207,9 +209,9 @@ export function figureOps(p: Project, spec: AddFigureSpec): Op[] {
       add({ id: gid, name: part.name, parentId: home, group: { x: X(part.at[0]), y: Y(part.at[1]), joint: { role: part.key, tip: tipOf(part, k, side) } } });
     }
     part.planes.forEach((pl, i) => {
-      plane(`${gid}_${i + 1}`, part.at ? gid : home, pl, 1, part.with);
+      plane(`${gid}_${i + 1}`, part.at ? gid : home, pl, 1, part.with, undefined, part.shut);
       const edge = rimAfter(part.planes, i);
-      if (edge) plane(rimId(gid, i), part.at ? gid : home, [`${edge.base[0]}: beirada`, ...edge.base.slice(1)] as Plane, 1, part.with, edge.rim);
+      if (edge) plane(rimId(gid, i), part.at ? gid : home, [`${edge.base[0]}: beirada`, ...edge.base.slice(1)] as Plane, 1, part.with, edge.rim, part.shut);
     });
   }
   return ops;
@@ -302,8 +304,8 @@ export function paintOps(p: Project, s: PaintFigureSpec): Op[] {
 // ---- a sombra suave na beirada
 
 /** A sombra da beirada de cada tinta: a força, o escuro dela (vezes a claridade da cor), até onde entra e para onde pesa. */
-const RIM: Record<string, [power: number, dark: number, size: number, shift: number]> = { cabelo: [0.8, 0.5, 30, -5], pele: [1, 0.8, 30, -14], couro: [0.7, 0.55, 26, -4], manto: [0.4, 0.66, 40, -6], metal: [0.5, 0.6, 32, -6], ouro: [0.45, 0.65, 20, -3], objeto: [0.6, 0.6, 32, -6], madeira: [0.4, 0.6, 20, -3], roupa: [0.35, 0.84, 34, -6], la: [0.3, 0.84, 34, -6], tronco: [0.5, 0.6, 40, -6], copa: [0.3, 0.66, 46, -8], folhas: [0.4, 0.6, 22, -4], nuvem: [0.35, 0.84, 26, -4], pedra: [0.5, 0.6, 26, -5], pelo: [0.55, 0.72, 40, -8], focinho: [0.5, 0.7, 20, -4], mancha: [0.5, 0.66, 24, -4], chifre: [0.5, 0.7, 12, -2], parede: [0.35, 0.72, 46, -8], barro: [0.6, 0.6, 26, -6], pao: [0.5, 0.66, 20, -4] };
-const NO_RIM = /^(Sombra|(Pelo|Lã) do pescoço|Tira|Sola|Braço|Mão|Dedos|Polegar|Manga|Peito$|Pele|Pescoço|Dobra|Faixa|Listra|Fio|Gola do manto|Corda|Pedra|Sino|Romã|Borla|Punho|Alça|Pães|Barra|Sobrancelha|Olho)/;
+const RIM: Record<string, [power: number, dark: number, size: number, shift: number]> = { cabelo: [0.8, 0.5, 30, -5], pele: [1, 0.8, 30, -14], couro: [0.7, 0.55, 26, -4], manto: [0.4, 0.66, 40, -6], metal: [0.5, 0.6, 32, -6], ouro: [0.45, 0.65, 20, -3], objeto: [0.6, 0.6, 32, -6], madeira: [0.4, 0.6, 20, -3], roupa: [0.35, 0.84, 34, -6], la: [0.3, 0.84, 34, -6], tronco: [0.5, 0.6, 40, -6], copa: [0.3, 0.66, 46, -8], folhas: [0.4, 0.6, 22, -4], nuvem: [0.35, 0.84, 26, -4], pedra: [0.5, 0.6, 26, -5], pelo: [0.55, 0.72, 40, -8], pena: [0.4, 0.78, 16, -3], bico: [0.4, 0.7, 7, -1], focinho: [0.5, 0.7, 20, -4], mancha: [0.5, 0.66, 24, -4], chifre: [0.5, 0.7, 12, -2], parede: [0.35, 0.72, 46, -8], barro: [0.6, 0.6, 26, -6], pao: [0.5, 0.66, 20, -4] };
+const NO_RIM = /^(Sombra|Asa$|(Pelo|Lã) do pescoço|Tira|Sola|Braço|Mão|Dedos|Polegar|Manga|Peito$|Pele|Pescoço|Dobra|Faixa|Listra|Fio|Gola do manto|Corda|Pedra|Sino|Romã|Borla|Punho|Alça|Pães|Barra|Sobrancelha|Olho)/;
 /** A sombra da beirada que entra depois do plano `i`: a da peça que acaba nele ("Cabelo", "Cabelo: luz"...). null: nenhuma. */
 export function rimAfter(planes: readonly Plane[], i: number): { base: Plane; rim: RimSpec } | null {
   const own = planes[i];

@@ -335,7 +335,7 @@ function projectScreen(p: PhoneProject): void {
     const play = src ? player(src, p, 0.1) : null;
     const stage = play?.stage ?? h('div', { class: 'stage novideo' }, p.thumb ? h('img', { src: `/api/thumb/${p.id}.jpg?v=${p.thumb}`, alt: '' }) : null);
     open = { id: p.id, cover: false, src, play, below, tools, side, title, ...(open?.id === p.id ? { cutting: open.cutting, song: open.song } : {}) };
-    root.replaceChildren(h('header', {}, h('button', { class: 'back', type: 'button', 'aria-label': 'Voltar', onclick: () => (location.hash = '') }, '‹'), title, side), stage, ...(play ? [play.bar, tools] : [tools]), below);
+    root.replaceChildren(h('header', {}, h('button', { class: 'back', type: 'button', 'aria-label': 'Voltar', onclick: back }, '‹'), title, side), stage, ...(play ? [play.bar, tools] : [tools]), below);
   }
   open.title.textContent = p.name;
   open.side.textContent = 'Versões';
@@ -1114,7 +1114,7 @@ let gallery: 'videos' | 'covers' = 'videos';
 /** Projetos ou Baixados, logo embaixo do título. */
 function areas(saved: boolean): HTMLElement {
   const job = (view?.projects ?? []).flatMap(sideOf).find((j) => j.kind === 'final' && !j.paused);
-  return h('nav', { class: 'areas' }, h('a', { class: saved ? '' : 'on', href: '#' }, 'Projetos'), h('a', { class: saved ? 'on' : '', href: '#baixados', 'data-testid': 'phone-saved' }, `Baixados${job ? ` · ${finalPart(job)}%` : ''}`));
+  return h('nav', { class: 'areas' }, h('a', { class: saved ? '' : 'on', href: '#', onclick: (e: Event) => (e.preventDefault(), home()) }, 'Projetos'), h('a', { class: saved ? 'on' : '', href: '#baixados', 'data-testid': 'phone-saved' }, `Baixados${job ? ` · ${finalPart(job)}%` : ''}`));
 }
 
 const more = (onclick: () => void): HTMLElement => h('button', { class: 'more', type: 'button', 'aria-label': 'Opções', 'data-testid': 'phone-more-menu', onclick: (e: Event) => (e.stopPropagation(), onclick()) }, '⋮');
@@ -1186,7 +1186,7 @@ let withCaptions = false;
 
 function coverScreen(p: PhoneProject): void {
   const src = srcOf(p);
-  if (!src) return void (location.hash = `#p/${p.id}`);
+  if (!src) return swap(`#p/${p.id}`);
   root.classList.add('edit');
   if (!open || !open.cover || open.id !== p.id || open.src !== src || !root.contains(open.below)) {
     const title = h('h1', {}, 'Capa');
@@ -1195,7 +1195,7 @@ function coverScreen(p: PhoneProject): void {
     const play = player(src, p, 1 / 30);
     const here = h('button', { class: 'btn pri', type: 'button', 'data-testid': 'phone-cover-here', onclick: () => void askCover(p.id) });
     open = { id: p.id, cover: true, src, play, below, tools: h('nav'), side: h('span'), title };
-    root.replaceChildren(h('header', {}, h('button', { class: 'back', type: 'button', 'aria-label': 'Voltar', onclick: () => (location.hash = `#p/${p.id}`) }, '‹'), title), play.stage, play.bar, h('section', { class: 'below picker' }, here), below);
+    root.replaceChildren(h('header', {}, h('button', { class: 'back', type: 'button', 'aria-label': 'Voltar', onclick: back }, '‹'), title), play.stage, play.bar, h('section', { class: 'below picker' }, here), below);
   }
   const jobs = sideOf(p).filter((j) => j.kind !== 'final');
   const covers = coversOf(p);
@@ -1291,6 +1291,7 @@ function ideasSheet(id: string): void {
     write('quantas', count);
   };
   const go = async () => {
+    unsent.delete(`capas:${id}`);
     closeSheet();
     await send({ project: id, kind: 'covers', version: p.version!, general: field.value.trim(), count });
   };
@@ -1300,6 +1301,7 @@ function ideasSheet(id: string): void {
     h('div', { class: 'count' }, h('span', {}, 'Quantas capas'), h('button', { type: 'button', 'aria-label': 'Menos uma', 'data-testid': 'phone-cover-fewer', onclick: by(-1) }, '−'), shown, h('button', { type: 'button', 'aria-label': 'Mais uma', 'data-testid': 'phone-cover-more', onclick: by(1) }, '+')),
     h('div', { class: 'foot' }, h('button', { class: 'btn', type: 'button', onclick: closeSheet }, 'Cancelar'), h('button', { class: 'btn pri', type: 'button', 'data-testid': 'phone-cover-ask', onclick: () => void go() }, 'Pedir')),
   );
+  keepText(`capas:${id}`, field);
 }
 
 /** A capa está quase: a pessoa diz o detalhe, e a ajustada entra ao lado desta. */
@@ -1310,8 +1312,9 @@ function fixSheet(p: PhoneProject, c: PhoneCover): void {
     if (!wish) return field.focus();
     const id = newId();
     awaited = `${id}-1`;
-    location.hash = `#c/${p.id}`;
+    unsent.delete(`ajuste:${c.id}`);
     closeSheet();
+    location.hash = `#c/${p.id}`;
     await send({ project: p.id, kind: 'covers', version: p.version!, general: wish, fix: c.id }, id);
   };
   openSheet(
@@ -1319,6 +1322,7 @@ function fixSheet(p: PhoneProject, c: PhoneCover): void {
     field,
     h('div', { class: 'foot' }, h('button', { class: 'btn', type: 'button', onclick: () => coverSheet(p, c) }, 'Cancelar'), h('button', { class: 'btn pri', type: 'button', 'data-testid': 'phone-cover-fix-go', onclick: () => void go() }, 'Pedir')),
   );
+  keepText(`ajuste:${c.id}`, field);
   field.focus();
 }
 
@@ -1381,7 +1385,7 @@ function resultPanel(p: PhoneProject, j: PhoneJob): Node[] {
       ...(j.answers ?? []).map((a) => h('div', { class: 'answer' }, a.n ? badge(a.n) : h('span', { class: 'n all' }, '★'), h('span', {}, !a.ok && h('b', { class: 'bad' }, 'Não deu: '), a.text))),
       j.note && h('p', {}, j.note),
     ),
-    h('div', { class: 'foot' }, prev !== null && h('button', { class: 'btn', type: 'button', 'data-testid': 'phone-back-version', onclick: () => void restore(p, prev) }, `Voltar para a ${prev}`), h('button', { class: 'btn pri', type: 'button', 'data-testid': 'phone-more', onclick: done }, bad ? 'Entendi' : 'Pedir mais')),
+    h('div', { class: 'foot' }, prev !== null && h('button', { class: 'btn', type: 'button', 'data-testid': 'phone-back-version', onclick: () => void restore(p, prev) }, `Voltar para a ${prev}`), h('button', { class: 'btn pri', type: 'button', 'data-testid': 'phone-more', onclick: done }, 'Entendi')),
   ];
 }
 
@@ -1393,15 +1397,80 @@ async function restore(p: PhoneProject, n: number): Promise<void> {
 
 // ---------- as folhas que sobem de baixo ----------
 let sheet: HTMLElement | null = null;
+/** O que a folha guarda quando a pessoa sai dela sem escolher (o voltar, um toque fora): o texto escrito não se perde. */
+let onLeave: (() => void) | null = null;
 function openSheet(...children: Child[]): void {
   closeSheet();
-  sheet = h('div', { class: 'sheet-back', onclick: (e: Event) => e.target === sheet && closeSheet() }, h('div', { class: 'sheet', role: 'dialog' }, ...children));
+  sheet = h('div', { class: 'sheet-back', onclick: (e: Event) => e.target === sheet && leaveSheet() }, h('div', { class: 'sheet', role: 'dialog' }, ...children));
   document.body.append(sheet);
+  settle();
 }
 function closeSheet(): void {
   sheet?.remove();
-  sheet = null;
+  sheet = onLeave = null;
+  setTimeout(settle);
 }
+function leaveSheet(): void {
+  const keep = onLeave;
+  closeSheet();
+  keep?.();
+}
+/** O que foi escrito numa folha de pedido e ainda não foi mandado. */
+const unsent = new Map<string, string>();
+const keepText = (key: string, field: HTMLTextAreaElement): void => {
+  field.value = unsent.get(key) ?? '';
+  onLeave = () => unsent.set(key, field.value);
+};
+
+// ---------- o voltar do celular ----------
+/**
+ * Cada tela, painel e folha aberta tem a sua entrada no histórico: o voltar do Android (e a setinha do alto) fecha só o de
+ * cima. `n`: quantas entradas há antes desta (0: a lista). `layer`: quantas coisas estão abertas por cima da tela.
+ */
+interface Place {
+  n: number;
+  layer: number;
+}
+const here = (): Place => (history.state as Place | null) ?? { n: 1, layer: 0 };
+const layers = (): number => (root.classList.contains('cutting') ? 1 : 0) + (sheet ? 1 : 0);
+let last = here();
+/** Um passo que a própria página deu, para tirar a entrada do que já fechou. */
+let moving = 0;
+function settle(): void {
+  if (moving) return;
+  const { n, layer } = here();
+  const want = layers();
+  for (let i = 1; i <= want - layer; i++) history.pushState((last = { n: n + i, layer: layer + i }), '');
+  if (want >= layer) return;
+  moving = window.setTimeout(() => (moving = 0), 600);
+  history.go(want - layer);
+}
+/** Troca a tela de agora por outra, sem deixar a de agora para trás. */
+const swap = (hash: string): void => {
+  history.replaceState(here(), '', hash);
+  closeSheet();
+  scrollTo(0, 0);
+  draw();
+};
+const back = (): void => (here().n > 0 ? history.back() : void (location.hash = ''));
+const home = (): void => (here().n > 0 ? history.go(-here().n) : void (location.hash = ''));
+addEventListener('popstate', () => {
+  const ours = moving > 0;
+  clearTimeout(moving);
+  moving = 0;
+  // Um endereço novo entra sem marca.
+  if (!history.state) history.replaceState({ n: last.n + 1, layer: 0 }, '');
+  last = here();
+  if (!ours)
+    while (layers() > last.layer) {
+      if (sheet) leaveSheet();
+      else {
+        if (open) open.cutting = open.song = undefined;
+        draw();
+      }
+    }
+  settle();
+});
 const find = (id: string): PhoneProject | undefined => view?.projects.find((p) => p.id === id);
 
 function markSheet(id: string, edit: PhoneMark | null): void {
@@ -1428,6 +1497,10 @@ function markSheet(id: string, edit: PhoneMark | null): void {
     field,
     h('div', { class: 'foot' }, edit ? h('button', { class: 'btn', type: 'button', onclick: () => save(null) }, 'Apagar') : h('button', { class: 'btn', type: 'button', 'data-testid': 'phone-mark-only', onclick: () => save('') }, 'Só marcar'), h('button', { class: 'btn pri', type: 'button', 'data-testid': 'phone-mark-save', onclick: () => save(field.value.trim()) }, 'Salvar')),
   );
+  onLeave = () => {
+    const text = field.value.trim();
+    if (text && text !== edit?.text) save(text);
+  };
   field.focus();
 }
 
@@ -1446,13 +1519,21 @@ function generalSheet(id: string): void {
     });
     return c;
   });
+  const save = () => {
+    saveDraft(p, { ...d, general: field.value.trim(), style, talked: undefined });
+    closeSheet();
+    draw();
+  };
   openSheet(
     h('b', {}, 'Pedido para o vídeo todo'),
     field,
     chips.length > 0 && h('small', {}, 'Estilo (se quiser)'),
     chips.length > 0 && h('div', { class: 'chips' }, ...chips),
-    h('div', { class: 'foot' }, h('button', { class: 'btn', type: 'button', onclick: closeSheet }, 'Cancelar'), h('button', { class: 'btn pri', type: 'button', 'data-testid': 'phone-general-save', onclick: () => (saveDraft(p, { ...d, general: field.value.trim(), style, talked: undefined }), closeSheet(), draw()) }, 'Salvar')),
+    h('div', { class: 'foot' }, h('button', { class: 'btn', type: 'button', onclick: closeSheet }, 'Cancelar'), h('button', { class: 'btn pri', type: 'button', 'data-testid': 'phone-general-save', onclick: save }, 'Salvar')),
   );
+  onLeave = () => {
+    if (field.value.trim() !== d.general || style !== d.style) save();
+  };
   field.focus();
 }
 
@@ -1556,7 +1637,7 @@ function newScreen(): void {
   const go = h('button', { class: 'btn pri', type: 'button', 'data-testid': 'phone-new-go', onclick: () => start(f) }, 'Criar projeto');
   drawFiles();
   root.replaceChildren(
-    h('header', {}, h('button', { class: 'back', type: 'button', 'aria-label': 'Voltar', onclick: () => (location.hash = '') }, '‹'), h('h1', {}, 'Novo projeto')),
+    h('header', {}, h('button', { class: 'back', type: 'button', 'aria-label': 'Voltar', onclick: back }, '‹'), h('h1', {}, 'Novo projeto')),
     h(
       'main',
       { class: 'below new' },
@@ -1673,7 +1754,7 @@ function makingScreen(): void {
   const now = root.querySelector<HTMLElement>('[data-testid=phone-making]');
   if (now?.dataset.key === key) return drawMaking();
   root.replaceChildren(
-    h('header', {}, h('button', { class: 'back', type: 'button', 'aria-label': 'Voltar', onclick: () => (location.hash = '') }, '‹'), h('h1', {}, m.name)),
+    h('header', {}, h('button', { class: 'back', type: 'button', 'aria-label': 'Voltar', onclick: back }, '‹'), h('h1', {}, m.name)),
     h(
       'main',
       { class: 'making', 'data-testid': 'phone-making', 'data-key': key },
@@ -1708,7 +1789,7 @@ function welcome(): void {
   const p = view.projects.find((x) => x.born === id);
   if (!p && view.createFailed?.id !== id) return;
   birth = null;
-  if (location.hash === '#novo') location.hash = p ? `#p/${p.id}` : '';
+  if (location.hash === '#novo') p ? swap(`#p/${p.id}`) : home();
 }
 
 /** Os arquivos que pararam no meio: o envio aberto na caixa e as partes que já chegaram. */
@@ -1764,6 +1845,8 @@ async function sendFile(id: string, name: string, from: File, stop: AbortSignal,
 // ---------- tudo junto ----------
 function draw(): void {
   root.className = '';
+  // O painel abre e fecha por aqui.
+  setTimeout(settle);
   if (login) {
     open = null;
     closeSheet();
@@ -1781,12 +1864,12 @@ function draw(): void {
   const p = r ? find(r.id) : undefined;
   if (p) return r!.cover ? coverScreen(p) : projectScreen(p);
   open = null;
-  if (r && fresh) location.hash = '';
+  if (r && fresh) home();
   listScreen();
 }
 
 async function pair(code: string): Promise<void> {
-  history.replaceState(null, '', '/');
+  history.replaceState({ n: 0, layer: 0 }, '', '/');
   root.replaceChildren(h('main', { class: 'login' }, h('p', {}, 'Ligando este celular…')));
   try {
     const r = await call('/api/pair', { code });
@@ -1809,8 +1892,16 @@ document.addEventListener('visibilitychange', () => {
 });
 if ('serviceWorker' in navigator) navigator.serviceWorker.register('/sw.js').catch(() => undefined);
 const code = /^#ligar=([0-9a-f]{32})$/.exec(location.hash)?.[1];
+if (!code && !history.state) {
+  // Aberto direto numa tela: a lista fica atrás dela.
+  const at = location.hash;
+  history.replaceState({ n: 0, layer: 0 }, '', location.pathname);
+  if (at.length > 1) history.pushState({ n: 1, layer: 0 }, '', at);
+}
+last = here();
 if (code) void pair(code);
 else {
   draw();
+  settle();
   void refresh();
 }

@@ -15,6 +15,8 @@ export interface FigurePart {
   at?: [number, number];
   tip?: [number, number];
   planes: Plane[];
+  /** Nasce fechada, sem altura: a asa para baixo, que só abre quando a de cima fecha. */
+  shut?: true;
   /** Os planos dobram junto com estas juntas (o pano com o braço): papel, onde se tocam, alcance e quanto. */
   with?: [role: string, x: number, y: number, reach: number, amount?: number][];
 }

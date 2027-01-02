@@ -11,7 +11,7 @@ export const PLACE_HELP = Object.keys(PLACES).join(', ');
 
 /** As cores de cada lugar, bicho e objeto pronto, tiradas do próprio desenho: a base, a mais clara e a mais escura de cada tinta. */
 const toneOf = (hex: string): number => parseInt(hex.slice(1, 3), 16) * 0.3 + parseInt(hex.slice(3, 5), 16) * 0.59 + parseInt(hex.slice(5, 7), 16) * 0.11;
-const PALETTE = ['casa', 'sala', 'mesa', 'vaso', 'arvore', 'pedra', 'vaca', 'boi', 'ovelha'].map((id) => {
+const PALETTE = ['casa', 'sala', 'mesa', 'vaso', 'arvore', 'pedra', 'vaca', 'boi', 'ovelha', 'pomba'].map((id) => {
   const art = figureArt(id)!;
   const planes = art.parts.flatMap((q) => q.planes);
   const tints = Object.entries(figureTints(id)).filter(([t]) => !['ceu', 'campo', 'sombra'].includes(t));
@@ -45,7 +45,8 @@ Para compor sem addScene (px a partir do meio; num quadro de 1080 no lado menor,
 - Deitado (1920x1080): quem está ao fundo, de pé: scale 0,5 e y 215 a 250; o principal: scale 0,75 a 0,95 e y 380 a 510, num dos terços (x −270 a −360), virado para quem ouve; sentados: scale 0,56 e y 385 a 440; de costas, no primeiro plano, cortados pela borda de baixo: scale 0,72 e y 580 a 650. Em pé (1080x1920): o principal com scale 0,76 a 0,95, x −150 a −270 e y 560 a 660.
 - Entre duas pessoas do mesmo tamanho, uns 400 px vezes o scale no x. A mão aberta do principal chega a 450 px vezes o scale para o lado em que ele olha: deixe esse espaço livre.
 - A cor forte é só do principal. Nos outros, tons de terra apagados: #d99a4e #7f9c6a #c7785a #8f86b0 #e0bd7c #6f9fa3, com véu e pano #f1dfc2 ou #e3c79a e couro #7a3412.
-- Lugares e objetos prontos: fundo "campo" ou "sala" (dentro de casa); casa, arvore, mato, pedra, nuvem; mesa, banco, vaso, paes, lamparina; ovelha, ovelha2, ovelhaDeitada, vaca, boi. Use estes antes de desenhar. Dentro de casa, a sombra no chão é marrom (colors.sombra #7a3c12).
+- Lugares e objetos prontos: fundo "campo" ou "sala" (dentro de casa); casa, arvore, mato, pedra, nuvem; mesa, banco, vaso, paes, lamparina; ovelha, ovelha2, ovelhaDeitada, vaca, boi; pomba. Use estes antes de desenhar. Dentro de casa, a sombra no chão é marrom (colors.sombra #7a3c12).
+- Pomba: sempre a figura "pomba" (nunca desenhe uma), com moveFigure "voar", que bate as asas no lugar. Ela nasce virada para a direita ("flip":true vira). Para atravessar ou descer, ponha keyframes de x e y no grupo dela (valem como deslocamento a partir do lugar em que ela entrou), uns 300 a 450 px por segundo, com uma curva leve no y. Numa cena, scale 0,6 a 0,9: bem menor que uma pessoa. Não passa na frente de rosto: use "behind":<id> para ela passar por trás. Só fica grande (scale 2 a 3) numa cena em que ela é o assunto.
 - O que o Diretor não tem pronto (barco, poço, altar, muralha, outro bicho), desenhe com addDrawing e "paper":true: o Diretor arredonda os cantos, tira o contorno e põe a sombra da beirada, e o y passa a ser o do chão, como o dos pés. Some "ground":true para a sombra no chão (menos no que está na água ou pendurado) e "inside":<cena>. No SVG: só formas de linhas retas e longas (M, L, Z), poucos lados por peça, nada de círculo liso nem curva. Cada peça em três planos, nesta ordem e com estes ids: "casco" (a peça inteira, na cor base), "casco-luz" (uma faixa clara em cima ou à esquerda) e "casco-sombra" (embaixo ou à direita), sem passar da peça inteira. Um id diferente para cada peça, do fundo para a frente. Uma peça grande e firme vale mais que dez detalhes.
 - Cores de cada coisa, para o que você desenhar combinar: ${PALETTE}. Madeira, barro e pedra de qualquer objeto novo usam estas.
 Ao responder, diga em uma ou duas frases em que trecho a cena entrou e o que ela mostra.`;
