@@ -1,10 +1,16 @@
 # Testes no Windows (o sistema alvo do editor) e o instalador de teste.
-# - Em cada PR e na main: tipos, testes automáticos, o roteiro de ponta a ponta
-#   no app Electron de verdade (com o Claude simulado por um cliente MCP real),
-#   o instalador, e o mesmo roteiro no app instalado por ele.
-# - Na main: publica o instalador num link fixo, que sempre baixa a versão mais nova:
+# Os testes rodam ao mesmo tempo, cada um na sua máquina, para a mudança chegar logo ao computador do Bruno:
+# - instalador: gera o Diretor-Setup.exe, que é o que os outros testam.
+# - testes: tipos, testes automáticos e a voz.
+# - roteiro: o teste de ponta a ponta (com o Claude simulado por um cliente MCP real) no app instalado,
+#   dividido em partes (scripts/e2e-parte.mjs). A soma das partes é o e2e.mjs inteiro.
+# - instalado: a atualização automática, instalar por cima e desinstalar.
+# - windows: o resultado de todos. É este que diz se dá para juntar na main. Se só uma parte falhou por azar,
+#   "Re-run failed jobs" repete só ela.
+# - publicar, na main: o instalador num link fixo, que sempre baixa a versão mais nova:
 #   https://github.com/<dono>/<repositório>/releases/download/teste/Diretor-Setup.exe
 #   Junto vai o latest.yml, onde o Diretor instalado vê que há versão nova e se atualiza sozinho.
+# Na main, "testes" e "roteiro" só rodam se o código ficou diferente do que passou no PR (outro PR entrou no meio).
 name: CI
 
 on:
@@ -21,14 +27,48 @@ concurrency:
   # Na main, uma publicação em andamento termina antes da próxima começar.
   cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
+env:
+  VERSAO: 0.1.${{ github.run_number }}
+  # Nos testes, o Diretor não procura versão nova (o teste da atualização liga de novo).
+  DIRETOR_SEM_ATUALIZAR: '1'
+
 jobs:
-  windows:
+  preparar:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions:
+      contents: read
+      actions: read # procurar a marca deixada pelo PR
+    outputs:
+      partes: ${{ steps.ver.outputs.partes }}
+      testado: ${{ steps.ver.outputs.testado }}
+      arvore: ${{ steps.ver.outputs.arvore }}
+    steps:
+      - uses: actions/checkout@v5
+      - name: Ver as partes do roteiro e se este código já foi testado
+        id: ver
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          echo "partes=$(node scripts/e2e-parte.mjs --lista)" >> "$GITHUB_OUTPUT"
+          # A "árvore" do git muda com qualquer letra de qualquer arquivo: a mesma árvore é o mesmo código.
+          ARVORE=$(git rev-parse 'HEAD^{tree}')
+          echo "arvore=$ARVORE" >> "$GITHUB_OUTPUT"
+          TESTADO=false
+          if [ "$GITHUB_EVENT_NAME" = push ]; then
+            # Só vale a marca de uma execução deste repositório (um PR de fora não conta). Sem resposta do GitHub, testa tudo.
+            N=$(gh api "repos/$GITHUB_REPOSITORY/actions/artifacts?name=testado-$ARVORE" --jq '[.artifacts[] | select((.expired | not) and .workflow_run.head_repository_id == .workflow_run.repository_id)] | length' || echo 0)
+            if [ "$N" -gt 0 ]; then
+              TESTADO=true
+              echo "::notice::Este código já passou em todos os testes no PR: só gera, confere e publica o instalador."
+            fi
+          fi
+          echo "testado=$TESTADO" >> "$GITHUB_OUTPUT"
+
+  instalador:
     runs-on: windows-latest
-    timeout-minutes: 75 # Máquina lenta do GitHub já levou mais de 45 (o roteiro inteiro roda duas vezes).
-    env:
-      VERSAO: 0.1.${{ github.run_number }}
-      # Nos testes, o Diretor não procura versão nova (o teste da atualização liga de novo).
-      DIRETOR_SEM_ATUALIZAR: '1'
+    timeout-minutes: 20
     steps:
       - uses: actions/checkout@v5
       - uses: actions/setup-node@v5
@@ -36,8 +76,39 @@ jobs:
           node-version: 22 # o Electron 45 pede 22.12 ou mais novo
           cache: npm
       - run: npm ci
-      # O motor da voz (parakeet-cli do whisper.cpp para Windows, versão fixa) vai em vendor/whisper e daí para o instalador.
+      # Junto vai o motor da voz (parakeet-cli do whisper.cpp para Windows, versão fixa), baixado pelo "dist".
+      - name: Gerar o instalador
+        run: npm run dist -- --win nsis --x64 "-c.extraMetadata.version=${{ env.VERSAO }}"
+      # O link fixo é a versão de teste; este artefato só leva o instalador para os outros passos.
+      - name: Guardar o instalador para testar e publicar
+        uses: actions/upload-artifact@v6
+        with:
+          name: Diretor-Setup
+          path: |
+            release/Diretor-Setup.exe
+            release/Diretor-Setup.exe.blockmap
+            release/latest.yml
+          if-no-files-found: error
+          retention-days: 1
+          compression-level: 0 # o instalador já vem comprimido
+          overwrite: true
+
+  testes:
+    needs: preparar
+    if: needs.preparar.outputs.testado != 'true'
+    runs-on: windows-latest
+    timeout-minutes: 25
+    steps:
+      - uses: actions/checkout@v5
+      - uses: actions/setup-node@v5
+        with:
+          node-version: 22
+          cache: npm
+      - run: npm ci
+      - run: npm run typecheck
+      - run: npm test
       - run: npm run fetch:whisper
+      - run: npm run build
       # O menor modelo Parakeet (356 MB, guardado no cache do Actions) para o teste abrir o motor e transcrever de verdade.
       # Se o Hugging Face estiver fora do ar, o teste só confere que o programa e as DLLs carregam.
       - name: Modelo de voz para os testes
@@ -58,9 +129,6 @@ jobs:
         run: |
           $m = "$HOME/.diretor-ci/ggml-parakeet-tdt-0.6b-v3-q4_0.bin"
           if (Test-Path $m) { "DIRETOR_VOICE_TEST_MODEL=$((Resolve-Path $m).Path)" >> $env:GITHUB_ENV } else { Write-Host '::warning::Sem o modelo: o teste da voz só confere que o motor carrega.' }
-      - run: npm run typecheck
-      - run: npm test
-      - run: npm run test:e2e
       # O motor e o modelo numa pasta com acento (como C:\Users\João\...): o parakeet-cli do Windows
       # lê caminhos pela página de código antiga, então o Diretor passa só nomes simples a ele.
       - name: Voz numa pasta com acento
@@ -75,75 +143,128 @@ jobs:
             $env:DIRETOR_VOICE_TEST_MODEL = Join-Path "$dir/modelo" (Split-Path $env:DIRETOR_VOICE_TEST_MODEL -Leaf)
           }
           node scripts/stt-check.mjs
-      # Artefatos com prazo curto: o plano gratuito tem pouco espaço para eles em repositório privado.
-      - name: Guardar capturas e o MP4 exportado
+
+  roteiro:
+    needs: [preparar, instalador]
+    if: needs.preparar.outputs.testado != 'true'
+    name: roteiro ${{ matrix.parte }}
+    strategy:
+      fail-fast: false
+      matrix:
+        parte: ${{ fromJSON(needs.preparar.outputs.partes) }}
+    runs-on: windows-latest
+    timeout-minutes: 35
+    steps:
+      - uses: actions/checkout@v5
+      - uses: actions/setup-node@v5
+        with:
+          node-version: 22
+          cache: npm
+      - run: npm ci
+      # O servidor do Claude de desenvolvimento, que alguns blocos do roteiro abrem.
+      - run: npm run build:main
+      - uses: actions/download-artifact@v6
+        with:
+          name: Diretor-Setup
+          path: release
+      # O modelo de voz só para a parte 1, que transcreve de verdade; nas outras o teste confere que o motor carrega.
+      - name: Modelo de voz para os testes
+        if: matrix.parte == 1
+        id: modelo-voz
+        uses: actions/cache@v4
+        with:
+          path: ~/.diretor-ci/ggml-parakeet-tdt-0.6b-v3-q4_0.bin
+          key: parakeet-tdt-0.6b-v3-q4_0
+      - name: Baixar o modelo de voz para os testes
+        if: matrix.parte == 1 && steps.modelo-voz.outputs.cache-hit != 'true'
+        continue-on-error: true
+        shell: pwsh
+        run: |
+          New-Item -ItemType Directory -Force "$HOME/.diretor-ci" | Out-Null
+          Invoke-WebRequest -Uri https://huggingface.co/ggml-org/parakeet-GGUF/resolve/main/ggml-parakeet-tdt-0.6b-v3-q4_0.bin -OutFile "$HOME/.diretor-ci/ggml-parakeet-tdt-0.6b-v3-q4_0.bin"
+      - name: Usar o modelo nos testes da voz
+        if: matrix.parte == 1
+        shell: pwsh
+        run: |
+          $m = "$HOME/.diretor-ci/ggml-parakeet-tdt-0.6b-v3-q4_0.bin"
+          if (Test-Path $m) { "DIRETOR_VOICE_TEST_MODEL=$((Resolve-Path $m).Path)" >> $env:GITHUB_ENV } else { Write-Host '::warning::Sem o modelo: o teste da voz só confere que o motor carrega.' }
+      - name: Instalar como um usuário instalaria
+        shell: pwsh
+        run: scripts/ci-instalar.ps1
+      - name: Parte ${{ matrix.parte }} do roteiro no app instalado
+        run: node scripts/e2e-parte.mjs ${{ matrix.parte }}
+      - name: Guardar capturas e vídeos
         if: always()
         continue-on-error: true
         uses: actions/upload-artifact@v6
         with:
-          name: e2e-windows
+          name: e2e-windows-${{ matrix.parte }}
           path: .test-output/
           # a pasta começa com ponto: sem isto o upload a ignora
           include-hidden-files: true
           if-no-files-found: ignore
           retention-days: 2
+          overwrite: true
 
-      - name: Gerar o instalador
-        run: npm run dist -- --win nsis --x64 "-c.extraMetadata.version=${{ env.VERSAO }}"
-
-      - name: Instalar como um usuário instalaria (sem perguntas, só para este usuário)
+  instalado:
+    needs: instalador
+    runs-on: windows-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v5
+      - uses: actions/setup-node@v5
+        with:
+          node-version: 22
+      - uses: actions/download-artifact@v6
+        with:
+          name: Diretor-Setup
+          path: release
+      - name: Instalar como um usuário instalaria
         shell: pwsh
-        run: |
-          $p = Start-Process -FilePath release\Diretor-Setup.exe -ArgumentList '/S' -Wait -PassThru
-          if ($p.ExitCode -ne 0) { throw "O instalador terminou com o código $($p.ExitCode)." }
-          Stop-Process -Name Diretor -ErrorAction SilentlyContinue
-          $exe = Get-ChildItem -Path "$env:LOCALAPPDATA\Programs" -Recurse -Depth 2 -Filter Diretor.exe -ErrorAction SilentlyContinue | Select-Object -First 1
-          if (-not $exe) { throw 'O Diretor.exe não apareceu em %LOCALAPPDATA%\Programs depois de instalar.' }
-          Write-Host "Instalado em $($exe.FullName)"
-          "DIRETOR_APP=$($exe.FullName)" >> $env:GITHUB_ENV
-
-      - name: Roteiro de ponta a ponta no app instalado
-        run: node scripts/e2e.mjs
-
+        run: scripts/ci-instalar.ps1
       # Uma versão nova anunciada por um servidor local: baixa, fecha, instala e abre de novo.
       - name: Atualização automática no app instalado
         run: node scripts/update-check.mjs
-
       # Atualizar com o Claude Desktop aberto (o servidor do Claude roda do Diretor.exe instalado).
       - name: Instalar por cima com o servidor do Claude aberto
         run: node scripts/installer-check.mjs atualizar
-
       - name: Desinstalar e conferir a configuração do Claude Desktop
         run: node scripts/installer-check.mjs desinstalar
 
-      - name: Guardar capturas do app instalado
-        if: always() && env.DIRETOR_APP != ''
+  # O resultado de tudo num lugar só.
+  windows:
+    needs: [preparar, instalador, testes, roteiro, instalado]
+    if: always()
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - name: Conferir se tudo passou
+        env:
+          RESULTADOS: ${{ toJSON(needs) }}
+          TESTADO: ${{ needs.preparar.outputs.testado }}
+        run: |
+          set -euo pipefail
+          echo "$RESULTADOS" | jq -r 'to_entries[] | "\(.key): \(.value.result)"'
+          # "Pulado" só vale para testes e roteiro, e só quando este mesmo código já passou no PR.
+          echo "$RESULTADOS" | jq -e --arg t "$TESTADO" 'to_entries | all(.value.result == "success" or ($t == "true" and .value.result == "skipped" and (.key == "testes" or .key == "roteiro")))' > /dev/null \
+            || { echo "::error::Nem tudo passou (lista acima)."; exit 1; }
+          echo "${{ needs.preparar.outputs.arvore }}" > testado.txt
+      # A marca de que este código passou em tudo: depois de juntar, a main não repete os testes.
+      - name: Marcar este código como testado
+        if: needs.preparar.outputs.testado != 'true'
         continue-on-error: true
         uses: actions/upload-artifact@v6
         with:
-          name: e2e-windows-instalado
-          path: .test-output/
-          include-hidden-files: true
-          if-no-files-found: ignore
-          retention-days: 2
+          name: testado-${{ needs.preparar.outputs.arvore }}
+          path: testado.txt
+          retention-days: 7
+          overwrite: true
 
-      # Só para passar ao passo de publicar (o link fixo é a versão de teste, não o artefato).
-      - name: Guardar o instalador para publicar
-        if: github.ref == 'refs/heads/main' && github.event_name != 'pull_request'
-        uses: actions/upload-artifact@v6
-        with:
-          name: Diretor-Setup
-          path: |
-            release/Diretor-Setup.exe
-            release/Diretor-Setup.exe.blockmap
-            release/latest.yml
-          if-no-files-found: error
-          retention-days: 1
-
-  # Só depois de tudo passar no Windows, e só a partir da main.
+  # Só depois de tudo passar, e só a partir da main.
   publicar:
     needs: windows
-    if: github.ref == 'refs/heads/main' && github.event_name != 'pull_request'
+    # O !cancelled() é preciso: sem ele, "testes" e "roteiro" pulados (já testados no PR) pulariam este também.
+    if: ${{ !cancelled() && needs.windows.result == 'success' && github.ref == 'refs/heads/main' && github.event_name != 'pull_request' }}
     runs-on: ubuntu-latest
     timeout-minutes: 15
     permissions:
@@ -199,7 +320,7 @@ jobs:
           3. Abra o Claude Desktop de novo. O conector "diretor" aparece nele.
 
           **Atualizar**
-          O Diretor se atualiza sozinho: ao abrir, de meia em meia hora e no botão **Procurar atualização** (ao lado da versão), ele procura versão nova e baixa só o que mudou (a primeira atualização baixa inteira). Na tela Projetos ele reinicia sozinho (com **Agora não** para segurar) e, no meio de uma edição, pergunta; com "Depois", ela é instalada depois de uns minutos sem uso ou quando você fechar o Diretor. Depois de reiniciar, ele volta para o mesmo projeto. Se o Claude Desktop estava conectado, depois feche ele por completo e abra de novo.
+          O Diretor se atualiza sozinho: ao abrir, a cada 10 minutos, ao voltar para a janela e no botão **Procurar atualização** (ao lado da versão), ele procura versão nova e baixa só o que mudou (a primeira atualização baixa inteira). Na tela Projetos ele reinicia sozinho (com **Agora não** para segurar) e, no meio de uma edição, pergunta; com "Depois", ela é instalada depois de uns minutos sem uso ou quando você fechar o Diretor. Depois de reiniciar, ele volta para o mesmo projeto. Se o Claude Desktop estava conectado, depois feche ele por completo e abra de novo.
 
           Para atualizar à mão (ou se a sua versão é de antes da atualização automática): salve o projeto, feche o Diretor, baixe de novo por este mesmo link e instale por cima. Seus projetos continuam onde você salvou.
           EOF

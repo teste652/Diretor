@@ -16,3 +16,4 @@ vendor/
 *.p12
 bridge.json
 .bench-output/
+scripts/.e2e-parte-*.mjs
