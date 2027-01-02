@@ -4,6 +4,11 @@ Este arquivo registra mudanças para quem usa o Diretor e para continuar o traba
 
 ## Ainda não publicado
 
+- **Filtro de Vídeos Curtos, 3 leituras:** a IA pode ler o mesmo vídeo 3 vezes, com as mesmas medidas e o mesmo pedido. Em cada critério vale a nota que se repetiu, e o veredito continua sendo conta em cima dessas notas. No teste das versões 0.3.4 e 0.3.5, 16% das notas mudavam de uma rodada para a outra no mesmo vídeo, e 2 de 30 avaliações saíram com o veredito errado por causa disso.
+  - A avaliação mostra, junto do veredito, **o que cada leitura deu**, e na nota em que elas discordaram, a nota de cada uma. Fica uma avaliação só guardada.
+  - Por enquanto, peça no chat da IA ("confere esse vídeo com 3 leituras"). Gasta e demora cerca de 3 vezes mais. Se a IA falhar no meio, tentar de novo continua das leituras já prontas.
+  - Para a IA: `leituras: 3` em `check_short_video` e `check_short_script`; a resposta traz `leituras` (o veredito de cada leitura e os critérios divididos).
+- **Filtro de Vídeos Curtos, critérios 0.3.5:** o Diretor passa a vir com a versão 0.3.5 do arquivo de critérios. A primeira prova é calculada pelo Diretor (a IA aponta as imagens candidatas e o tipo do hook) e a análise de roteiro escrito já funciona sem trocar arquivo.
 - **Estilo "Recorte de papel": ilustrar o que você fala** (Mídia › **Estilos** › **Recorte de papel**). Você grava falando, diz qual parte quer ver ilustrada e a IA põe a cena animada por cima, com a sua voz continuando.
   - **Peça do seu jeito:** "ilustra a parte em que eu falo de Jesus no meio do povo". A IA acha o trecho pela fala, monta a cena, acerta os avisos e confere as imagens antes de dizer que está pronto.
   - **Cenas prontas**, para vídeo deitado e em pé, no campo ou no deserto: Falando ao povo, Pastor e ovelhas, Caminhando e Conversa a dois. Um clique põe na agulha; esticar ou encurtar a ponta refaz os movimentos no tamanho novo.

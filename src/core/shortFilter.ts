@@ -4,7 +4,7 @@
 // arquivo, o que foi medido no vídeo, o que se pede à IA, a leitura da resposta e o veredito, que é conta do código e não
 // opinião da IA. Nunca sai nota única nem "chance de viralizar". Sem DOM nem Electron.
 // As versões ficam lado a lado na pasta; a que vem com o Diretor é a desta linha.
-import builtIn from './shortFilter/filtro-videos-curtos-0.3.2.json';
+import builtIn from './shortFilter/filtro-videos-curtos-0.3.5.json';
 import type { AnsweredBy } from '../shared/aiModels';
 
 /** O filtro lê o vídeo inteiro (a estrutura não cabe num pedaço): até 3 minutos. */
@@ -1293,6 +1293,31 @@ export interface Evaluation {
   perguntas?: CreatorQuestion[];
   /** Os segundos que merecem ser ouvidos com atenção. São avisos para o criador, não notas. */
   avisos_de_fala?: SpeechWarning[];
+  /** Só quando a IA leu o vídeo mais de uma vez: o que cada leitura deu. As notas acima são as que se repetiram. */
+  leituras?: ReadingsSummary;
+}
+/** Nota guardada no lugar da de uma leitura que não trouxe o critério. */
+export const NO_NOTE = 'sem_nota';
+/** O vídeo lido mais de uma vez pela IA: o veredito de cada leitura e os critérios em que elas não deram a mesma nota. */
+export interface ReadingsSummary {
+  total: number;
+  /** O veredito de cada leitura sozinha, na ordem em que foram feitas, e o nome dele. */
+  vereditos: string[];
+  nomes: string[];
+  /** A nota de cada leitura (na mesma ordem) nos critérios em que elas discordaram, e o nome dela. */
+  divididos: { codigo: string; notas: string[]; nomes: string[] }[];
+}
+/** Junto das leituras, para quem lê o resultado. */
+export const READINGS_NOTICE = 'Em cada critério vale a nota que se repetiu, e o veredito é conta em cima dessas notas';
+/** Em palavras: quantas leituras a IA fez, o veredito de cada uma e os critérios em que elas discordaram. */
+export function readingsLines(e: Pick<Evaluation, 'leituras'>): string[] {
+  const r = e.leituras;
+  if (!r) return [];
+  return [
+    `LEITURAS DA IA: ${r.total}. ${READINGS_NOTICE}.`,
+    `Veredito de cada leitura: ${r.nomes.join(', ')}.`,
+    r.divididos.length ? `As leituras discordaram em: ${r.divididos.map((d) => `${d.codigo} (${d.nomes.join(', ')})`).join('; ')}.` : 'As leituras deram as mesmas notas em todos os critérios.',
+  ];
 }
 export type EvaluationEntry = Pick<Evaluation, 'id' | 'em' | 'titulo' | 'versao_filtro' | 'veredito' | 'veredito_nome' | 'avaliacao_parcial'> & { capa: string | null; origem: SourceKind; resultado: Pick<PostResult, 'link' | 'idade_dias' | 'numeros'> | null };
 
@@ -1428,6 +1453,22 @@ export function parseEvaluation(v: unknown): Evaluation | null {
     const tipo = str(x.tipo, 40) as SpeechWarningKind;
     return tipo in SPEECH_WARNING_WORDS && num(x.de_s) !== null ? [{ tipo, de_s: num(x.de_s)!, ate_s: num(x.ate_s) }] : [];
   });
+  const read = obj(s.leituras);
+  const verdicts = strings(read.vereditos, 40);
+  // Uma lista por leitura: a que vier com outro tamanho não serve (os nomes caem para a própria nota).
+  const perReading = (ids: string[], names: unknown) => (strings(names, 40).length === ids.length ? strings(names, 40) : ids);
+  const leituras: ReadingsSummary | null =
+    verdicts.length >= 2
+      ? {
+          total: verdicts.length,
+          vereditos: verdicts,
+          nomes: perReading(verdicts, read.nomes),
+          divididos: list(read.divididos).flatMap((d) => {
+            const notas = strings(obj(d).notas, 40);
+            return str(obj(d).codigo, 12) && notas.length === verdicts.length ? [{ codigo: str(obj(d).codigo, 12), notas, nomes: perReading(notas, obj(d).nomes) }] : [];
+          }),
+        }
+      : null;
   return {
     v: 1,
     id: s.id,
@@ -1457,6 +1498,7 @@ export function parseEvaluation(v: unknown): Evaluation | null {
     resultado_real: res ? parsePostResult(res) : null,
     ...(perguntas.length ? { perguntas } : {}),
     ...(avisos.length ? { avisos_de_fala: avisos } : {}),
+    ...(leituras ? { leituras } : {}),
   };
 }
 
@@ -1510,6 +1552,7 @@ export function reportText(e: Evaluation): string {
     ...(answeredNo(e) ? [`${SPEECH_STOP}.`] : []),
     ...(verdictWhy(e).pesou ? [`Pesou no veredito: ${verdictWhy(e).pesou}.`] : []),
     ...(verdictWhy(e).sugestoes ? [`Sugestões, sem mudar o veredito: ${verdictWhy(e).sugestoes}.`] : []),
+    ...readingsLines(e),
     ...(e.resumo ? [e.resumo] : []),
     '',
     `FORMATO: ${e.video.formato_nome} (confiança ${e.video.formato_confianca === 'media' ? 'média' : e.video.formato_confianca})`,
@@ -1556,6 +1599,7 @@ export function evaluationJson(e: Evaluation): Record<string, unknown> {
     criterios: e.criterios.map((c) => ({ codigo: c.codigo, bloco: c.bloco, tipo: c.tipo, nota: c.nota, ...(c.nota_da_ia ? { nota_da_ia: c.nota_da_ia } : {}), segundo: c.segundo, motivo: c.motivo, criterio_inicial: c.criterio_inicial, ...(c.pesa_no_veredito !== undefined ? { pesa_no_veredito: c.pesa_no_veredito } : {}), ...(c.respondida_pelo_criador ? { respondida_pelo_criador: true } : {}) })),
     veredito: e.veredito,
     avaliacao_parcial: e.avaliacao_parcial,
+    ...(e.leituras ? { leituras: { total: e.leituras.total, como_ler: `${READINGS_NOTICE}.`, vereditos: e.leituras.vereditos, divididos: e.leituras.divididos.map((d) => ({ codigo: d.codigo, notas: d.notas })) } } : {}),
     ...(e.perguntas?.length ? { perguntas: e.perguntas.map((q) => ({ codigo: q.codigo, pergunta: q.pergunta, resposta: q.resposta })), falta_ouvir: waitingAnswer(e), ...(answeredNo(e) ? { aviso: SPEECH_STOP } : {}) } : {}),
     ...(e.avisos_de_fala?.length ? { avisos_de_fala: e.avisos_de_fala } : {}),
     ...(warningsLimited(e) ? { limite_dos_avisos_de_fala: SPEECH_WARNING_LIMIT } : {}),

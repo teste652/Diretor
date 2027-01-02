@@ -3,7 +3,7 @@ import { mediaKind } from './MediaPanel';
 import { styles } from './stylesStudio';
 import { type Evaluation, evaluationJson } from '../core/shortFilter';
 import { scriptLines } from '../core/shortScript';
-import { shortFilter } from './shortFilterStudio';
+import { CONFIRM_READINGS, shortFilter } from './shortFilterStudio';
 import { type SpeechPhrase, SPEECH_RULES, speechForAi } from '../core/speechTimes';
 import { hearSpeech, NoSound, SPEECH_MAX_S } from './speechStudio';
 import { isShort, youtubeId } from '../core/cover';
@@ -772,6 +772,9 @@ async function getStylesForChat(params: Record<string, unknown>): Promise<unknow
 
 // ---------- Filtro de Vídeos Curtos ----------
 let checkingShort: { key: string; job: Promise<unknown>; done: boolean } | null = null;
+/** leituras: quantas vezes a IA lê o vídeo (1, ou 3 para ficar com a nota que se repetiu em cada critério). */
+const readingsParam = (v: unknown): number | { error: string; message: string } =>
+  v === undefined || v === null || v === 1 ? 1 : v === CONFIRM_READINGS ? CONFIRM_READINGS : { error: 'invalid_param', message: `leituras: 1 (uma leitura, o normal) ou ${CONFIRM_READINGS} (a IA lê ${CONFIRM_READINGS} vezes e em cada critério vale a nota que se repetiu; gasta ${CONFIRM_READINGS} vezes mais).` };
 
 const evaluationForAi = (e: Evaluation) => ({
   id: e.id,
@@ -789,7 +792,9 @@ async function checkScriptForChat(params: Record<string, unknown>, signal: Abort
   const form = { publico: word(params.publico, 300), objetivo: word(params.objetivo, 120), formato: word(params.formato, 40) };
   if (!form.publico || !form.objetivo) return { error: 'missing_audience', message: 'Para avaliar um roteiro, publico e objetivo são obrigatórios. Pergunte ao usuário para quem é o vídeo e qual é o objetivo; não suponha.' };
   const titulo = word(params.titulo, 120);
-  const key = JSON.stringify(['roteiro', lines, titulo, form]);
+  const readings = readingsParam(params.leituras);
+  if (typeof readings !== 'number') return readings;
+  const key = JSON.stringify(['roteiro', lines, titulo, form, readings]);
   const pending = () => ({ state: 'pending', retryAfterSeconds: 5, message: 'Ainda avaliando o roteiro (costuma levar de 1 a 3 minutos). Chame check_short_script de novo com os mesmos dados para continuar esperando.' });
   if (checkingShort?.key === key && !(params.again === true && checkingShort.done)) return upTo40(checkingShort.job, pending, signal);
   if (shortFilter.get().busy) return { error: 'busy', message: 'O Diretor está avaliando outro vídeo no filtro. Espere terminar.' };
@@ -797,7 +802,7 @@ async function checkScriptForChat(params: Record<string, unknown>, signal: Abort
   const { spec } = shortFilter.get();
   if (!spec.roteiro_escrito) return { error: 'no_script_rules', message: `Os critérios em uso (versão ${spec.versao}) não trazem as regras para avaliar um roteiro escrito. Elas vêm no arquivo de critérios a partir da versão 0.3.3. Avise o usuário.` };
   if (form.formato && !spec.formatos.some((f) => f.id === form.formato)) return { error: 'invalid_param', message: `formato: um destes ids, ou sem ele para a IA identificar: ${spec.formatos.map((f) => f.id).join(', ')}.` };
-  const job = shortFilter.evaluateScript(lines, titulo, form).then((made) => (made ? { state: 'ready', ...evaluationForAi(made) } : { error: 'check_failed', message: shortFilter.get().error?.message ?? 'A avaliação foi parada no Diretor.' }));
+  const job = shortFilter.evaluateScript(lines, titulo, form, readings).then((made) => (made ? { state: 'ready', ...evaluationForAi(made) } : { error: 'check_failed', message: shortFilter.get().error?.message ?? 'A avaliação foi parada no Diretor.' }));
   const mine = { key, job, done: false };
   checkingShort = mine;
   void job.then((r) => {
@@ -814,7 +819,9 @@ async function checkShortForChat(params: Record<string, unknown>, signal: AbortS
   const wanted = word(params.media, 512);
   if (url && wanted) return { error: 'invalid_param', message: 'Passe url (um link) ou media (um vídeo da Mídia), não os dois. Sem nenhum, é o projeto aberto.' };
   const form = { publico: word(params.publico, 300), objetivo: word(params.objetivo, 120), formato: word(params.formato, 40) };
-  const key = JSON.stringify([url, wanted, url || wanted ? null : [session.project.id, session.project.revision], form]);
+  const readings = readingsParam(params.leituras);
+  if (typeof readings !== 'number') return readings;
+  const key = JSON.stringify([url, wanted, url || wanted ? null : [session.project.id, session.project.revision], form, readings]);
   const pending = () => {
     const doing = Object.entries(shortFilter.get().busy?.steps ?? {}).find(([, v]) => v.state === 'doing')?.[0];
     return { state: 'pending', retryAfterSeconds: 5, ...(doing ? { doing } : {}), message: 'Ainda avaliando o vídeo (costuma levar de 1 a 5 minutos). Chame check_short_video de novo com os mesmos dados para continuar esperando.' };
@@ -835,7 +842,7 @@ async function checkShortForChat(params: Record<string, unknown>, signal: AbortS
       semNota: spec.criterios.filter((c) => c.fatos.obrigatorios.includes('fala')).map((c) => c.codigo),
       message: 'A voz do Diretor não está baixada: a fala não seria ouvida, os critérios de semNota ficariam como "não observado" e a avaliação sairia parcial. Avise o usuário antes: ele pode baixar a voz (670 MB) em Exportar › Avaliar antes de postar, ou aceitar a avaliação parcial; nesse caso, chame de novo com partial: true.',
     };
-  const job = (media ? shortFilter.evaluateMedia(media, form) : url ? shortFilter.evaluateLink(url, form) : shortFilter.evaluateProject(form)).then((made) => (made ? { state: 'ready', ...evaluationForAi(made) } : { error: 'check_failed', message: shortFilter.get().error?.message ?? 'A avaliação foi parada no Diretor.' }));
+  const job = (media ? shortFilter.evaluateMedia(media, form, readings) : url ? shortFilter.evaluateLink(url, form, readings) : shortFilter.evaluateProject(form, readings)).then((made) => (made ? { state: 'ready', ...evaluationForAi(made) } : { error: 'check_failed', message: shortFilter.get().error?.message ?? 'A avaliação foi parada no Diretor.' }));
   const mine = { key, job, done: false };
   checkingShort = mine;
   // Pronta, fica guardada por um tempo: quem chamou pode ter desistido de esperar bem antes. Se falhou, chamar de novo tenta de novo.

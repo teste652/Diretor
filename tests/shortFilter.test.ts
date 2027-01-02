@@ -6,6 +6,7 @@ import v031 from '../src/core/shortFilter/filtro-videos-curtos-0.3.1.json';
 import v032 from '../src/core/shortFilter/filtro-videos-curtos-0.3.2.json';
 import v033 from '../src/core/shortFilter/filtro-videos-curtos-0.3.3.json';
 import v034 from '../src/core/shortFilter/filtro-videos-curtos-0.3.4.json';
+import v035 from '../src/core/shortFilter/filtro-videos-curtos-0.3.5.json';
 import {
   answeredNo,
   answerQuestion,
@@ -113,16 +114,22 @@ const noteIn = (e: Evaluation, code: string) => e.criterios.find((c) => c.codigo
 
 describe('arquivo de critérios', () => {
   it('as versões ficam lado a lado, e a que vem com o Diretor é a mais nova', () => {
-    const files = [builtIn, v03, v031, v032, v033, v034];
+    const files = [builtIn, v03, v031, v032, v033, v034, v035];
     const all = files.map((raw) => parsed(raw));
-    expect(all.map((r) => r.spec.versao)).toEqual(['0.2', '0.3', '0.3.1', '0.3.2', '0.3.3', '0.3.4']);
+    expect(all.map((r) => r.spec.versao)).toEqual(['0.2', '0.3', '0.3.1', '0.3.2', '0.3.3', '0.3.4', '0.3.5']);
     // O V2 (voz clara) só se resolve perguntando ao criador: fica escondido enquanto o Diretor não tem onde perguntar.
-    expect(all.map((r) => r.spec.criterios.length + r.spec.escondidos.length)).toEqual([28, 36, 37, 37, 37, 37]);
-    expect(all.map((r) => r.spec.escondidos.map((c) => c.codigo))).toEqual([[], ['V2'], ['V2'], ['V2'], ['V2'], ['V2']]);
-    // A 0.3.3 e a 0.3.4 ficam ao lado, para o teste do estudo: a que vem com o Diretor só muda quando uma delas passar.
-    expect(builtInSpec().versao).toBe('0.3.2');
-    // Só a 0.3.4 traz a primeira prova calculada: nas outras, a IA dá a nota de todos os critérios.
-    expect(all.map((r) => computedCodes(r.spec))).toEqual([[], [], [], [], [], ['P1', 'P2']]);
+    expect(all.map((r) => r.spec.criterios.length + r.spec.escondidos.length)).toEqual([28, 36, 37, 37, 37, 37, 37]);
+    expect(all.map((r) => r.spec.escondidos.map((c) => c.codigo))).toEqual([[], ['V2'], ['V2'], ['V2'], ['V2'], ['V2'], ['V2']]);
+    // A que vem com o Diretor é a última que passou no teste do estudo.
+    expect(builtInSpec().versao).toBe('0.3.5');
+    // A primeira prova calculada vem a partir da 0.3.4: nas anteriores, a IA dá a nota de todos os critérios.
+    expect(all.map((r) => computedCodes(r.spec))).toEqual([[], [], [], [], [], ['P1', 'P2'], ['P1', 'P2']]);
+    // A 0.3.5 só acrescenta duas frases ao passo 1 do pedido (sim só apontando a parte do hook; hook só visual que ainda se forma).
+    const step1 = (raw: { pedido: string[] }) => raw.pedido.find((l) => l.startsWith('1. '))!;
+    expect(step1(v035).startsWith(step1(v034))).toBe(true);
+    expect(step1(v035).slice(step1(v034).length)).toBe(' Para dizer sim, aponte qual palavra ou parte do hook a imagem mostra. Pessoa falando, outro ângulo da mesma pessoa e legenda da fala são sempre não, a não ser que a própria pessoa seja o que o hook promete. Se o hook é só visual, a imagem que só termina de formar o que já estava aparecendo (um logo, um título ou um objeto que surge aos poucos) ainda é o hook: a resposta é não. A prova é a primeira imagem diferente dessa.');
+    expect({ ...v035, versao: '', mudancas: [], pedido: [] }).toEqual({ ...v034, versao: '', mudancas: [], pedido: [] });
+    expect(all[6].warnings).toEqual([]);
     for (const [i, raw] of files.entries()) {
       const { spec: s, warnings } = all[i];
       // Nada recusado, nada que este Diretor não meça, e nenhum texto cortado na leitura.

@@ -626,6 +626,7 @@ export function createServer(call: typeof callEditor = callEditor): McpServer {
       formato: z.string().max(40).optional().describe('O formato pretendido, pelo id do arquivo de critérios (sem isto, a IA identifica).'),
       partial: z.boolean().optional().describe('true: avaliar mesmo sem a voz baixada (sai parcial). Só depois de avisar o usuário.'),
       again: z.boolean().optional().describe('true: avaliar outra vez um vídeo cuja avaliação acabou de ficar pronta (sem isto, por 2 minutos volta a mesma). Serve para ver se as notas mudam de uma rodada para a outra.'),
+      leituras: z.number().int().optional().describe('Quantas vezes a IA do filtro lê o vídeo: 1 (o normal) ou 3. Com 3, em cada critério vale a nota que se repetiu e a resposta traz "leituras" (o veredito de cada leitura e os critérios em que elas discordaram). Leva e gasta cerca de 3 vezes mais: use quando o veredito importa (antes de postar ou de refazer) ou quando o usuário pedir para conferir.'),
     },
     async (args, extra) => text(await call('check_short_video', args, extra.signal)),
   );
@@ -651,6 +652,7 @@ export function createServer(call: typeof callEditor = callEditor): McpServer {
       titulo: z.string().max(120).optional().describe('Um nome para achar a avaliação depois.'),
       formato: z.string().max(40).optional().describe('O formato pretendido, pelo id do arquivo de critérios (sem isto, a IA identifica).'),
       again: z.boolean().optional().describe('true: avaliar outra vez um roteiro cuja avaliação acabou de ficar pronta (sem isto, por 2 minutos volta a mesma).'),
+      leituras: z.number().int().optional().describe('Quantas vezes a IA do filtro lê o roteiro: 1 (o normal) ou 3. Com 3, em cada critério vale a nota que se repetiu e a resposta traz "leituras". Leva e gasta cerca de 3 vezes mais.'),
     },
     async (args, extra) => text(await call('check_short_script', args, extra.signal)),
   );

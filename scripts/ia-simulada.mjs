@@ -127,6 +127,10 @@ if (codex ? !argv.some((a) => a.startsWith('mcp_servers.')) : !valueOf('--mcp-co
     const inteiro = new Set([...regras.matchAll(/^- ([A-Z]\d+), .*Vale para o vídeo inteiro/gm)].map((m) => m[1]));
     const recusa = /teste de recusa/.test(ask);
     const denovo = /ATENÇÃO: uma primeira resposta/.test(ask);
+    // Público "teste de leituras": o mesmo pedido chega várias vezes e a segunda resposta de cada três discorda das
+    // outras (o H3 "faltou"). Qual é a vez sai do registro, onde este pedido já está anotado.
+    const vez = /teste de leituras/.test(ask) && process.env.DIRETOR_IA_LOG ? readFileSync(process.env.DIRETOR_IA_LOG, 'utf8').split('\n').filter((l) => l.includes('"capa":true') && l.includes('teste de leituras')).length : 0;
+    const discorda = vez % 3 === 2;
     const nota = (c) => {
       const base = { codigo: c, nota: 'passou', segundo: inteiro.has(c) ? null : 1, motivo: `O critério ${c} aparece claro na tela.` };
       // Um "fraco" no hook (pesa no veredito em toda versão do filtro) e um na progressão (a partir da 0.3.2, só sugestão).
@@ -135,6 +139,7 @@ if (codex ? !argv.some((a) => a.startsWith('mcp_servers.')) : !valueOf('--mcp-co
       if (c === 'S1') return { ...base, nota: 'sem_base', segundo: null, motivo: 'Não dá para julgar a batida só pelos quadros.' };
       if (recusa && c === 'H3') return denovo ? { ...base, nota: 'faltou', segundo: 1.2, motivo: 'Nada indica o que vem depois.' } : { ...base, nota: 'faltou', segundo: 99, motivo: 'Nada indica o que vem depois.' };
       if (recusa && c === 'R1') return { ...base, motivo: '' };
+      if (discorda && c === 'H3') return { ...base, nota: 'faltou', segundo: 1.2, motivo: 'Nesta leitura, nada indica o que vem depois.' };
       return base;
     };
     end(

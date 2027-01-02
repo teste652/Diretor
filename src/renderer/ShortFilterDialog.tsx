@@ -3,7 +3,7 @@
 // shortFilterStudio.ts; os critérios, num arquivo de dados com versão (src/core/shortFilter/filtro-videos-curtos-<versão>.json).
 import { useEffect, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore } from 'react';
 import { projectDuration } from '../core/model';
-import { answeredNo, criterionSecond, type Evaluation, type EvaluationEntry, evaluationJson, FILTER_MAX_SECONDS, HOOK_WORDS, postIndicators, reportText, SCRIPT_NOTICE, secText, sortedCriteria, SOURCE_WORDS, SPEECH_WARNING_LIMIT, warningsLimited, SPEECH_STOP, verdictWhy, waitingAnswer, WAITING_WORDS, warningLines } from '../core/shortFilter';
+import { answeredNo, criterionSecond, type Evaluation, type EvaluationEntry, evaluationJson, FILTER_MAX_SECONDS, HOOK_WORDS, postIndicators, READINGS_NOTICE, reportText, SCRIPT_NOTICE, secText, sortedCriteria, SOURCE_WORDS, SPEECH_WARNING_LIMIT, warningsLimited, SPEECH_STOP, verdictWhy, waitingAnswer, WAITING_WORDS, warningLines } from '../core/shortFilter';
 import { answeredByText } from '../shared/aiModels';
 import { AskModel } from './AskModel';
 import { studio } from './coverStudio';
@@ -493,6 +493,8 @@ function Detail({ e, onDelete }: { e: Evaluation; onDelete: (x: EvaluationEntry)
   const tall = e.video.altura > e.video.largura;
   const notes = sortedCriteria(e);
   const why = verdictWhy(e);
+  /** Os critérios em que as leituras da IA não deram a mesma nota, com a nota de cada uma. */
+  const split = new Map((e.leituras?.divididos ?? []).map((d) => [d.codigo, d.nomes.join(', ')]));
   const blockName = (id: string) => e.criterios.find((c) => c.bloco === id)?.bloco_nome ?? spec.blocos.find((b) => b.id === id)?.nome ?? id;
   return (
     <div className="st-detail sf-detail" data-testid="filter-detail">
@@ -550,6 +552,12 @@ function Detail({ e, onDelete }: { e: Evaluation; onDelete: (x: EvaluationEntry)
         {why.sugestoes && (
           <p className="sf-why" data-testid="filter-suggestions">
             Sugestões, sem mudar o veredito: {why.sugestoes}.
+          </p>
+        )}
+        {e.leituras && (
+          <p className="sf-why" title={`${READINGS_NOTICE}.`} data-testid="filter-readings">
+            A IA leu {e.leituras.total} vezes. Veredito de cada leitura: {e.leituras.nomes.join(', ')}.{' '}
+            {e.leituras.divididos.length ? `As leituras discordaram em ${e.leituras.divididos.map((d) => d.codigo).join(', ')}: vale a nota que se repetiu.` : 'As leituras deram as mesmas notas.'}
           </p>
         )}
         {e.resumo && <p>{e.resumo}</p>}
@@ -716,6 +724,11 @@ function Detail({ e, onDelete }: { e: Evaluation; onDelete: (x: EvaluationEntry)
                 {c.pesa_no_veredito === false && (
                   <span className="sf-tag sf-weight" title="Vale como sugestão: não muda o veredito.">
                     sugestão
+                  </span>
+                )}
+                {split.has(c.codigo) && (
+                  <span className="sf-tag sf-weight sf-split" title="A nota que cada leitura da IA deu. Vale a que se repetiu." data-testid="filter-split">
+                    leituras: {split.get(c.codigo)}
                   </span>
                 )}
               </td>

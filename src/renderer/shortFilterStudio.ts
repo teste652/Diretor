@@ -39,6 +39,7 @@ import {
   versionCompare,
 } from '../core/shortFilter';
 import { STT_RATE, speechSpans } from '../core/autoCaptions';
+import { combineReadings } from '../core/shortFilterReadings';
 import { preJudgeScript, scriptFacts, type ScriptLine, scriptLines, scriptPrompt, timeScript } from '../core/shortScript';
 import { type CutPoint, cutsWithoutPause, soundCuts, speechWarnings } from '../core/speechWarnings';
 import { withCuts } from '../core/styleMeasure';
@@ -132,6 +133,10 @@ let turn = 0;
 let halt: (() => void) | null = null;
 /** O que foi medido do último vídeo: se a IA falhar, as notas são pedidas de novo sem medir outra vez. */
 let material: Material | null = null;
+/** Quantas leituras a avaliação em andamento pede e as que já ficaram prontas: se a IA falhar no meio, "tentar de novo" continua dali. */
+let pending: { readings: number; done: Evaluation[] } = { readings: 1, done: [] };
+/** Com quantas leituras a IA confere um vídeo: em cada critério vale a nota que se repetiu. */
+export const CONFIRM_READINGS = 3;
 
 interface Material {
   spec: FilterSpec;
@@ -451,13 +456,20 @@ async function read(spec: FilterSpec, p: StylePiece, o: { origem: MeasuredFacts[
   return { spec, title: o.title, ...(o.url ? { url: o.url } : {}), facts, pre, text: filterPrompt(spec, facts, o.title, sheets, pre), jpegs, prints, warnings };
 }
 
-/** A IA dá as notas; o veredito é conta; a avaliação é guardada com a versão do filtro. */
-async function judge(m: Material, alive: () => void): Promise<Evaluation> {
+/**
+ * A IA dá as notas; o veredito é conta; a avaliação é guardada com a versão do filtro. Com mais de uma leitura, a IA
+ * recebe o mesmo pedido outras vezes e em cada critério vale a nota que se repetiu. `done` são as leituras que já
+ * estavam prontas: a primeira é a base (a avaliação que está sendo conferida fica com o mesmo lugar na lista).
+ */
+async function judge(m: Material, alive: () => void, o: { readings?: number; done?: Evaluation[] } = {}): Promise<Evaluation> {
   const api = window.diretor!;
+  const total = Math.max(1, o.readings ?? 1);
+  const made: Evaluation[] = [...(o.done ?? [])];
+  pending = { readings: total, done: made };
   await studio.check();
   const kind = studio.get().writer;
-  setStep('ia', { state: 'doing', note: studio.asking('filtro', kind) });
   const rules = filterInstructions(m.spec);
+  const saying = (text: string) => setStep('ia', { state: 'doing', note: total > 1 ? `leitura ${made.length + 1} de ${total}: ${text}` : text });
   const ask = async (extra: string) => {
     const id = `filtro-ia-${Date.now().toString(36)}`;
     halt = () => void api.coverStop(id);
@@ -468,28 +480,34 @@ async function judge(m: Material, alive: () => void): Promise<Evaluation> {
     if ('error' in r) throw new Halt({ message: r.error, kind, login: r.login, fix: r.fix, missing: !!r.missing, again: true });
     return r;
   };
-  let r = await ask('');
-  let got = parseAnswer(m.spec, r.text, m.facts, m.pre);
-  if ('error' in got) {
-    // Só uma nova tentativa: o que for recusado de novo vira "não observado".
-    setStep('ia', { state: 'doing', note: 'a resposta veio incompleta: pedindo de novo' });
-    r = await ask(`\n\n${retryNote(got.refused ?? [], m.facts)}`);
-    got = parseAnswer(m.spec, r.text, m.facts, m.pre, true);
-    if ('error' in got) throw new Halt({ message: got.error, kind, again: true });
+  while (made.length < total) {
+    saying(studio.asking('filtro', kind));
+    let r = await ask('');
+    let got = parseAnswer(m.spec, r.text, m.facts, m.pre);
+    if ('error' in got) {
+      // Só uma nova tentativa: o que for recusado de novo vira "não observado".
+      saying('a resposta veio incompleta: pedindo de novo');
+      r = await ask(`\n\n${retryNote(got.refused ?? [], m.facts)}`);
+      got = parseAnswer(m.spec, r.text, m.facts, m.pre, true);
+      if ('error' in got) throw new Halt({ message: got.error, kind, again: true });
+    }
+    made.push(buildEvaluation(m.spec, { id: newEvaluationId(), at: Date.now(), title: m.title, url: m.url, facts: m.facts, reading: got.reading, by: r.by, prints: m.prints, warnings: m.warnings }));
   }
-  const made = buildEvaluation(m.spec, { id: newEvaluationId(), at: Date.now(), title: m.title, url: m.url, facts: m.facts, reading: got.reading, by: r.by, prints: m.prints, warnings: m.warnings });
-  const saved = await api.filterSave(made);
+  const joined = made.length > 1 ? combineReadings(m.spec, made) : made[0];
+  if ('error' in joined) throw new Halt({ message: joined.error, again: true });
+  const saved = await api.filterSave(joined);
   if ('error' in saved) throw new Halt({ message: saved.error, again: true });
   setStep('ia', DONE);
   material = null;
+  pending = { readings: 1, done: [] };
   await shortFilter.refresh();
-  return made;
+  return joined;
 }
 
 const tooLong = (seconds: number) => new Halt({ message: `O filtro avalia vídeos de até ${FILTER_MAX_SECONDS / 60} minutos, e este tem ${secText(seconds)}. Ele lê a estrutura do vídeo inteiro, então não serve avaliar só um pedaço.` });
 type Probe = { duration: number; width: number; height: number; hasAudio: boolean } | { error: string } | null;
 
-async function evaluate(t: FilterTarget, form: FilterForm): Promise<Evaluation | null> {
+async function evaluate(t: FilterTarget, form: FilterForm, readings = 1): Promise<Evaluation | null> {
   const api = window.diretor;
   if (!api) return null;
   if (state.busy) {
@@ -497,6 +515,7 @@ async function evaluate(t: FilterTarget, form: FilterForm): Promise<Evaluation |
     return null;
   }
   material = null;
+  pending = { readings: 1, done: [] };
   const spec = state.spec;
   const title = t.kind === 'projeto' ? session.project.name : t.kind === 'midia' ? t.media.name.replace(/\.[a-z0-9]{2,4}$/i, '') : t.kind === 'roteiro' ? t.titulo.trim() || 'Roteiro escrito' : t.url;
   const written: StepState = { state: 'skip', note: 'roteiro escrito' };
@@ -550,7 +569,7 @@ async function evaluate(t: FilterTarget, form: FilterForm): Promise<Evaluation |
     } finally {
       if (temp) void api.stylesDrop(temp);
     }
-    return judge(material, alive);
+    return judge(material, alive, { readings });
   });
 }
 
@@ -616,23 +635,24 @@ export const shortFilter = {
   },
 
   // ---------- avaliar ----------
-  evaluateProject: (form: FilterForm = state.form) => evaluate({ kind: 'projeto' }, form),
-  evaluateMedia: (media: MediaItem, form: FilterForm = state.form) => evaluate({ kind: 'midia', media }, form),
+  evaluateProject: (form: FilterForm = state.form, readings = 1) => evaluate({ kind: 'projeto' }, form, readings),
+  evaluateMedia: (media: MediaItem, form: FilterForm = state.form, readings = 1) => evaluate({ kind: 'midia', media }, form, readings),
   /** O vídeo ainda escrito: uma linha por frase, com a fala, o que aparece na tela e o texto na tela. */
-  evaluateScript: (linhas: ScriptLine[], titulo: string, form: FilterForm = state.form) => evaluate({ kind: 'roteiro', linhas, titulo }, form),
-  evaluateLink(link: string, form: FilterForm = state.form): Promise<Evaluation | null> {
+  evaluateScript: (linhas: ScriptLine[], titulo: string, form: FilterForm = state.form, readings = 1) => evaluate({ kind: 'roteiro', linhas, titulo }, form, readings),
+  evaluateLink(link: string, form: FilterForm = state.form, readings = 1): Promise<Evaluation | null> {
     const url = normalizeUrl(link);
     if (!url) {
       set({ error: { message: 'Isso não parece um link. Copie o endereço do vídeo (no app: Compartilhar, Copiar link) e cole aqui.' }, view: 'nova' });
       return Promise.resolve(null);
     }
-    return evaluate({ kind: 'link', url }, form);
+    return evaluate({ kind: 'link', url }, form, readings);
   },
   /** Só as notas da IA, com o que já foi medido do vídeo. */
   again(): Promise<Evaluation | null> {
     const m = material;
     if (!m || state.busy) return Promise.resolve(null);
-    return work(m.title, { preparar: DONE, medir: DONE, quadros: DONE, fala: DONE }, (alive) => judge(m, alive));
+    const { readings, done } = pending;
+    return work(m.title, { preparar: DONE, medir: DONE, quadros: DONE, fala: DONE }, (alive) => judge(m, alive, { readings, done }));
   },
   canRetry: () => !!material,
   stop(): void {
