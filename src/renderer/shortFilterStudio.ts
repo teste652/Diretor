@@ -39,6 +39,7 @@ import {
   versionCompare,
 } from '../core/shortFilter';
 import { STT_RATE, speechSpans } from '../core/autoCaptions';
+import { preJudgeScript, scriptFacts, type ScriptLine, scriptLines, scriptPrompt, timeScript } from '../core/shortScript';
 import { type CutPoint, cutsWithoutPause, soundCuts, speechWarnings } from '../core/speechWarnings';
 import { withCuts } from '../core/styleMeasure';
 import type { DownloadEvent } from '../main/downloader';
@@ -74,7 +75,7 @@ export interface FilterForm {
 }
 
 /** De onde vem o vídeo a avaliar. */
-export type FilterTarget = { kind: 'projeto' } | { kind: 'midia'; media: MediaItem } | { kind: 'link'; url: string };
+export type FilterTarget = { kind: 'projeto' } | { kind: 'midia'; media: MediaItem } | { kind: 'link'; url: string } | { kind: 'roteiro'; linhas: ScriptLine[]; titulo: string };
 
 interface FilterState {
   open: boolean;
@@ -497,11 +498,22 @@ async function evaluate(t: FilterTarget, form: FilterForm): Promise<Evaluation |
   }
   material = null;
   const spec = state.spec;
-  const title = t.kind === 'projeto' ? session.project.name : t.kind === 'midia' ? t.media.name.replace(/\.[a-z0-9]{2,4}$/i, '') : t.url;
-  return work(title, t.kind === 'midia' ? { preparar: { state: 'skip', note: 'já está aqui' } } : {}, async (alive) => {
+  const title = t.kind === 'projeto' ? session.project.name : t.kind === 'midia' ? t.media.name.replace(/\.[a-z0-9]{2,4}$/i, '') : t.kind === 'roteiro' ? t.titulo.trim() || 'Roteiro escrito' : t.url;
+  const written: StepState = { state: 'skip', note: 'roteiro escrito' };
+  return work(title, t.kind === 'midia' ? { preparar: { state: 'skip', note: 'já está aqui' } } : t.kind === 'roteiro' ? { preparar: written, medir: written, quadros: written, fala: written } : {}, async (alive) => {
     let temp: string | null = null;
     try {
-      if (t.kind === 'midia') {
+      if (t.kind === 'roteiro') {
+        // O vídeo ainda escrito: nada é medido. O que cada critério precisa para ter nota vem do arquivo de critérios.
+        if (!spec.roteiro_escrito) throw new Halt({ message: `Os critérios em uso (versão ${spec.versao}) não trazem as regras para avaliar um roteiro escrito. Elas vêm no arquivo de critérios a partir da versão 0.3.3.` });
+        const lines = scriptLines(t.linhas);
+        if (!lines.length) throw new Halt({ message: 'O roteiro está vazio. Escreva uma linha por frase: fala | o que aparece | texto na tela.' });
+        const timed = timeScript(lines, spec.roteiro_escrito.palavras_por_segundo);
+        if (timed.duracao_s > FILTER_MAX_SECONDS + 0.5) throw tooLong(timed.duracao_s);
+        const facts = scriptFacts(timed, { publico: form.publico, objetivo: form.objetivo, formato: spec.formatos.some((f) => f.id === form.formato) ? form.formato : '' });
+        const pre = preJudgeScript(spec, timed);
+        material = { spec, title, facts, pre, text: scriptPrompt(spec, facts, title, pre, timed.tempo_estimavel), jpegs: [], prints: [], warnings: [] };
+      } else if (t.kind === 'midia') {
         const m = t.media;
         if (m.duration > FILTER_MAX_SECONDS + 0.5) throw tooLong(m.duration);
         material = await read(spec, { path: m.path, from: 0, seconds: m.duration, width: m.width, height: m.height }, { origem: 'midia', title, hasAudio: m.hasAudio, once: false, form }, alive);
@@ -606,6 +618,8 @@ export const shortFilter = {
   // ---------- avaliar ----------
   evaluateProject: (form: FilterForm = state.form) => evaluate({ kind: 'projeto' }, form),
   evaluateMedia: (media: MediaItem, form: FilterForm = state.form) => evaluate({ kind: 'midia', media }, form),
+  /** O vídeo ainda escrito: uma linha por frase, com a fala, o que aparece na tela e o texto na tela. */
+  evaluateScript: (linhas: ScriptLine[], titulo: string, form: FilterForm = state.form) => evaluate({ kind: 'roteiro', linhas, titulo }, form),
   evaluateLink(link: string, form: FilterForm = state.form): Promise<Evaluation | null> {
     const url = normalizeUrl(link);
     if (!url) {

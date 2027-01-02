@@ -32,7 +32,7 @@ const LONG = new Set([
   // Baixar e analisar um vídeo para os Estilos.
   'add_style',
   // Montar (ou baixar), medir e avaliar um vídeo curto pelo filtro.
-  'check_short_video',
+  'check_short_video', 'check_short_script',
   // Ouvir a fala de um vídeo (o motor de voz leva cerca de um sexto da duração).
   'get_speech',
   // Olhar o vídeo em muitos instantes para achar a capa, e desenhar a escolhida no tamanho cheio.

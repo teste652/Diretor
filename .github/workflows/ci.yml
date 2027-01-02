@@ -211,19 +211,33 @@ jobs:
             # Sobe com outro nome e só então troca: o link não fica sem arquivo durante o upload,
             # e se o upload falhar a versão anterior continua lá.
             asset_ids() { gh api "repos/$GH_REPO/releases/tags/$TAG" --jq ".assets[] | select(.name == \"$1\") | .id"; }
+            # O GitHub às vezes responde com erro no meio da troca. Em 1º/jan/2027 um erro 500 deixou o
+            # instalador novo no link com o latest.yml antigo, e a atualização automática falhava na
+            # conferência do arquivo. Da troca em diante cada passo pode repetir sem estrago.
+            de_novo() {
+              local n
+              for n in 1 2 3; do
+                "$@" && return 0
+                echo "::warning::Falhou: $*. Nova tentativa em $((n * 20)) s."
+                sleep $((n * 20))
+              done
+              "$@"
+            }
+            # Lê a lista a cada tentativa: um erro na resposta pode vir com o arquivo já apagado.
+            apagar() { local id; for id in $(asset_ids "$1"); do gh api -X DELETE "repos/$GH_REPO/releases/assets/$id" || return 1; done; }
             for id in $(asset_ids Diretor-Setup-novo.exe); do gh api -X DELETE "repos/$GH_REPO/releases/assets/$id"; done
             cp "instalador/$NOME" instalador/Diretor-Setup-novo.exe
             gh release upload "$TAG" instalador/Diretor-Setup-novo.exe
             NOVO=$(asset_ids Diretor-Setup-novo.exe)
             # Sem o arquivo novo na lista, o antigo fica: o link nunca fica sem arquivo.
             [ -n "$NOVO" ] || { echo "::error::O upload terminou, mas o arquivo novo não aparece na versão de teste. O link continua com a versão anterior."; exit 1; }
-            for id in $(asset_ids "$NOME"); do gh api -X DELETE "repos/$GH_REPO/releases/assets/$id"; done
-            gh api -X PATCH "repos/$GH_REPO/releases/assets/$NOVO" -f name="$NOME" > /dev/null
+            de_novo apagar "$NOME"
+            de_novo gh api --silent -X PATCH "repos/$GH_REPO/releases/assets/$NOVO" -f name="$NOME"
             # O mapa de blocos do instalador novo: os apps instalados baixam só o que mudou.
-            gh release upload "$TAG" "instalador/$NOME.blockmap" --clobber
+            de_novo gh release upload "$TAG" "instalador/$NOME.blockmap" --clobber
             # Só com o instalador novo no lugar os apps instalados ficam sabendo da versão nova.
-            gh release upload "$TAG" instalador/latest.yml --clobber
-            gh release edit "$TAG" --title "$TITLE" --notes-file notas.md --prerelease
+            de_novo gh release upload "$TAG" instalador/latest.yml --clobber
+            de_novo gh release edit "$TAG" --title "$TITLE" --notes-file notas.md --prerelease
           fi
           echo "Publicado: https://github.com/$GH_REPO/releases/download/$TAG/$NOME"
 

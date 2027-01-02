@@ -2,6 +2,7 @@ import { BLOCK_IDS, blockLabel, filledBlocks, STYLE_MAX_SECONDS, styleForAi } fr
 import { mediaKind } from './MediaPanel';
 import { styles } from './stylesStudio';
 import { type Evaluation, evaluationJson } from '../core/shortFilter';
+import { scriptLines } from '../core/shortScript';
 import { shortFilter } from './shortFilterStudio';
 import { type SpeechPhrase, SPEECH_RULES, speechForAi } from '../core/speechTimes';
 import { hearSpeech, NoSound, SPEECH_MAX_S } from './speechStudio';
@@ -116,6 +117,7 @@ const LABEL: Record<string, string> = {
   get_styles: 'leu os Estilos guardados',
   add_style: 'analisou um vídeo para os Estilos',
   check_short_video: 'avaliou um vídeo curto pelo filtro',
+  check_short_script: 'avaliou um roteiro escrito pelo filtro',
   get_short_checks: 'leu as avaliações do filtro de vídeos curtos',
   get_speech: 'ouviu a fala do vídeo',
   suggest_covers: 'procurou os melhores quadros para a capa',
@@ -778,6 +780,32 @@ const evaluationForAi = (e: Evaluation) => ({
   ...evaluationJson(e),
   aviso: 'O veredito é conta do Diretor a partir das notas. O filtro evita erros conhecidos, mas não prevê resultado: não dê nota única nem chance de viralizar.',
 });
+
+/** check_short_script: o vídeo ainda escrito passa pelo filtro. O público e o objetivo são obrigatórios: não há vídeo de onde a IA supor. */
+async function checkScriptForChat(params: Record<string, unknown>, signal: AbortSignal): Promise<unknown> {
+  const word = (v: unknown, max: number) => (typeof v === 'string' ? v.trim().slice(0, max) : '');
+  const lines = scriptLines(params.linhas);
+  if (!lines.length) return { error: 'invalid_param', message: 'linhas: o roteiro, uma linha por frase, cada uma com fala, o_que_aparece e texto_na_tela (o que não houver fica vazio).' };
+  const form = { publico: word(params.publico, 300), objetivo: word(params.objetivo, 120), formato: word(params.formato, 40) };
+  if (!form.publico || !form.objetivo) return { error: 'missing_audience', message: 'Para avaliar um roteiro, publico e objetivo são obrigatórios. Pergunte ao usuário para quem é o vídeo e qual é o objetivo; não suponha.' };
+  const titulo = word(params.titulo, 120);
+  const key = JSON.stringify(['roteiro', lines, titulo, form]);
+  const pending = () => ({ state: 'pending', retryAfterSeconds: 5, message: 'Ainda avaliando o roteiro (costuma levar de 1 a 3 minutos). Chame check_short_script de novo com os mesmos dados para continuar esperando.' });
+  if (checkingShort?.key === key && !(params.again === true && checkingShort.done)) return upTo40(checkingShort.job, pending, signal);
+  if (shortFilter.get().busy) return { error: 'busy', message: 'O Diretor está avaliando outro vídeo no filtro. Espere terminar.' };
+  await shortFilter.loadSpec();
+  const { spec } = shortFilter.get();
+  if (!spec.roteiro_escrito) return { error: 'no_script_rules', message: `Os critérios em uso (versão ${spec.versao}) não trazem as regras para avaliar um roteiro escrito. Elas vêm no arquivo de critérios a partir da versão 0.3.3. Avise o usuário.` };
+  if (form.formato && !spec.formatos.some((f) => f.id === form.formato)) return { error: 'invalid_param', message: `formato: um destes ids, ou sem ele para a IA identificar: ${spec.formatos.map((f) => f.id).join(', ')}.` };
+  const job = shortFilter.evaluateScript(lines, titulo, form).then((made) => (made ? { state: 'ready', ...evaluationForAi(made) } : { error: 'check_failed', message: shortFilter.get().error?.message ?? 'A avaliação foi parada no Diretor.' }));
+  const mine = { key, job, done: false };
+  checkingShort = mine;
+  void job.then((r) => {
+    mine.done = true;
+    setTimeout(() => checkingShort === mine && (checkingShort = null), 'error' in (r as object) ? 0 : 120_000);
+  });
+  return upTo40(job, pending, signal);
+}
 
 /** check_short_video: o mesmo que Exportar › Avaliar antes de postar. Chamar de novo com os mesmos dados espera a avaliação que está andando. */
 async function checkShortForChat(params: Record<string, unknown>, signal: AbortSignal): Promise<unknown> {
@@ -1557,6 +1585,7 @@ export function connectBridge(): () => void {
       else if (method === 'get_styles') result = await getStylesForChat(p);
       else if (method === 'add_style') result = await addStyleForChat(p, ctrl.signal);
       else if (method === 'check_short_video') result = await checkShortForChat(p, ctrl.signal);
+      else if (method === 'check_short_script') result = await checkScriptForChat(p, ctrl.signal);
       else if (method === 'get_short_checks') result = await getShortChecksForChat(p);
       else if (method === 'send_to_phone') result = await sendToPhone(p);
       else if (method === 'get_speech') result = await getSpeechForChat(p, ctrl.signal);

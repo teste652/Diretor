@@ -61,6 +61,14 @@
 .sf-listen p { margin: 0; }
 .sf-listen ul { margin: 4px 0 0; padding-left: 18px; }
 .sf-listen p.sf-listen-limit { margin-top: 6px; color: var(--warn); }
+.sf-script-lines { margin: 10px 0; font-size: 13px; }
+.sf-script-lines summary { cursor: pointer; color: var(--muted); }
+.sf-script-lines ol { margin: 8px 0 0; padding-left: 22px; display: flex; flex-direction: column; gap: 4px; }
+.sf-script-lines .sf-when { color: var(--warn); font-variant-numeric: tabular-nums; }
+.sf-script-lines .sf-muted { color: var(--muted); }
+.sf-script { display: flex; flex-direction: column; gap: 8px; }
+.sf-script p { margin: 0; }
+.sf-script-text { min-height: 150px; resize: vertical; font-family: inherit; line-height: 1.45; white-space: pre; overflow-x: auto; }
 .sf-proof { margin-bottom: 6px; font-size: 13px; }
 .sf-proof summary { cursor: pointer; color: var(--muted); }
 .sf-proof summary strong { color: var(--text); }
