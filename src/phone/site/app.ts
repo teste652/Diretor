@@ -1020,7 +1020,7 @@ function outTools(p: PhoneProject): HTMLElement[] {
 }
 
 const volumeName = (v?: PhoneVolume): string => PHONE_VOLUMES.find((x) => x.id === v)?.label ?? '';
-/** Baixar: com que som, e um botão só. Sai sempre na melhor qualidade, sem dizer (o Bruno pediu a tela sem textos). O vídeo desce sozinho quando fica pronto. */
+/** Baixar: com que som, e um botão só. Sai sempre na melhor qualidade, sem dizer. O vídeo desce sozinho quando fica pronto. */
 function finalSheet(id: string): void {
   const p = find(id);
   if (!p?.version) return;
