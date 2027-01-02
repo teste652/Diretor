@@ -9,6 +9,7 @@ import v034 from '../src/core/shortFilter/filtro-videos-curtos-0.3.4.json';
 import v035 from '../src/core/shortFilter/filtro-videos-curtos-0.3.5.json';
 import v036 from '../src/core/shortFilter/filtro-videos-curtos-0.3.6.json';
 import v037 from '../src/core/shortFilter/filtro-videos-curtos-0.3.7.json';
+import v038 from '../src/core/shortFilter/filtro-videos-curtos-0.3.8.json';
 import {
   answeredNo,
   answerQuestion,
@@ -116,18 +117,18 @@ const noteIn = (e: Evaluation, code: string) => e.criterios.find((c) => c.codigo
 
 describe('arquivo de critérios', () => {
   it('as versões ficam lado a lado, e a que vem com o Diretor é a mais nova', () => {
-    const files = [builtIn, v03, v031, v032, v033, v034, v035, v036, v037];
+    const files = [builtIn, v03, v031, v032, v033, v034, v035, v036, v037, v038];
     const all = files.map((raw) => parsed(raw));
-    expect(all.map((r) => r.spec.versao)).toEqual(['0.2', '0.3', '0.3.1', '0.3.2', '0.3.3', '0.3.4', '0.3.5', '0.3.6', '0.3.7']);
+    expect(all.map((r) => r.spec.versao)).toEqual(['0.2', '0.3', '0.3.1', '0.3.2', '0.3.3', '0.3.4', '0.3.5', '0.3.6', '0.3.7', '0.3.8']);
     // O V2 (voz clara) só se resolve perguntando ao criador. Enquanto ele é reforço, fica escondido; na 0.3.6 ele passa a
     // essencial e vira pergunta ao criador, fora da lista que a IA julga.
-    expect(all.map((r) => r.spec.criterios.length + r.spec.escondidos.length + r.spec.perguntados.length)).toEqual([28, 36, 37, 37, 37, 37, 37, 37, 37]);
-    expect(all.map((r) => r.spec.escondidos.map((c) => c.codigo))).toEqual([[], ['V2'], ['V2'], ['V2'], ['V2'], ['V2'], ['V2'], [], []]);
-    expect(all.map((r) => r.spec.perguntados.map((c) => c.codigo))).toEqual([[], [], [], [], [], [], [], ['V2'], ['V2']]);
+    expect(all.map((r) => r.spec.criterios.length + r.spec.escondidos.length + r.spec.perguntados.length)).toEqual([28, 36, 37, 37, 37, 37, 37, 37, 37, 37]);
+    expect(all.map((r) => r.spec.escondidos.map((c) => c.codigo))).toEqual([[], ['V2'], ['V2'], ['V2'], ['V2'], ['V2'], ['V2'], [], [], []]);
+    expect(all.map((r) => r.spec.perguntados.map((c) => c.codigo))).toEqual([[], [], [], [], [], [], [], ['V2'], ['V2'], ['V2']]);
     // A que vem com o Diretor é a última que passou no teste do estudo.
-    expect(builtInSpec().versao).toBe('0.3.7');
+    expect(builtInSpec().versao).toBe('0.3.8');
     // A primeira prova calculada vem a partir da 0.3.4: nas anteriores, a IA dá a nota de todos os critérios.
-    expect(all.map((r) => computedCodes(r.spec))).toEqual([[], [], [], [], [], ['P1', 'P2'], ['P1', 'P2'], ['P1', 'P2'], ['P1', 'P2']]);
+    expect(all.map((r) => computedCodes(r.spec))).toEqual([[], [], [], [], [], ['P1', 'P2'], ['P1', 'P2'], ['P1', 'P2'], ['P1', 'P2'], ['P1', 'P2']]);
     // A 0.3.5 só acrescenta duas frases ao passo 1 do pedido (sim só apontando a parte do hook; hook só visual que ainda se forma).
     const step1 = (raw: { pedido: string[] }) => raw.pedido.find((l) => l.startsWith('1. '))!;
     expect(step1(v035).startsWith(step1(v034))).toBe(true);
@@ -151,6 +152,18 @@ describe('arquivo de critérios', () => {
       'Imagem criada não entrega a frase antes da voz. Ela mostra a situação, e o texto da frase entra junto com a fala.',
       'Imagem criada vale como primeira prova se mostra a situação do hook, como uma conversa ou um objeto. Rótulo ou palavra solta não vale.',
     ]);
+    // A 0.3.8 traz as 5 propostas aceitas pelo estudo: o I4 (reforço) com texto novo, uma regra de julgamento, três campos
+    // opcionais nos números do post e dois avisos. Veredito, limites, os outros critérios e o roteiro de criação não mudam.
+    const same = (raw: typeof v038) => ({ ...raw, versao: '', mudancas: [], criterios: raw.criterios.filter((c) => c.codigo !== 'I4'), regras_de_julgamento: [], numeros_do_post: { ...raw.numeros_do_post, campos: [], avisos: [] } });
+    expect(same(v038)).toEqual(same(v037 as typeof v038));
+    expect(crit(v038, 'I4')).toEqual({ ...crit(v037 as typeof v038, 'I4'), criterio: 'A premissa surpreende ou dá palpite', como_checar: 'A frase afirma algo surpreendente sobre uma coisa conhecida, ou quem vê o começo chuta a resposta ou o que vem depois, sem ter certeza. Só o nome do tema não conta' });
+    expect(crit(v038, 'I4').tipo).toBe('reforco');
+    expect(v038.regras_de_julgamento).toEqual([...v037.regras_de_julgamento, 'Pergunta dita não vale mais que afirmação. O que conta é a dúvida aberta.']);
+    const added = v038.numeros_do_post.campos.filter((c) => !v037.numeros_do_post.campos.some((o) => o.id === c.id));
+    expect(added.map((c) => [c.id, c.opcional])).toEqual([['ficaram_para_assistir', true], ['seguidores_ganhos', true], ['plataforma', true]]);
+    expect(v038.numeros_do_post.campos.filter((c) => !added.includes(c))).toEqual(v037.numeros_do_post.campos);
+    expect(v038.numeros_do_post.avisos.slice(0, -2)).toEqual(v037.numeros_do_post.avisos);
+    expect(v038.numeros_do_post.avisos.slice(-2).map((t) => t.slice(0, 24))).toEqual(['No gráfico de retenção, ', 'O Instagram diz que não ']);
     // O V2 perguntado conta no veredito: "não" do criador é essencial "faltou" fora dos blocos decisivos, ou seja, ajustar.
     expect(all[7].spec.perguntados[0]).toMatchObject({ codigo: 'V2', bloco: 'geral', tipo: 'essencial' });
     expect(closeVerdict(all[7].spec, [...all[7].spec.criterios.map((c) => ({ bloco: c.bloco, tipo: c.tipo, nota: 'passou' })), { bloco: 'geral', tipo: 'essencial', nota: 'faltou' }]).veredito).toBe('ajustar');
