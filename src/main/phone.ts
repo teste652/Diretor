@@ -9,6 +9,7 @@ import { extname, join } from 'node:path';
 import { Readable } from 'node:stream';
 import { pipeline } from 'node:stream/promises';
 import { spokenIds } from '../core/coverPicks';
+import { bestSettings, DEFAULT_EXPORT_SETTINGS, outputFormat } from '../core/exportSettings';
 import { cleanPhoneRequest, PHONE_GOP, PHONE_ID, PHONE_NEW, PHONE_POLL_MS, PHONE_SIDE, type PhoneAnswer, type PhoneCover, type PhoneJob, type PhoneMark, type PhoneProject, type PhoneRequest, type PhoneState, type PhoneStep } from '../shared/phone';
 import { CloudError, type Fetch, PhoneCloud, sha256Hex } from './phoneCloud';
 import { coverKeys, finalKey, PhoneFiles } from './phoneFiles';
@@ -88,6 +89,14 @@ const hasCaptions = (project: unknown): boolean => {
     return spokenIds(project as Project).length > 0;
   } catch {
     return false;
+  }
+};
+/** O tamanho do vídeo para baixar. */
+const outOf = (project: unknown): PhoneProject['out'] => {
+  try {
+    return outputFormat(project as Project, bestSettings(project as Project, DEFAULT_EXPORT_SETTINGS));
+  } catch {
+    return undefined;
   }
 };
 /** O vídeo leve de uma versão e a tira dele. */
@@ -182,17 +191,17 @@ export function registerPhone(deps: { window: () => BrowserWindow | null; workin
   const workerCode = () => readFileSync(join(__dirname, '..', 'phone', 'worker.js'), 'utf8');
 
   // ---------- o estado para o celular ----------
-  const hashes = new Map<string, { mtime: number; hash: string; trail: boolean; captions: boolean }>();
-  const fileOf = (c: ProjectCard): { hash: string; trail: boolean; captions: boolean } | null => {
+  const hashes = new Map<string, { mtime: number; hash: string; trail: boolean; captions: boolean; out?: PhoneProject['out'] }>();
+  const fileOf = (c: ProjectCard): { hash: string; trail: boolean; captions: boolean; out?: PhoneProject['out'] } | null => {
     const h = hashes.get(c.id);
     if (h?.mtime === c.updatedAt) return h;
     // Gravado agora há pouco: a pessoa está editando. Mudou, e a conta do arquivo inteiro espera ela parar (este processo
     // entrega o mouse à janela).
-    if (Date.now() - c.updatedAt < EDITING_MS) return { hash: '', trail: h?.trail ?? false, captions: h?.captions ?? false };
+    if (Date.now() - c.updatedAt < EDITING_MS) return { hash: '', trail: h?.trail ?? false, captions: h?.captions ?? false, out: h?.out };
     try {
       const raw = readFileSync(c.path, 'utf8');
       const project = JSON.parse(raw);
-      const f = { mtime: c.updatedAt, hash: projectHash(project), trail: TRAIL.test(raw), captions: hasCaptions(project) };
+      const f = { mtime: c.updatedAt, hash: projectHash(project), trail: TRAIL.test(raw), captions: hasCaptions(project), out: outOf(project) };
       hashes.set(c.id, f);
       return f;
     } catch {
@@ -204,7 +213,7 @@ export function registerPhone(deps: { window: () => BrowserWindow | null; workin
     const c = cardOf(id);
     const v = versions.current(id);
     const project = v && versions.read(id, v.n);
-    if (v) hashes.set(id, { mtime: c.updatedAt, hash: v.hash, trail: TRAIL.test(JSON.stringify(project)), captions: hasCaptions(project) });
+    if (v) hashes.set(id, { mtime: c.updatedAt, hash: v.hash, trail: TRAIL.test(JSON.stringify(project)), captions: hasCaptions(project), out: outOf(project) });
   };
   const cards = (): ProjectCard[] => listProjects().filter((c) => !c.missing);
   let stylesSeen = { at: -1, names: [] as string[] };
@@ -250,6 +259,7 @@ export function registerPhone(deps: { window: () => BrowserWindow | null; workin
         thumb: sentThumbs[c.id] ?? 0,
         version: v.current,
         ...(now && file?.hash !== now.hash ? { changed: true } : {}),
+        ...(file?.out ? { out: file.out } : {}),
         ...(file?.trail ? { trail: true } : {}),
         versions: v.versions,
         ...(job ? { job } : {}),

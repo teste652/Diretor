@@ -90,7 +90,7 @@ describe('a caixa do celular', () => {
     const ask = (o: object) => cleanPhoneRequest({ id: 'pedido-9', project: 'novo', kind: 'create', name: ' Viagem ', format: '9x16', ...o }, T);
     expect(ask({ general: ' curto ', link: 'https://a.b/c', files: [{ file: 'f1.mp4', name: 'a.mp4' }, { file: '../x.mp4', name: 'b' }] })).toEqual({ id: 'pedido-9', at: T, project: 'novo', kind: 'create', name: 'Viagem', format: '9x16', general: 'curto', link: 'https://a.b/c', files: [{ file: 'f1.mp4', name: 'a.mp4' }] });
     expect(ask({ link: 'file:///c:/x' })).not.toHaveProperty('link');
-    expect([ask({ name: ' ' }), ask({ format: '4x3' })]).toEqual([null, null]);
+    expect([ask({ name: ' ' }), ask({ format: '21x9' })]).toEqual([null, null]);
   });
 
   it('o QR code vale uma vez e por pouco tempo', async () => {

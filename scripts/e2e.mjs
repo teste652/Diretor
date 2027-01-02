@@ -18480,14 +18480,21 @@ await app.close();
 
   // O vídeo em alta qualidade, gerado quando a pessoa pede.
   await cel.getByRole('button', { name: 'Voltar' }).click();
+  await pc.evaluate(() => window.__diretor.exportQueue.setPrefs({ quality: 'leve' }));
   await cel.getByTestId('phone-final').click();
-  await cel.getByTestId('phone-final-get').waitFor({ timeout: 90_000 });
+  const qual = await cel.getByTestId('phone-final-what').innerText();
+  await cel.screenshot({ path: join(out, 'celular-10-qualidade.png') });
+  await cel.getByTestId('phone-final-go').click();
+  await cel.getByTestId('phone-final-ready').click({ timeout: 90_000 });
+  await cel.getByTestId('phone-final-get').waitFor();
   const alta = await pego('phone-final-get');
   const arquivoAlta = join(out, 'celular-alta.mp4');
   writeFileSync(arquivoAlta, Buffer.from(alta.bytes));
   const ficha = spawnSync(FFMPEG, ['-hide_banner', '-i', arquivoAlta], { encoding: 'utf8' }).stderr;
   await cel.screenshot({ path: join(out, 'celular-10-baixar.png') });
-  check('celular: o vídeo em alta qualidade sai do projeto e baixa com o nome dele', alta.nome === 'Primeiro.mp4' && /Video: h264.* 1080x1920/.test(ficha) && /Audio: aac/.test(ficha) && /Duration: 00:00:03/.test(ficha), JSON.stringify({ nome: alta.nome, bytes: alta.bytes.length, ficha: /Video: .*/.exec(ficha)?.[0] }));
+  await cel.locator('.sheet').getByRole('button', { name: 'Fechar' }).click();
+  await pc.evaluate(() => window.__diretor.exportQueue.setPrefs({ quality: 'alta' }));
+  check('celular: o vídeo em alta qualidade sai do projeto e baixa com o nome dele', alta.nome === 'Primeiro.mp4' && /Melhor qualidade: 1080×1920/.test(qual) && /Video: h264.* 1080x1920/.test(ficha) && /Audio: aac/.test(ficha) && /Duration: 00:00:03/.test(ficha), JSON.stringify({ qual, nome: alta.nome, bytes: alta.bytes.length, ficha: /Video: .*/.exec(ficha)?.[0] }));
 
   // Por áudio: as marcações vão para o Claude de fora, que edita sem ninguém aceitar e manda o vídeo novo para o celular.
   const marcarSo = async (at) => {
@@ -18554,6 +18561,10 @@ await app.close();
   await cel.getByTestId('phone-new').click();
   await cel.getByTestId('phone-new-name').fill('Viagem');
   await cel.getByTestId('phone-new-general').fill('Um vídeo curto da viagem, aos poucos');
+  await cel.getByTestId('phone-format-16x9').click();
+  const longo = await cel.getByTestId('phone-new-about').innerText();
+  await cel.getByTestId('phone-format-9x16').click();
+  check('celular: o projeto novo tem os formatos do computador', /1920×1080/.test(longo) && /1080×1920/.test(await cel.getByTestId('phone-new-about').innerText()) && (await cel.locator('.formats b').allInnerTexts()).join() === '9:16,16:9,9:16 com 4:3,1:1,4:5', longo);
   const daGaleria = join(out, 'celular-galeria.mp4');
   copyFileSync(src, daGaleria);
   await cel.getByTestId('phone-new-input').setInputFiles([daGaleria, arquivoCapa]);

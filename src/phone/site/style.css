@@ -146,6 +146,15 @@ textarea:focus, input:focus { border-color: var(--accent); }
 .chips { display: flex; flex-wrap: wrap; gap: 8px; }
 .chip { min-height: 40px; padding: 0 14px; border: 1px solid var(--line); border-radius: 20px; background: none; }
 .chip.on { border-color: var(--accent); background: rgba(169, 216, 255, 0.16); }
+/* Três por linha, como os cartões do computador. */
+.formats { display: grid; grid-template-columns: repeat(3, 1fr); gap: 8px; }
+.formats button { display: flex; flex-direction: column; align-items: center; gap: 2px; min-height: 92px; padding: 10px 4px; border: 1px solid var(--line); border-radius: 12px; background: none; }
+.formats button.on { border-color: var(--accent); background: rgba(169, 216, 255, 0.16); }
+.formats span { display: grid; place-items: center; height: 32px; }
+.formats i { border: 2px solid var(--muted); border-radius: 3px; }
+.formats .on i { border-color: var(--accent); }
+.formats .in43 { background: linear-gradient(var(--muted), var(--muted)) 0 4px / 100% 10px no-repeat; }
+.formats b { font-size: 14.5px; font-weight: 600; white-space: nowrap; }
 .versions { display: flex; flex-direction: column; }
 .version { display: flex; align-items: center; justify-content: space-between; gap: 12px; min-height: 60px; padding: 6px 0; border-bottom: 1px solid var(--line); }
 .version span { min-width: 0; } .version small { display: block; } .version em { color: var(--ok); font-style: normal; }

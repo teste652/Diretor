@@ -207,7 +207,7 @@ function listScreen(): void {
       'a',
       { class: 'card', href: `#p/${p.id}`, 'data-testid': 'phone-project' },
       p.thumb ? h('img', { src: `/api/thumb/${p.id}.jpg?v=${p.thumb}`, alt: '', loading: 'lazy' }) : h('span', { class: 'nothumb' }),
-      h('span', { class: 'info' }, h('b', {}, p.name), h('small', {}, `${phoneClock(p.duration)}${p.version ? ` · versão ${p.version}` : ''}`), line),
+      h('span', { class: 'info' }, h('b', {}, p.name), h('small', {}, `${phoneClock(p.duration)}`), line),
     );
   });
   const making = [...(view?.creating ?? []), ...(view?.inbox ?? []).filter((x) => x.kind === 'create' && !view?.creating?.some((j) => j.id === x.id)).map((x): PhoneJob => ({ ...x, step: 'waiting', marks: 0 }))];
@@ -260,7 +260,7 @@ function projectScreen(p: PhoneProject): void {
     root.replaceChildren(h('header', {}, h('button', { class: 'back', type: 'button', 'aria-label': 'Voltar', onclick: () => (location.hash = '') }, '‹'), title, side), stage, ...(play ? [play.bar] : []), below, tools);
   }
   open.title.textContent = p.name;
-  open.side.textContent = p.version ? `versão ${p.version}` : '';
+  open.side.textContent = 'Versões';
   open.side.hidden = !p.version;
   drawBelow(p);
 }
@@ -743,15 +743,37 @@ function outTools(p: PhoneProject): HTMLElement[] {
   return [
     tool('cover', 'Capa', { href: `#c/${p.id}`, 'data-testid': 'phone-cover' }),
     j
-      ? tool('save', j.percent ? `${j.percent}%` : 'Gerando', { class: 'work', 'data-testid': 'phone-final-work', onclick: () => toast(`Vídeo em alta qualidade: ${sideText(j)}.`) })
-      : ready
-        ? tool('save', `Baixar ${mb(ready.bytes)}`, { class: 'ok', href: download(`/api/final/${p.id}/${ready.id}.mp4`, `${p.name}.mp4`), download: `${p.name}.mp4`, 'data-testid': 'phone-final-get' })
-        : tool('save', 'Baixar', { 'data-testid': 'phone-final', onclick: () => void askFinal(p) }),
+      ? tool('save', j.percent ? `${j.percent}%` : 'Gerando', { class: 'work', 'data-testid': 'phone-final-work', onclick: () => finalSheet(p.id) })
+      : tool('save', 'Baixar', { class: ready ? 'ok' : '', 'data-testid': ready ? 'phone-final-ready' : 'phone-final', onclick: () => finalSheet(p.id) }),
   ];
 }
 
+/** Baixar: qual vídeo é, em que qualidade, e o botão do momento (gerar, esperar ou baixar). */
+function finalSheet(id: string): void {
+  const p = find(id);
+  if (!p?.version) return;
+  const j = sideOf(p).find((x) => x.kind === 'final');
+  const ready = p.final?.version === p.version ? p.final : null;
+  const latest = p.version === Math.max(...p.versions.map((v) => v.n));
+  openSheet(
+    h('b', {}, 'Baixar o vídeo para postar'),
+    h('span', { 'data-testid': 'phone-final-what' }, `Melhor qualidade${p.out ? `: ${p.out.width}×${p.out.height}, ${Math.round(p.out.fps)} quadros por segundo` : ''}.`),
+    h('small', {}, `É o mesmo vídeo que está na tela, ${latest ? 'com a última edição' : `na versão ${p.version}, a que você escolheu`}. Aqui você assiste a uma cópia leve, só para não travar. O que baixa é feito do original.`),
+    p.changed && h('small', { class: 'bad' }, 'O projeto mudou no notebook depois deste vídeo. Para levar a mudança, feche e toque em Atualizar antes.'),
+    j && h('p', { class: 'working' }, sideText(j)),
+    h(
+      'div',
+      { class: 'foot' },
+      h('button', { class: 'btn', type: 'button', onclick: closeSheet }, 'Fechar'),
+      ready
+        ? h('a', { class: 'btn pri wide', href: download(`/api/final/${p.id}/${ready.id}.mp4`, `${p.name}.mp4`), download: `${p.name}.mp4`, 'data-testid': 'phone-final-get', onclick: () => setTimeout(closeSheet, 300) }, `Baixar · ${mb(ready.bytes)}`)
+        : !j && h('button', { class: 'btn pri wide', type: 'button', 'data-testid': 'phone-final-go', onclick: () => (closeSheet(), void askFinal(p)) }, 'Gerar no notebook'),
+    ),
+  );
+}
+
 async function askFinal(p: PhoneProject): Promise<void> {
-  if (await send({ project: p.id, kind: 'final', version: p.version! })) toast('O notebook vai gerar o vídeo em alta qualidade. Quando ficar pronto, o botão mostra o tamanho: toque para baixar.');
+  if (await send({ project: p.id, kind: 'final', version: p.version! })) toast('O notebook vai gerar o vídeo em alta qualidade. Quando o Baixar ficar verde, está pronto.');
   draw();
 }
 
@@ -975,11 +997,12 @@ function versionsSheet(id: string): void {
   const day = (t: number) => new Date(t).toLocaleString('pt-BR', { day: '2-digit', month: '2-digit', hour: '2-digit', minute: '2-digit' });
   openSheet(
     h('b', {}, 'Versões guardadas'),
+    h('small', {}, 'Cada pedido seu cria uma versão nova, e as de antes ficam aqui. Dá para voltar para qualquer uma.'),
     h(
       'div',
       { class: 'versions' },
       ...[...p.versions].reverse().map((v) =>
-        h('div', { class: 'version' }, h('span', {}, h('b', {}, `Versão ${v.n}`), h('small', {}, `${day(v.at)} · ${v.label}`)), v.n === p.version ? h('em', {}, 'agora') : h('button', { class: 'btn small', type: 'button', disabled: busy, onclick: () => void restore(p, v.n) }, 'Voltar para ela')),
+        h('div', { class: 'version' }, h('span', {}, h('b', {}, `Versão ${v.n}`), h('small', {}, `${day(v.at)} · ${v.label}`)), v.n === p.version ? h('em', {}, 'na tela') : h('button', { class: 'btn small', type: 'button', disabled: busy, onclick: () => void restore(p, v.n) }, 'Voltar para ela')),
       ),
     ),
     h('button', { class: 'btn', type: 'button', onclick: closeSheet }, 'Fechar'),
@@ -1021,6 +1044,24 @@ function newScreen(): void {
     });
     return h('div', { class: 'chips' }, ...all);
   };
+  // Os mesmos formatos do Novo projeto no computador: o desenho, a proporção e o nome.
+  const about = h('small', { 'data-testid': 'phone-new-about' });
+  const formats = h('div', { class: 'formats' });
+  const drawFormats = () => {
+    about.textContent = PHONE_FORMATS.find((x) => x.id === f.format)?.hint ?? '';
+    formats.replaceChildren(
+      ...PHONE_FORMATS.map((x) => {
+        const box = h('i', { class: x.id === '4x3' ? 'in43' : '' });
+        // O 4:3 sai em pé, com o quadro dentro.
+        const [w, t] = x.id === '4x3' ? [9, 16] : [x.width, x.height];
+        box.style.width = `${Math.round((28 * w) / Math.max(w, t))}px`;
+        box.style.height = `${Math.round((28 * t) / Math.max(w, t))}px`;
+        return h('button', { class: x.id === f.format ? 'on' : '', type: 'button', 'data-testid': `phone-format-${x.id}`, onclick: () => ((f.format = x.id), keep(), drawFormats()) }, h('span', {}, box), h('b', {}, x.ratio), h('small', {}, x.label));
+      }),
+    );
+  };
+  if (!PHONE_FORMATS.some((x) => x.id === f.format)) f.format = PHONE_FORMATS[0].id;
+  drawFormats();
   const styles = view?.styles ?? [];
   const list = h('div', { class: 'files' });
   const total = () => picked.files.reduce((t, x) => t + x.from.size, 0);
@@ -1056,7 +1097,8 @@ function newScreen(): void {
       'main',
       { class: 'below new' },
       name,
-      one(PHONE_FORMATS, (x) => x.label, (x) => x.id, () => f.format, (v) => (f.format = v)),
+      formats,
+      about,
       general,
       styles.length > 0 && h('small', {}, 'Estilo (se quiser)'),
       styles.length > 0 && one(styles, (s) => s, (s) => s, () => f.style, (v) => (f.style = f.style === v ? '' : v)),
