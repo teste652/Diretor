@@ -80,11 +80,13 @@ async function blocked(t: PhoneTask): Promise<string | null> {
   return activity.idleFor(phoneTimes.sameProject) ? null : 'Começa quando você parar de mexer no Diretor';
 }
 
-/** Os que não mexem no projeto: andam mesmo com o "Editar sozinho" desligado. */
+/** Os que não mexem no projeto: andam mesmo com o "Notebook sempre pronto" desligado. */
 const free = (t: PhoneTask): boolean => t.job.kind === 'video' || t.job.kind === 'create' || PHONE_SIDE.includes(t.job.kind);
 
 function outsideOrIdle(t: PhoneTask): string | null {
-  if (Date.now() - bridgeStats.lastDesktopWorkAt < phoneTimes.outside) return 'O Claude de fora está trabalhando aqui';
+  // Voltar de versão (ou recusar a mudança) leva segundos: basta ele não estar no meio de uma chamada atrás da outra.
+  const quiet = t.job.kind === 'restore' ? Math.min(phoneTimes.outside, 15_000) : phoneTimes.outside;
+  if (Date.now() - bridgeStats.lastDesktopWorkAt < quiet) return 'O Claude de fora está trabalhando aqui';
   const same = projects.isOpen() && samePath(pathOf(t), session.filePath);
   if (!activity.idleFor(same || !projects.isOpen() ? phoneTimes.sameProject : phoneTimes.otherProject)) return 'Começa quando você parar de mexer no Diretor';
   return null;
@@ -478,6 +480,16 @@ async function render(p: Project, output: ExportOutput, onPercent: (n: number) =
   }
 }
 
+const worked = new Map<string, number>();
+/** A escolha "Mudanças da IA" como a interface a conhece, e quando mudou aqui. */
+let direct = { on: session.settings.autoApply, at: 0 };
+session.subscribe(() => {
+  const on = session.settings.autoApply;
+  if (on === direct.on) return;
+  direct = { on, at: Date.now() };
+  if (view.info?.connected) void api().phoneDirect(on, direct.at).then(phoneStudio.take, () => undefined);
+});
+
 export const phoneStudio = {
   subscribe(fn: () => void): () => void {
     listeners.add(fn);
@@ -489,11 +501,31 @@ export const phoneStudio = {
     if (!info || 'error' in info) return;
     autonomy.alone = info.connected && info.alone;
     set({ info });
+    if (!info.connected) return;
+    // A escolha "Mudanças da IA" é uma só: a mudança mais nova vale, daqui ou do celular.
+    if (!info.direct) void api().phoneDirect(direct.on, direct.at || Date.now());
+    else if (info.direct.at > direct.at) {
+      direct = info.direct;
+      if (session.settings.autoApply !== direct.on) session.updateSettings({ autoApply: direct.on });
+    }
   },
-  /** "Fazer agora": não espera a pessoa parar de mexer (e vale mesmo com o "Editar sozinho" desligado). */
+  /** "Fazer agora": não espera a pessoa parar de mexer (e vale mesmo com o "Notebook sempre pronto" desligado). */
   now(id: string): void {
     forced = id;
     void tick();
+  },
+  /** O ok (ou não) para a mudança que a IA fez com a pessoa longe. */
+  async answer(project: string, yes: boolean): Promise<{ error: string } | null> {
+    const r = await api().phoneAnswer(project, yes);
+    if ('error' in r) return r;
+    if (r.task) phoneStudio.now(r.task);
+    return null;
+  },
+  /** O Claude de fora mexeu neste projeto: o celular mostra que ele está trabalhando. */
+  working(project: string): void {
+    if (!view.info?.connected || Date.now() - (worked.get(project) ?? 0) < 60_000) return;
+    worked.set(project, Date.now());
+    void api().phonePlan(project);
   },
   stop(): void {
     stopAsked = true;

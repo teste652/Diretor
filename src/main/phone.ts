@@ -11,7 +11,7 @@ import { pipeline } from 'node:stream/promises';
 import { spokenIds } from '../core/coverPicks';
 import { parseMySounds } from '../core/mySounds';
 import { soundOf } from '../core/phoneSound';
-import { cleanPhoneRequest, PHONE_GOP, PHONE_ID, PHONE_NEW, PHONE_POLL_MS, PHONE_SIDE, type PhoneAnswer, type PhoneCover, type PhoneJob, type PhoneMark, type PhoneProject, type PhoneRequest, type PhoneState, type PhoneStep } from '../shared/phone';
+import { cleanPhoneRequest, PHONE_GOP, PHONE_ID, PHONE_NEW, PHONE_POLL_MS, PHONE_SIDE, type PhoneAnswer, type PhoneAsk, type PhoneCover, type PhoneJob, type PhoneMark, PHONE_DIRECT, PHONE_MAX_PLAN, PHONE_WORK_MS, phoneAskTarget, type PhonePlan, type PhoneProject, type PhoneRequest, type PhoneState, type PhoneStep } from '../shared/phone';
 import { CloudError, type Fetch, PhoneCloud, sha256Hex } from './phoneCloud';
 import { coverKeys, finalKey, PhoneFiles } from './phoneFiles';
 import { makeStrip, smoothArgs } from './phoneStrip';
@@ -30,7 +30,10 @@ interface Config {
   token: string;
   /** O resumo do programa que está no ar: mudou nesta versão do Diretor, ele manda o novo. */
   worker: string;
+  /** "Notebook sempre pronto": na tomada não dorme, abre com o Windows e faz os pedidos sem ninguém aqui. */
   alone: boolean;
+  /** "Mudanças da IA": true aceita tudo; false espera o ok. Mudou nos dois lados: vale a última. */
+  direct?: { on: boolean; at: number };
 }
 
 /** Um pedido na fila deste computador: o que foi pedido e o andamento que o celular vê. */
@@ -60,6 +63,9 @@ export interface PhoneInfo {
   url: string;
   account: string;
   alone: boolean;
+  direct?: { on: boolean; at: number };
+  /** As mudanças da IA que esperam o ok, por projeto. */
+  asks?: Record<string, PhoneAsk>;
   phones: { at: number; name: string }[];
   tasks: PhoneTask[];
   talks: PhoneTalk[];
@@ -67,7 +73,7 @@ export interface PhoneInfo {
   stale: string[];
   /** A última conversa com a caixa não deu certo. */
   offline: boolean;
-  /** Abre com o Windows (ligado junto do "Editar sozinho"). */
+  /** Abre com o Windows (ligado junto do "Notebook sempre pronto"). */
   opensWithSystem: boolean;
 }
 
@@ -148,13 +154,17 @@ export function registerPhone(deps: { window: () => BrowserWindow | null; workin
   let createFailed: PhoneJob | null = null;
   /** De que pedido do celular nasceu cada projeto novo: ele abre sozinho lá, com o que a pessoa já tinha escrito. */
   let born: [project: string, request: string][] = [];
+  /** As mudanças da IA que esperam o ok: a versão de antes, por projeto. */
+  let asks: Record<string, number> = {};
+  /** Os projetos em que o Claude de fora está trabalhando. */
+  let plans: Record<string, PhonePlan> = {};
   let stale: string[] = [];
   /** Quantas vezes cada conteúdo já foi adiantado: o que falha ou é sempre interrompido não fica em laço. */
   const autoTried = new Map<string, number>();
   const files = new PhoneFiles(() => read(filesFile()), (all) => write(filesFile(), all));
   let offline = false;
   let phones: PhoneInfo['phones'] = [];
-  const saveQueue = () => write(queueFile(), { tasks, known, last, sideLast, talks, createFailed, born });
+  const saveQueue = () => write(queueFile(), { tasks, known, last, sideLast, talks, createFailed, born, asks, plans });
 
   // ---------- a caixa ----------
   /** Desligando: nada mais é mandado para a caixa, só o pedido que a esvazia. */
@@ -251,9 +261,24 @@ export function registerPhone(deps: { window: () => BrowserWindow | null; workin
       return [];
     }
   };
+  /** A mudança que espera o ok: só depois que a versão com ela existe. */
+  const askOf = (id: string): PhoneAsk | undefined => {
+    const now = versions.current(id)?.n;
+    const from = asks[id];
+    if (!from || !now || now === from) return undefined;
+    const l = last[id];
+    return { from, ...(l?.version === now && l.answers ? { answers: l.answers } : {}), ...(l?.version === now && l.note ? { note: l.note } : {}) };
+  };
+  const allAsks = (): Record<string, PhoneAsk> => Object.fromEntries(Object.keys(asks).flatMap((id) => (askOf(id) ? [[id, askOf(id)!]] : [])));
+  const planNow = (id: string): PhonePlan | undefined => {
+    const p = plans[id];
+    // Um dia sem notícia: esse trabalho não volta mais.
+    return p && Date.now() - p.at < (p.items.length ? 86_400_000 : PHONE_WORK_MS) ? p : undefined;
+  };
   const stateNow = (list: ProjectCard[]): PhoneState => ({
     at: 0,
     alone: !!config?.alone,
+    direct: config?.direct?.on ?? true,
     styles: styleNames(),
     sounds: soundNames(),
     projects: list.slice(0, MAX_PROJECTS).map((c): PhoneProject => {
@@ -265,6 +290,8 @@ export function registerPhone(deps: { window: () => BrowserWindow | null; workin
       const from = born.find((x) => x[0] === c.id)?.[1];
       const now = versions.current(c.id);
       const file = now && fileOf(c);
+      const ask = askOf(c.id);
+      const plan = planNow(c.id);
       return {
         id: c.id,
         name: c.name,
@@ -285,6 +312,8 @@ export function registerPhone(deps: { window: () => BrowserWindow | null; workin
         ...(side.length ? { side } : {}),
         ...(sideLast[c.id] ? { sideLast: sideLast[c.id] } : {}),
         ...(talk ? { talk: { id: talk.id, marks: talk.marks.length } } : {}),
+        ...(ask ? { ask } : {}),
+        ...(plan ? { plan } : {}),
       };
     }),
     ...(tasks.some((t) => t.job.kind === 'create') ? { creating: tasks.filter((t) => t.job.kind === 'create').map((t) => t.job) } : {}),
@@ -413,6 +442,8 @@ export function registerPhone(deps: { window: () => BrowserWindow | null; workin
     url: config?.url ?? '',
     account: config?.account ?? '',
     alone: !!config?.alone,
+    direct: config?.direct,
+    asks: allAsks(),
     phones,
     tasks,
     talks,
@@ -450,6 +481,9 @@ export function registerPhone(deps: { window: () => BrowserWindow | null; workin
     delete t.job.percent;
     delete t.job.retryAt;
     tasks = tasks.filter((x) => x !== t);
+    // Com "Esperar meu ok", a mudança já está no vídeo e a versão de antes fica à mão até a pessoa responder.
+    if (step === 'done' && t.job.kind === 'edit' && config?.direct?.on === false && t.job.from && t.job.version !== t.job.from) asks[t.job.project] ??= t.job.from;
+    if (step === 'done' && t.job.kind === 'restore') delete asks[t.job.project];
     if (t.job.kind === 'quick' && t.request.files?.length) void box(`/pc/material/${t.job.id}`, { method: 'DELETE' }).catch(() => undefined);
     if (t.job.kind === 'create') {
       if (step === 'failed') createFailed = t.job;
@@ -461,8 +495,22 @@ export function registerPhone(deps: { window: () => BrowserWindow | null; workin
     else delete sideLast[t.job.project];
     saveQueue();
   };
-  /** Pausar, continuar, cancelar ou excluir, pela tela Baixados do celular. */
+  /** "Mudanças da IA", mudada aqui ou no celular. Aceitar tudo vale também para a que esperava. */
+  const setDirect = (on: boolean, at: number) => {
+    if (!config || (config.direct && config.direct.at >= at)) return;
+    config.direct = { on, at };
+    if (on) asks = {};
+    write(configFile(), config);
+    saveQueue();
+  };
+  /** O ok, a escolha e, na tela Baixados, pausar, continuar, cancelar ou excluir. */
   const control = async (r: PhoneRequest): Promise<void> => {
+    if (r.act === 'direct') return setDirect(r.target === PHONE_DIRECT.on, r.at);
+    if (r.act === 'accept') {
+      const now = versions.current(r.project)?.n;
+      if (now && r.target === phoneAskTarget(now)) delete asks[r.project];
+      return;
+    }
     const t = tasks.find((x) => x.request.id === r.target && PHONE_SIDE.includes(x.job.kind));
     if (r.act === 'delete') return drop(files.remove(r.project, r.target!));
     if (!t) return;
@@ -568,7 +616,7 @@ export function registerPhone(deps: { window: () => BrowserWindow | null; workin
   /** Chamado com o app pronto: retoma a fila e atualiza o programa da caixa se ele mudou. */
   const start = () => {
     config = read<Config>(configFile());
-    const q = read<{ tasks: PhoneTask[]; known: string[]; last: Record<string, PhoneJob>; sideLast?: Record<string, PhoneJob>; talks?: PhoneTalk[]; createFailed?: PhoneJob | null; born?: typeof born }>(queueFile());
+    const q = read<{ tasks: PhoneTask[]; known: string[]; last: Record<string, PhoneJob>; sideLast?: Record<string, PhoneJob>; talks?: PhoneTalk[]; createFailed?: PhoneJob | null; born?: typeof born; asks?: typeof asks; plans?: typeof plans }>(queueFile());
     tasks = (q?.tasks ?? []).map((t) => ({ ...t, job: { ...t.job, step: t.job.step === 'limit' ? 'limit' : 'waiting' } }));
     known = q?.known ?? [];
     last = q?.last ?? {};
@@ -576,6 +624,8 @@ export function registerPhone(deps: { window: () => BrowserWindow | null; workin
     talks = q?.talks ?? [];
     createFailed = q?.createFailed ?? null;
     born = q?.born ?? [];
+    asks = q?.asks ?? {};
+    plans = q?.plans ?? {};
     sentThumbs = read<Record<string, number>>(thumbsFile()) ?? {};
     powerMonitor.on('on-ac', keepAwake);
     powerMonitor.on('on-battery', keepAwake);
@@ -692,6 +742,46 @@ export function registerPhone(deps: { window: () => BrowserWindow | null; workin
       sending = new AbortController();
     }
     tell();
+    return { ok: true };
+  });
+  handle('phone:direct', (on: boolean, at: number) => {
+    setDirect(!!on, Number(at) || Date.now());
+    changed(0);
+    return info();
+  });
+  /** O Claude de fora vai editar direto: o que ele mudar a partir da versão de agora espera o ok. */
+  handle('phone:ask', (project: string) => {
+    const { id } = cardOf(project);
+    const now = versions.current(id)?.n;
+    if (now && !asks[id] && config?.direct?.on === false) {
+      asks[id] = now;
+      saveQueue();
+    }
+    return { ok: true };
+  });
+  /** A resposta dada aqui. Recusar é um pedido de voltar para a versão de antes (devolve o id dele). */
+  handle('phone:answer', (project: string, yes: boolean) => {
+    const card = cardOf(project);
+    const from = asks[card.id];
+    if (!from) return { ok: true };
+    const id = `r${randomBytes(8).toString('hex')}`;
+    const at = Date.now();
+    if (yes) delete asks[card.id];
+    else tasks.push({ request: { id, at, project: card.id, kind: 'restore', version: from }, job: { id, project: card.id, kind: 'restore', at, step: 'waiting', marks: 0 }, projectName: card.name, path: card.path });
+    saveQueue();
+    changed(0);
+    return { ok: true, ...(yes ? {} : { task: id }) };
+  });
+  /** O Claude de fora está neste projeto. Com `items`: o que já entrou e o que falta (vazio, ou tudo pronto: acabou). */
+  handle('phone:plan', (project: string, items?: PhonePlan['items']) => {
+    const id = cardOf(project).id;
+    if (items) {
+      const list = items.slice(0, PHONE_MAX_PLAN).map((x) => ({ text: String(x.text).slice(0, 80), ...(x.done ? { done: true } : {}) }));
+      if (list.some((x) => !x.done)) plans[id] = { at: Date.now(), items: list };
+      else delete plans[id];
+    } else plans[id] = { at: Date.now(), items: plans[id]?.items ?? [] };
+    saveQueue();
+    changed(items ? 0 : 4000);
     return { ok: true };
   });
   handle('phone:alone', (on: boolean) => {
@@ -912,6 +1002,7 @@ export function registerPhone(deps: { window: () => BrowserWindow | null; workin
     if (!config) throw new Error('desligado');
     const card = cardOf(project);
     talks = talks.filter((t) => t.project !== card.id);
+    if (!plans[card.id]?.items.length) delete plans[card.id];
     const old = tasks.find((t) => t.request.kind === 'video' && t.job.project === card.id && t.job.step === 'waiting');
     const id = old?.request.id ?? `d${randomBytes(8).toString('hex')}`;
     if (!old) tasks.push({ request: { id, at: Date.now(), project: card.id, kind: 'video' }, job: { id, project: card.id, kind: 'video', at: Date.now(), step: 'waiting', marks: 0 }, projectName: card.name, path: card.path });

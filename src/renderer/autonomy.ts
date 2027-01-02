@@ -1,8 +1,8 @@
-// "Editar sozinho": o que a IA pode fazer sem a pessoa responder nada na tela. Ligado na tela do Celular.
+// "Notebook sempre pronto": o que a IA pode fazer sem a pessoa responder nada na tela. Ligado na tela do Celular.
 import { activity } from './activity';
 
 export const autonomy = {
-  /** A pessoa ligou o "Editar sozinho". */
+  /** A pessoa ligou o "Notebook sempre pronto". */
   alone: false,
   /** Um pedido do celular está sendo feito agora pela IA do Diretor. */
   working: false,

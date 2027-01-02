@@ -277,3 +277,9 @@
 .sb-ready-status svg { width: 14px; height: 14px; flex: none; }
 .sb-ready-status button.link { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; max-width: 100%; }
 .card-actions [data-testid=sb-ready] svg, .part-view [data-testid=part-done] svg { width: 15px; height: 15px; }
+.ai-changes { display: flex; flex-direction: column; }
+.ai-changes .chat-opt { align-items: flex-start; }
+.ai-changes-dot { flex: none; width: 16px; height: 16px; margin-top: 1px; border: 2px solid var(--muted); border-radius: 50%; }
+.ai-changes .on .ai-changes-dot { border: 5px solid var(--accent); }
+.phone-changes { display: flex; flex-direction: column; gap: 4px; padding-bottom: 8px; border-bottom: 1px solid var(--line); font-size: 14px; text-align: left; }
+.phone-changes .ai-changes { margin: 0 -8px; }

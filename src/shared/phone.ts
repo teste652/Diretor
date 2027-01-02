@@ -19,7 +19,7 @@ export interface PhoneMark {
  * control: pausar, continuar ou cancelar um vídeo que está sendo gerado, ou excluir um vídeo ou uma capa da caixa.
  */
 export type PhoneRequestKind = 'edit' | 'video' | 'restore' | 'cover' | 'covers' | 'final' | 'talk' | 'create' | 'quick' | 'control';
-/** Os que não mexem no projeto: andam mesmo com o "Editar sozinho" desligado, e o celular continua marcando. */
+/** Os que não mexem no projeto: andam mesmo com o "Notebook sempre pronto" desligado, e o celular continua marcando. */
 export const PHONE_SIDE: readonly PhoneRequestKind[] = ['cover', 'covers', 'final'];
 
 /** Os formatos de um projeto criado no celular: os mesmos do Novo projeto no computador (PROJECT_FORMATS; um teste confere). */
@@ -70,7 +70,11 @@ export interface PhoneSoundEdit {
   /** Músicas novas: um arquivo do celular (em material/), uma dos Meus sons, ou um link. */
   add?: { file?: string; mine?: string; link?: string; name?: string; start: number; from?: number; level: number }[];
 }
-export const PHONE_ACTS = ['pause', 'resume', 'cancel', 'delete'] as const;
+/** Os quatro primeiros: a tela Baixados. accept: o ok para a mudança da IA; direct: a escolha "Mudanças da IA". */
+export const PHONE_ACTS = ['pause', 'resume', 'cancel', 'delete', 'accept', 'direct'] as const;
+/** O alvo de um accept: só vale para a versão que a pessoa viu. */
+export const phoneAskTarget = (version: number): string => `versao-${version}`;
+export const PHONE_DIRECT = { on: 'aceitar-tudo', off: 'esperar-ok' } as const;
 export type PhoneAct = (typeof PHONE_ACTS)[number];
 /** O "projeto" de um pedido que ainda vai criar o dele. */
 export const PHONE_NEW = 'novo';
@@ -216,6 +220,26 @@ export interface PhoneFinal {
   volume?: PhoneVolume;
 }
 
+/** O pedido que o Claude de fora vai entregando em partes. */
+export interface PhonePlan {
+  /** A última notícia dele (relógio do computador). */
+  at: number;
+  /** Vazio: ele está mexendo, e não disse em que partes. */
+  items: { text: string; done?: boolean }[];
+}
+/** Sem notícia por este tempo, o celular para de dizer que a IA está trabalhando. */
+export const PHONE_PLAN_QUIET_MS = 40 * 60_000;
+/** Sem a lista das partes, o aviso some sozinho depois deste tempo. */
+export const PHONE_WORK_MS = 6 * 60_000;
+export const PHONE_MAX_PLAN = 12;
+
+/** A mudança da IA que espera o ok. */
+export interface PhoneAsk {
+  from: number;
+  answers?: PhoneAnswer[];
+  note?: string;
+}
+
 export interface PhoneProject {
   id: string;
   name: string;
@@ -248,13 +272,19 @@ export interface PhoneProject {
   sideLast?: PhoneJob;
   /** As marcações que o Claude de fora ainda não atendeu. */
   talk?: { id: string; marks: number };
+  /** Uma mudança da IA esperando o ok da pessoa: a versão de agora já tem a mudança, e `from` é a de antes dela. */
+  ask?: PhoneAsk;
+  /** O Claude de fora ainda está neste vídeo: o que já entrou e o que falta. */
+  plan?: PhonePlan;
 }
 
 export interface PhoneState {
   /** Quando o Diretor mandou (relógio da caixa). */
   at: number;
-  /** "Editar sozinho" ligado. */
+  /** "Notebook sempre pronto" ligado: os pedidos andam sem ninguém no computador. */
   alone: boolean;
+  /** "Mudanças da IA": true, aceitar tudo que ela fizer; false, esperar o ok da pessoa. */
+  direct?: boolean;
   /** Os estilos guardados no Diretor. */
   styles: string[];
   /** As músicas dos Meus sons. */

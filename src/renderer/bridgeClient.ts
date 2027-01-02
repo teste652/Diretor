@@ -66,7 +66,7 @@ import { DIRETOR_TALK_NEXT, diretorTalkSince, historyForAi } from '../core/chatS
 import { fmtClock, momentTime } from '../core/storyboard';
 import { MAX_WAIT_SECONDS } from '../shared/bridgeTimeouts';
 import { autonomy } from './autonomy';
-import { coverToPhone, keepBefore, marksForAi, marksHint, sendToPhone } from './phoneOutside';
+import { answerForAi, coverToPhone, keepBefore, marksForAi, marksHint, progressForAi, sendToPhone, workingOnPhone } from './phoneOutside';
 import { outside } from './outside';
 import { storyboards } from './storyboards';
 import { sameMediaPath } from '../shared/mediaFiles';
@@ -125,6 +125,8 @@ const LABEL: Record<string, string> = {
   create_cover: 'fez uma capa para o vídeo',
   get_phone_marks: 'leu as marcações do celular',
   send_to_phone: 'mandou o vídeo para o celular',
+  set_phone_progress: 'contou no celular o que falta',
+  answer_phone_change: 'respondeu a mudança que esperava o ok',
   propose_storyboard: 'mostrou o roteiro em quadros',
   get_user_messages: 'leu as suas mensagens do Diretor',
   get_chat_history: 'leu a conversa do chat',
@@ -1597,6 +1599,8 @@ export function connectBridge(): () => void {
       if (method === 'get_user_messages') result = client ? { error: 'not_available', message: 'Só para o Claude de fora do Diretor.' } : await userMessagesForChat(p, ctrl.signal, read, after);
       else if (method === 'get_chat_history') result = chatHistoryForAi(p, client);
       else if (method === 'get_phone_marks') result = marksForAi();
+      // As partes do vídeo podem estar sendo feitas fora do Diretor, com outro projeto (ou nenhum) aberto.
+      else if (method === 'set_phone_progress') result = await progressForAi(p);
       // Os Melhores momentos são do Diretor, não do projeto; só trazer um trecho precisa de um aberto.
       else if (method === 'find_moments') result = await findMomentsForChat(p, ctrl.signal);
       else if (method === 'get_moments') result = await getMomentsForChat(p);
@@ -1628,6 +1632,7 @@ export function connectBridge(): () => void {
       else if (method === 'check_short_script') result = await checkScriptForChat(p, ctrl.signal);
       else if (method === 'get_short_checks') result = await getShortChecksForChat(p);
       else if (method === 'send_to_phone') result = await sendToPhone(p);
+      else if (method === 'answer_phone_change') result = await answerForAi(p);
       else if (method === 'get_speech') result = await getSpeechForChat(p, ctrl.signal);
       else if (method === 'suggest_covers') result = await suggestCoversForChat(ctrl.signal);
       else if (method === 'create_cover') result = await createCoverForChat(p, !client);
@@ -1651,7 +1656,7 @@ export function connectBridge(): () => void {
       else if (method === 'create_visual_reference' || method === 'preview_visual_edit' || method === 'inspect_reference_video')
         result = await visualTurn(ctrl.signal, () => renderVisualForChat(method, params, ctrl.signal));
       else if (method === 'propose_edit' && !client && autonomy.free()) {
-        // Ninguém no notebook e o "Editar sozinho" ligado: a edição entra direto, com a versão de antes guardada.
+        // Ninguém no notebook e o "Notebook sempre pronto" ligado: a edição entra direto, com a versão de antes guardada (e espera o ok, se a pessoa quis assim).
         await keepBefore();
         session.applyDirect = true;
         try {
@@ -1686,7 +1691,10 @@ export function connectBridge(): () => void {
     for (const fn of after) fn();
     bridgeStats.lastCallAt = Date.now();
     if (!client) bridgeStats.lastDesktopCallAt = Date.now();
-    if (!client && isWorkCall(method)) bridgeStats.lastDesktopWorkAt = Date.now();
+    if (!client && isWorkCall(method)) {
+      bridgeStats.lastDesktopWorkAt = Date.now();
+      if (method !== 'send_to_phone' && method !== 'set_phone_progress') workingOnPhone();
+    }
     // Quem fez cada proposta: o "Refazer" pede a ele, e só a ele.
     const pid = (result as { id?: unknown } | null)?.id;
     if (method === 'propose_edit' && typeof pid === 'string') {
